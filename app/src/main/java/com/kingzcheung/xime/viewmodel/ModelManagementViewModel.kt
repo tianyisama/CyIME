@@ -242,6 +242,7 @@ class ModelManagementViewModel(application: Application) : AndroidViewModel(appl
                     val ngram = modelId in com.kingzcheung.xime.model.CandidateModelCatalog.NGRAM_TIERS
                     val message = when {
                         ngram -> "已安装，已生效"
+                        com.kingzcheung.xime.model.ContextModelCatalog.contains(modelId) -> "已安装，可在模型管理中选择"
                         ModelManager.getModel(modelId)?.category == com.kingzcheung.xime.model.ModelCategory.CANDIDATE ->
                             "已安装，重新启动输入法后生效"
                         else -> "模型下载完成"

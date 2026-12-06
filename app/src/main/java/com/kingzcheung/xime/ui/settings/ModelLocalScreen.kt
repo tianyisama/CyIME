@@ -149,6 +149,7 @@ fun ModelLocalContent(
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
+            item(key = "context-prediction") { ContextModelSettings() }
             item(key = "models") {
                 SettingsSection(title = "已安装模型(${localModels.size + if (builtinOcr) 1 else 0})") {
                     if (builtinOcr) BuiltinOcrModelRow()

@@ -20,6 +20,7 @@
 #include <opencc/Converter.hpp>
 #include "candidate_learning.h"
 #include "candidate_policy.h"
+#include "context_ranker.h"
 #include "candidate_pins.h"
 #include "portable_user_db.h"
 #include "jni_text.h"
@@ -421,7 +422,12 @@ public:
     }
 
     bool highlightCandidate(int index) {
-        return rime && session_id_ && index >= 0 && rime->highlight_candidate(session_id_, index);
+        const bool changed = rime && session_id_ && index >= 0 && rime->highlight_candidate(session_id_, index);
+        if (changed) {
+            auto session = rime::Service::instance().GetSession(session_id_);
+            if (session) cyime::SuppressContextRanking(session->context());
+        }
+        return changed;
     }
 
     // 辅助码条件（每行“输入位置\t允许的字”，或“^\t允许的字”= 候选首字）。由各端按自己的字表算好允许的字，
@@ -1599,6 +1605,16 @@ public:
         return context && context->RefreshNonConfirmedComposition();
     }
 
+    bool captureContextRanking() {
+        auto session = session_id_ ? rime::Service::instance().GetSession(session_id_) : nullptr;
+        return session && cyime::CaptureContextRanking(session->context(), session->schema()->schema_id());
+    }
+
+    bool applyContextRanking() {
+        auto session = session_id_ ? rime::Service::instance().GetSession(session_id_) : nullptr;
+        return session && cyime::ApplyContextRanking(session->context(), session->schema()->schema_id());
+    }
+
     // 长按「固定」：这个编码下排第一，固定多个按先后排（candidate_pins.cc，Windows 版同一份）。
     // 返回 -1 不能固定（没有在组词）、0 没固定、1 已固定。
     int candidatePinState(const std::string& text) {
@@ -1678,7 +1694,7 @@ public:
         std::string schema;
         return session && (session->schema()->config()->GetString("cyime_omission_schema", &schema) ||
                            session->schema()->config()->GetString("cyime_edit_schema", &schema)) &&
-               cyime::RefineOmission(session->context());
+               cyime::RefineNativeContext(session->context(), [&] { return cyime::RefineOmission(session->context()); });
     }
 
     bool refineT9Sentences() {
@@ -1689,8 +1705,9 @@ public:
             RefinementScope() { rime::T9SetRefiningSentences(true); }
             ~RefinementScope() { rime::T9SetRefiningSentences(false); }
         } scope;
-        session->context()->RefreshNonConfirmedComposition();
-        return true;
+        return cyime::RefineNativeContext(session->context(), [&] {
+            return session->context()->RefreshNonConfirmedComposition();
+        });
     }
 
     bool restoreSuppressedCandidate(const std::string& text) {
@@ -3151,6 +3168,16 @@ Java_com_kingzcheung_xime_rime_RimeEngine_nativeRefreshComposition(JNIEnv*, jobj
     return Rime::Instance().refreshComposition() ? JNI_TRUE : JNI_FALSE;
 }
 
+JNIEXPORT jboolean JNICALL
+Java_com_kingzcheung_xime_rime_RimeEngine_nativeCaptureContextRanking(JNIEnv*, jobject) {
+    return Rime::Instance().captureContextRanking() ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_kingzcheung_xime_rime_RimeEngine_nativeApplyContextRanking(JNIEnv*, jobject) {
+    return Rime::Instance().applyContextRanking() ? JNI_TRUE : JNI_FALSE;
+}
+
 JNIEXPORT jint JNICALL
 Java_com_kingzcheung_xime_rime_RimeEngine_nativeCandidatePinState(JNIEnv* env, jobject, jstring text) {
     if (!text) return -1;
@@ -3841,13 +3868,7 @@ Java_com_kingzcheung_xime_rime_RimeEngine_nativeSetNeighborMap(JNIEnv* env, jobj
 // 组词前已上屏的文字；null 表示未知（不提供上文）。
 JNIEXPORT void JNICALL
 Java_com_kingzcheung_xime_rime_RimeEngine_nativeSetT9LeftContext(JNIEnv* env, jobject, jstring text) {
-    std::string value;
-    if (text) {
-        const char* chars = env->GetStringUTFChars(text, nullptr);
-        if (!chars) return;
-        value = std::string("\x1e") + chars;
-        env->ReleaseStringUTFChars(text, chars);
-    }
+    const std::string value = text ? std::string("\x1e") + CandidateUtf8(env, text) : std::string();
     Rime::Instance().setT9LeftContext(value);
 }
 

@@ -75,7 +75,7 @@ object ModelManager {
                 fill(staging)
                 validateDownloadedModel(staging, version)
                 check(guard.install(generation, staging, ModelStorage.getModelDir(context, model.id)) {
-                    if (model.category == ModelCategory.CANDIDATE)
+                    if (usesRimeModelAssets(model))
                         CandidateModelAssets.installDownloaded(context, model, version, replaceUnknown)
                     MarketVersionStore.setModelVersion(context, model.id, version.version)
                 }) { "模型导入已取消：${model.id}" }
@@ -137,6 +137,7 @@ object ModelManager {
     }
 
     fun isModelDownloaded(context: Context, model: ModelInfo): Boolean {
+        if (model.dependencies.any { id -> getModel(id)?.let { isModelDownloaded(context, it) } != true }) return false
         // 检测前先尝试迁移旧路径模型到统一目录，保证已下载的旧版可用
         ModelStorage.migrateLegacyForModel(context, model.id)
         val dir = getModelStorageDir(context, model) ?: return false
@@ -153,11 +154,11 @@ object ModelManager {
 
     /** rime/ 里和候选模型 [model] 同名、认不出版本的文件名（见 [CandidateModelAssets.unknownRuntimeFiles]）；其他模型为空。 */
     fun unknownRuntimeFiles(context: Context, model: ModelInfo): List<String> =
-        if (model.category == ModelCategory.CANDIDATE) CandidateModelAssets.unknownRuntimeFiles(context, model) else emptyList()
+        if (usesRimeModelAssets(model)) CandidateModelAssets.unknownRuntimeFiles(context, model) else emptyList()
 
     /** 用户在模型管理里确认删除认不出版本的同名文件；和安装互斥，CyIME 认得的文件不动。 */
     fun deleteUnknownRuntimeFiles(context: Context, model: ModelInfo): Boolean {
-        if (model.category != ModelCategory.CANDIDATE) return false
+        if (!usesRimeModelAssets(model)) return false
         val guard = installGuards.getOrPut(model.id) { ModelInstallGuard() }
         val success = synchronized(guard) { CandidateModelAssets.removeUnknownRuntimeFiles(context, model) }
         if (success) notifyInstalledModelsChanged()
@@ -166,7 +167,7 @@ object ModelManager {
 
     fun getModelStorageDir(context: Context, model: ModelInfo): File? {
         // A downloaded candidate cache is not installed until Rime can actually read it.
-        if (model.category == ModelCategory.CANDIDATE) return CandidateModelAssets.existingDirectory(context, model)
+        if (usesRimeModelAssets(model)) return CandidateModelAssets.existingDirectory(context, model)
         return ModelStorage.getModelDir(context, model.id)
     }
 
@@ -212,6 +213,23 @@ object ModelManager {
         val app = context.applicationContext
         val key = "${model.id}:${(version ?: model.resolvedVersion())?.version.orEmpty()}" + if (replaceUnknown) ":replace" else ""
         return downloads.start(key) {
+            try {
+                for (dependency in modelDependencyOrder(model, ::getModel)) {
+                    if (isModelDownloaded(app, dependency)) continue
+                    downloadModel(app, dependency, { state ->
+                        val parentState = if (state is ModelDownloadState.Complete) ModelDownloadState.Downloading(0f, 0, -1) else state
+                        _downloadStates.update { it + (model.id to parentState) }
+                        onProgress(parentState)
+                    })
+                    check(isModelDownloaded(app, dependency)) { "依赖模型未安装：${dependency.name}" }
+                }
+            } catch (cancelled: CancellationException) { throw cancelled
+            } catch (error: Exception) {
+                val state = ModelDownloadState.Error(modelFailureText(error))
+                _downloadStates.update { it + (model.id to state) }
+                onProgress(state)
+                return@start
+            }
             if (!installFromPackage(app, model, onProgress, version, onlyIfDefaultPending, replaceUnknown))
                 performDownload(app, model, onProgress, version, onlyIfDefaultPending, replaceUnknown)
         }
@@ -269,7 +287,7 @@ object ModelManager {
             val installed = MarketVersionStore.getModelVersion(context, model.id)
             if (guard.completionRevision != completionBeforeRequest && target != null &&
                 installed == target.version && hasDownloadedModelFiles(ModelStorage.getModelDir(context, model.id), target) &&
-                (model.category != ModelCategory.CANDIDATE || isModelDownloaded(context, model))) {
+                (!usesRimeModelAssets(model) || isModelDownloaded(context, model))) {
                 _downloadStates.update { it + (model.id to ModelDownloadState.Complete) }
                 onProgress(ModelDownloadState.Complete)
                 return@withLock
@@ -278,7 +296,7 @@ object ModelManager {
             _downloadStates.update { it + (model.id to starting) }
             onProgress(starting)
             try {
-                if (model.category == ModelCategory.CANDIDATE && target != null &&
+                if (usesRimeModelAssets(model) && target != null &&
                     runCatching { validateDownloadedModel(ModelStorage.getModelDir(context, model.id), target) }.isSuccess) {
                     // A previous runtime conflict must not force another large network download.
                     val applied = guard.applyExisting(generation,
@@ -305,7 +323,7 @@ object ModelManager {
                 }, version, install = { staging, destination ->
                     guard.install(generation, staging, destination,
                         isStillRequested = { !onlyIfDefaultPending || DefaultModelInstaller.isPendingDefault(context, model.id) }) {
-                        if (model.category == ModelCategory.CANDIDATE && target != null) {
+                        if (usesRimeModelAssets(model) && target != null) {
                             CandidateModelAssets.installDownloaded(context, model, target, replaceUnknown)
                         }
                         if (target != null) MarketVersionStore.setModelVersion(context, model.id, target.version)
@@ -348,8 +366,8 @@ object ModelManager {
     fun deleteModel(context: Context, model: ModelInfo): Boolean {
         val guard = installGuards.getOrPut(model.id) { ModelInstallGuard() }
         return guard.delete {
-            if (model.category == ModelCategory.CANDIDATE && !CandidateModelAssets.removeRuntimeCopy(context, model)) return@delete false
-            val dir = if (model.category == ModelCategory.CANDIDATE) ModelStorage.getModelDir(context, model.id)
+            if (usesRimeModelAssets(model) && !CandidateModelAssets.removeRuntimeCopy(context, model)) return@delete false
+            val dir = if (usesRimeModelAssets(model)) ModelStorage.getModelDir(context, model.id)
                 else getModelStorageDir(context, model) ?: return@delete false
             val version = installedModelVersion(dir, model, MarketVersionStore.getModelVersion(context, model.id))
                 ?: model.resolvedVersion()

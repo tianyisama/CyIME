@@ -129,7 +129,14 @@ object ModelIndexLoader {
             ModelFile(name = name, downloadUrl = url,
                 sha256 = (fileEntry["sha256"] as? YamlScalar)?.content.orEmpty(),
                 sizeBytes = (fileEntry["sizeBytes"] as? YamlScalar)?.content?.toLongOrNull() ?: 0,
-                mirrors = strings(fileEntry["mirrors"]))
+                mirrors = strings(fileEntry["mirrors"]),
+                parts = (fileEntry["parts"] as? YamlList)?.items.orEmpty().mapNotNull part@ { part ->
+                    val item = part as? YamlMap ?: return@part null
+                    ModelFilePart((item["url"] as? YamlScalar)?.content.orEmpty(),
+                        (item["sha256"] as? YamlScalar)?.content.orEmpty(),
+                        (item["sizeBytes"] as? YamlScalar)?.content?.toLongOrNull() ?: 0,
+                        mirrors = strings(item["mirrors"]))
+                })
         }
     }
 

@@ -32,6 +32,8 @@ import com.kingzcheung.xime.settings.CellDictionaryCost
 import com.kingzcheung.xime.settings.CellDictionaryOffer
 import com.kingzcheung.xime.settings.DictionaryExport
 import com.kingzcheung.xime.settings.InstalledCellDictionary
+import com.kingzcheung.xime.settings.DictionarySubscriptionConfig
+import com.kingzcheung.xime.settings.subscriptionDictionaryIds
 import com.kingzcheung.xime.viewmodel.CellDictionaryUiState
 import com.kingzcheung.xime.viewmodel.CellDictionaryViewModel
 
@@ -61,6 +63,9 @@ fun CellDictionarySettingsContent(onBack: () -> Unit, embedded: Boolean = false)
         curve = rememberPerformanceCostSource()?.takeIf { it.sameModel }
             ?.let { CellDictionaryCost.Curve.fromDevice(it.device) } ?: CellDictionaryCost.Curve.DESKTOP,
         onCheckWordUpdates = model::checkWordUpdates, onAutoUpdate = model::setAutoUpdate,
+        onSaveSubscription = model::saveSubscription, onRefreshSubscription = model::refreshSubscription,
+        onRemoveSubscription = model::removeSubscription, onSelectSubscription = model::selectSubscription,
+        onCancelOperation = model::cancelOperation,
         onExport = { source, name, format ->
             pendingExport = source to format
             exporter.launch(exportFileName(name, format))
@@ -90,15 +95,26 @@ fun CellDictionarySettingsPanel(
     curve: CellDictionaryCost.Curve = CellDictionaryCost.Curve.DESKTOP,
     /** 导出：source 为 null 是学到的词，否则是导入的词库 id；name 用来起文件名。 */
     onExport: (source: String?, name: String, format: DictionaryExport.Format) -> Unit = { _, _, _ -> },
+    onSaveSubscription: (String?, DictionarySubscriptionConfig) -> Unit = { _, _ -> },
+    onRefreshSubscription: (String, String?) -> Unit = { _, _ -> },
+    onRemoveSubscription: (String) -> Unit = {},
+    onSelectSubscription: (String, String, Boolean) -> Unit = { _, _, _ -> },
+    onCancelOperation: () -> Unit = {},
 ) {
     var confirmLarge by remember { mutableStateOf(false) }
     var showExport by rememberSaveable { mutableStateOf(false) }
     var showGuide by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
+    var importMenu by remember { mutableStateOf(false) }
+    var subscriptionDialog by rememberSaveable { mutableStateOf(false) }
+    var editingSubscription by rememberSaveable { mutableStateOf<String?>(null) }
+    var removingSubscription by rememberSaveable { mutableStateOf<String?>(null) }
+    var expandedSubscriptions by rememberSaveable { mutableStateOf(listOf<String>()) }
     val dictionaries = state.dictionaries
     val installed = dictionaries.installed.associateBy { it.id }
     val builtinIds = CellDictionaryCatalog.builtins.map { it.id }.toSet()
     val catalogIds = CellDictionaryCatalog.offers.map { it.id }.toSet() + builtinIds
+    val subscriptionIds = dictionaries.subscriptionDictionaryIds()
     fun matches(name: String, group: String, aliases: String = "") =
         query.isBlank() || name.contains(query.trim(), ignoreCase = true) || group.contains(query.trim()) ||
             aliases.contains(query.trim(), ignoreCase = true)
@@ -110,7 +126,7 @@ fun CellDictionarySettingsPanel(
         CellDictionaryCatalog.offers.forEach { offer ->
             add(DictionaryItem(offer.id, offer.name, offer.category, installed[offer.id], offer, offer.sourceUrl))
         }
-        dictionaries.installed.filter { it.id !in catalogIds }.forEach {
+        dictionaries.installed.filter { it.id !in catalogIds && it.id !in subscriptionIds }.forEach {
             add(DictionaryItem(it.id, it.name, MY_IMPORTS, it, null, ""))
         }
     }.filter { matches(it.name, it.category, it.offer?.aliases.orEmpty()) }.groupBy { it.category }
@@ -153,8 +169,15 @@ fun CellDictionarySettingsPanel(
             item {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     DictionarySearchField(query, { query = it }, "搜索词库", Modifier.weight(1f))
-                    TextButton(onClick = onImport, enabled = !state.busy, modifier = Modifier.padding(start = 8.dp)) {
-                        Text("导入文件")
+                    Box {
+                        TextButton(onClick = { importMenu = true }, enabled = !state.busy,
+                            modifier = Modifier.padding(start = 8.dp).testTag("cell-dictionary-import")) { Text("导入") }
+                        DropdownMenu(importMenu, { importMenu = false }) {
+                            DropdownMenuItem(text = { Text("导入文件") }, onClick = { importMenu = false; onImport() })
+                            DropdownMenuItem(text = { Text("添加词库来源") }, onClick = {
+                                importMenu = false; editingSubscription = null; subscriptionDialog = true
+                            })
+                        }
                     }
                     TextButton(onClick = { showExport = true }, enabled = !state.busy,
                         modifier = Modifier.testTag("cell-dictionary-export")) {
@@ -164,11 +187,22 @@ fun CellDictionarySettingsPanel(
             }
             state.message?.let { message -> item(key = "message") {
                 Column(Modifier.padding(horizontal = 4.dp, vertical = 8.dp)) {
-                    if (state.busy) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                    Text(message, style = MaterialTheme.typography.bodySmall,
-                        color = if (state.error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
+                    if (state.busy) {
+                        val progress = state.progress
+                        if (progress == null) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        else LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(message, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f),
+                            color = if (state.error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
+                        if (state.canCancel) TextButton(onClick = onCancelOperation) { Text("取消") }
+                    }
                 }
             } }
+            dictionarySubscriptionRows(state, query.trim(), expandedSubscriptions.toSet(),
+                onExpand = { id -> expandedSubscriptions = if (id in expandedSubscriptions) expandedSubscriptions - id else expandedSubscriptions + id },
+                onEdit = { source -> editingSubscription = source.id; subscriptionDialog = true },
+                onRemove = { removingSubscription = it.id }, onRefresh = onRefreshSubscription, onSelect = onSelectSubscription)
             if (rows.isEmpty()) item {
                 DictionaryEmptyLine("没有找到词库")
             }
@@ -193,7 +227,7 @@ fun CellDictionarySettingsPanel(
             item(key = "settings-title") { SettingsGroupTitle("设置", Modifier.padding(top = 8.dp)) }
             item(key = "auto-update") {
                 SettingsGroupRow(0, 2) {
-                    SettingsToggleItem(Icons.Default.Sync, "自动更新词库", "每天查一次新词，只下载不上传",
+                    SettingsToggleItem(Icons.Default.Sync, "自动更新词库", "每天检查内置词库，订阅来源按各自间隔更新",
                         state.autoUpdate, onAutoUpdate)
                 }
             }
@@ -217,6 +251,18 @@ fun CellDictionarySettingsPanel(
                 }
             }
         }
+    }
+    val editSource = dictionaries.subscriptions.find { it.id == editingSubscription }
+    if (subscriptionDialog && (editingSubscription == null || editSource != null))
+        DictionarySubscriptionDialog(editSource, onDismiss = { subscriptionDialog = false }) { config ->
+            onSaveSubscription(editingSubscription, config)
+            subscriptionDialog = false
+        }
+    removingSubscription?.let { id ->
+        AlertDialog(onDismissRequest = { removingSubscription = null },
+            title = { Text("移除词库来源") }, text = { Text("已下载的词库会保留在本地。") },
+            confirmButton = { TextButton(onClick = { removingSubscription = null; onRemoveSubscription(id) }) { Text("移除") } },
+            dismissButton = { TextButton(onClick = { removingSubscription = null }) { Text("取消") } })
     }
     if (showGuide) CellDictionaryImportGuide(onDismiss = { showGuide = false }, onImport = onImport)
     if (showExport) DictionaryExportDialog(dictionaries.installed, onDismiss = { showExport = false }) { source, name, format ->

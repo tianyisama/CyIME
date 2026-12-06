@@ -300,12 +300,20 @@ object RimeConfigHelper {
     }
 
     /** Apply the selected supplemental dictionaries through the same serialized deployment path. */
-    suspend fun applyCellDictionaries(context: Context): Boolean = preparationMutex.withLock {
+    suspend fun applyCellDictionaries(context: Context, automatic: Boolean = false,
+        mayApply: () -> Boolean = { true }): Boolean = preparationMutex.withLock {
         val manager = com.kingzcheung.xime.settings.CellDictionaryManager
         val store = manager.store(context)
         val selected = store.read()
+        if (automatic && (!mayApply() || !com.kingzcheung.xime.settings.CellWordAutoUpdate.shouldApply(selected)))
+            return@withLock false
+        val wasPrepared = preparedInProcess
         preparedInProcess = false
         val (user, shared) = initializeRimeDataAsync(context, restoreCellDictionaries = false)
+        if (automatic && !mayApply()) {
+            preparedInProcess = wasPrepared
+            return@withLock false
+        }
         val engine = RimeEngine.getInstance()
         engine.initialize(user, shared)
         synchronized(deploymentLock) {

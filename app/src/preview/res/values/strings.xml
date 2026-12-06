@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name" translatable="false">CyIME 预览版</string>
+    <string name="subtype_label_wubi" translatable="false">CyIME 预览版</string>
+    <string name="keyboard_name" translatable="false">CyIME 预览版</string>
+    <string name="ime_service_label" translatable="false">CyIME 预览版</string>
+    <string name="settings_title">CyIME 预览版设置</string>
+</resources>

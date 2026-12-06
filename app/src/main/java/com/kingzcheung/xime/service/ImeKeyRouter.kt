@@ -2650,7 +2650,9 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                             }
                             // 上文（同九键 t9LeftContext）：只在屏上没有编码、要开始新一轮组词时读一次光标前 16 个字。
                             val letterContext = if (isChinese && isLetter && !state.isAsciiMode && candState.inputText.isEmpty() &&
-                                service.t9PartialSegments.isEmpty() && !service.isSecretEditor())
+                                service.t9PartialSegments.isEmpty() && !service.isSecretEditor() &&
+                                (service.currentInputEditorInfo?.imeOptions ?: 0) and
+                                    android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING == 0)
                                 runCatching { service.currentInputConnection?.getTextBeforeCursor(16, 0)?.toString() }.getOrNull()
                             else null
                             val result = if (capitalsInRime || wordsSentenceCap) service.rimeEngine.processQueuedKeyAndGetResult(char.uppercase()[0].code, 0)

@@ -147,43 +147,64 @@ object ModelDownloader {
         onProgress: (ModelDownloadState) -> Unit
     ) {
         val totalFiles = files.size
+        val totalBytes = files.sumOf { it.sizeBytes.coerceAtLeast(0) }
+        var completedBytes = 0L
 
         files.forEachIndexed { index, file ->
             FileLogger.i(TAG, "Downloading ${file.name} (${index + 1}/$totalFiles)")
             val target = modelDownloadFile(targetDir, file.name)
-            val urls = DownloadMirrors.candidates(context, file.downloadUrl, file.mirrors)
-            if (urls.isEmpty()) throw IOException("缺少下载地址：${file.name}")
-            var lastError: Exception? = null
-            // 慢线路先跳过、排到最后再试：只按地区排序时，一条能连上但很慢的线路会一直下到底，不会换到快的。
-            val pending = ArrayDeque(urls)
-            val slow = ArrayDeque<String>()
-            while (pending.isNotEmpty() || slow.isNotEmpty()) {
-                val url = pending.removeFirstOrNull() ?: slow.removeFirst()
-                currentCoroutineContext().ensureActive()
-                try {
-                    downloadSingleFile(url, target, skipIfSlow = pending.isNotEmpty()) { fileProgress ->
-                        val overall = (index.toFloat() + fileProgress) / totalFiles
-                        onProgress(ModelDownloadState.Downloading(overall, 0, -1))
-                    }
-                    // 换线路的前提是内容一致：每条线路下载完都按目录哈希校验。
-                    verifyModelDigest(target, file.sha256)
-                    lastError = null
-                    break
-                } catch (e: CancellationException) {
-                    target.delete()
-                    throw e
-                } catch (e: SlowRouteException) {
-                    FileLogger.w(TAG, "${file.name} 从 $url 下载太慢（${e.message}），先换下一条线路")
-                    target.delete()
-                    slow.addLast(url)
-                } catch (e: Exception) {
-                    FileLogger.w(TAG, "${file.name} 从 $url 下载失败，尝试下一条线路：${e.message}")
-                    target.delete()
-                    lastError = e
-                }
+            val report: (Float) -> Unit = { fraction ->
+                val overall = if (totalBytes > 0 && files.all { it.sizeBytes > 0 })
+                    ((completedBytes + file.sizeBytes * fraction) / totalBytes).toFloat()
+                else (index.toFloat() + fraction) / totalFiles
+                onProgress(ModelDownloadState.Downloading(overall.coerceIn(0f, 1f),
+                    completedBytes + (file.sizeBytes * fraction).toLong(), totalBytes.takeIf { it > 0 } ?: -1))
             }
-            lastError?.let { throw it }
+            if (file.parts.isNotEmpty()) {
+                downloadMultipartModelFile(file, target, download = { part, destination, callback ->
+                    downloadPinnedFile(context, ModelFile(file.name, part.downloadUrl, part.sha256,
+                        part.sizeBytes, part.mirrors), destination, callback)
+                }, progress = report)
+                completedBytes += file.sizeBytes
+                return@forEachIndexed
+            }
+            downloadPinnedFile(context, file, target, report)
+            completedBytes += file.sizeBytes
         }
+    }
+
+    private suspend fun downloadPinnedFile(context: Context, file: ModelFile, target: File, report: (Float) -> Unit) {
+        val urls = DownloadMirrors.candidates(context, file.downloadUrl, file.mirrors)
+        if (urls.isEmpty()) throw IOException("缺少下载地址：${file.name}")
+        var lastError: Exception? = null
+        // 慢线路先跳过、排到最后再试：只按地区排序时，一条能连上但很慢的线路会一直下到底，不会换到快的。
+        val pending = ArrayDeque(urls)
+        val slow = ArrayDeque<String>()
+        while (pending.isNotEmpty() || slow.isNotEmpty()) {
+            val url = pending.removeFirstOrNull() ?: slow.removeFirst()
+            currentCoroutineContext().ensureActive()
+            try {
+                downloadSingleFile(url, target, skipIfSlow = pending.isNotEmpty()) { fileProgress ->
+                    report(fileProgress)
+                }
+                // 换线路的前提是内容一致：每条线路下载完都按目录哈希校验。
+                verifyModelDigest(target, file.sha256)
+                lastError = null
+                break
+            } catch (e: CancellationException) {
+                target.delete()
+                throw e
+            } catch (e: SlowRouteException) {
+                FileLogger.w(TAG, "${file.name} 从 $url 下载太慢（${e.message}），先换下一条线路")
+                target.delete()
+                slow.addLast(url)
+            } catch (e: Exception) {
+                FileLogger.w(TAG, "${file.name} 从 $url 下载失败，尝试下一条线路：${e.message}")
+                target.delete()
+                lastError = e
+            }
+        }
+        lastError?.let { throw it }
     }
 
     private suspend fun downloadSingleFile(
@@ -210,6 +231,7 @@ object ModelDownloader {
                 val buffer = ByteArray(8192)
                 var bytesRead: Int
                 while (input.read(buffer).also { bytesRead = it } != -1) {
+                    currentCoroutineContext().ensureActive()
                     output.write(buffer, 0, bytesRead)
                     downloadedBytes += bytesRead
                     if (totalBytes > 0) {

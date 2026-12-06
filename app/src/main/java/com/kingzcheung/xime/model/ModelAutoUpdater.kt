@@ -122,7 +122,7 @@ object ModelAutoUpdater {
 
     /** 自用版（打包器「装到我的设备」）带个人九键模型：词组模型不自动换，其他照常。 */
     private fun allowedForBuild(model: ModelInfo): Boolean =
-        !(com.kingzcheung.xime.BuildConfig.DEV_TOOLS && model.category == ModelCategory.CANDIDATE)
+        !(com.kingzcheung.xime.BuildConfig.DEV_TOOLS && usesRimeModelAssets(model))
 
     /** 连着不计流量的网络（Wi-Fi、有线）。没联网或按流量计费都不算。 */
     private fun onUnmeteredNetwork(context: Context): Boolean = try {

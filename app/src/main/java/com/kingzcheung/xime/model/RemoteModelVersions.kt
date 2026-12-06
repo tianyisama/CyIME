@@ -41,7 +41,11 @@ internal object RemoteModelVersions {
         val archive = version.archiveUrl
         if (archive != null && (!https(archive) || !sha(version.sha256) || !version.archiveMirrors.all(::https))) return false
         return version.files.all { file ->
-            sha(file.sha256) && file.sizeBytes > 0 && (archive != null || https(file.downloadUrl)) && file.mirrors.all(::https)
+            sha(file.sha256) && file.sizeBytes > 0 &&
+                (archive != null || if (file.parts.isEmpty()) https(file.downloadUrl) else
+                    file.parts.size <= 256 && file.parts.all { part -> https(part.downloadUrl) && sha(part.sha256) &&
+                        part.sizeBytes > 0 && part.mirrors.all(::https) } && file.parts.sumOf { it.sizeBytes } == file.sizeBytes) &&
+                file.mirrors.all(::https)
         }
     }
 

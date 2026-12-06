@@ -51,6 +51,26 @@ private val SETTING_SWITCHES = setOf("traditionalization", "emoji")
  * 方案名称/开关刷新与切换、T9 切离提交等逻辑。共享状态通过 service 引用访问。
  */
 internal class ImeSessionController(private val service: XimeInputMethodService) {
+    internal fun onContextPredictionReady(revision: Long) {
+        service.mainHandler.post {
+            val ui = service.uiState.value
+            if (service.isSecretEditor() || service.keyRouter.hasPendingCandidateCommit ||
+                service.candidateState.value.hasPrevPage) return@post
+            service.keyRouter.postRimeJob("context_prediction") {
+                if (service.uiState.value.inputSessionId != ui.inputSessionId ||
+                    service.keyRouter.hasPendingCandidateCommit) return@postRimeJob
+                val result = service.rimeEngine.refineContextResult(revision) ?: return@postRimeJob
+                val transformed = service.candidateTransform.transformFor(result)
+                withContext(Dispatchers.Main) {
+                    if (service.uiState.value.inputSessionId == ui.inputSessionId &&
+                        service.rimeEngine.currentCandidateRevision() == result.engineRevision)
+                        updateUIWithResult(result.copy(candidates = transformed?.candidates?.toTypedArray() ?: result.candidates),
+                            transformed?.actions.orEmpty(), updateInputBoxComposition = false)
+                }
+            }
+        }
+    }
+
     private var omissionJob: kotlinx.coroutines.Job? = null
     private var omissionRevision = 0L
     private val omissionPause = OmissionPause()
@@ -68,6 +88,12 @@ internal class ImeSessionController(private val service: XimeInputMethodService)
     private fun scheduleOmission(ascii: Boolean) {
         val state = service.candidateState.value
         if (state.engineRevision == omissionRevision) return
+        // A completed pause lookup remains completed after a presentation-only reorder. An in-flight
+        // lookup still needs a fresh snapshot because its old candidate revision will be rejected.
+        if (omissionJob?.isActive != true && service.rimeEngine.refinedRevision(omissionRevision) == state.engineRevision) {
+            omissionRevision = state.engineRevision
+            return
+        }
         omissionRevision = state.engineRevision
         omissionJob?.cancel()
         omissionPause.onComposition(state.inputText.length, android.os.SystemClock.uptimeMillis())

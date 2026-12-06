@@ -667,7 +667,10 @@ class RimeEngine {
     private external fun nativeInspectCandidates(limit: Int): Array<Array<String>>
 
     internal fun conversionPreview(): String = locked { nativeConversionPreview() }
-    internal fun highlightCandidate(index: Int): Boolean = locked { nativeHighlightCandidate(index) }
+    internal fun highlightCandidate(index: Int): Boolean = locked {
+        com.kingzcheung.xime.model.ContextPrediction.invalidate()
+        nativeHighlightCandidate(index)
+    }
 
     /**
      * 辅助码（AuxCodeSession）：同一把锁里读当前输入交给 [edit]，它改完返回交给引擎的条件
@@ -795,7 +798,19 @@ class RimeEngine {
 
     private fun withDisplayPreedit(result: RimeProcessResult): RimeProcessResult = result.copy(
         preeditText = displayPreedit(result.inputText, result.preeditText, result.candidates),
-        engineRevision = candidateRevision.get()).also { noteTypoView(it.inputText, it.candidates); noteCommit(it.committedText) }
+        engineRevision = candidateRevision.get()).also {
+            noteTypoView(it.inputText, it.candidates)
+            noteCommit(it.committedText)
+            noteContextMenu(it.inputText, it.engineRevision)
+        }
+
+    private fun noteContextMenu(input: String, revision: Long) {
+        if (input.isEmpty()) com.kingzcheung.xime.model.ContextPrediction.invalidate()
+        else {
+            if (com.kingzcheung.xime.model.ContextPrediction.isActive) nativeCaptureContextRanking()
+            com.kingzcheung.xime.model.ContextPrediction.request(revision)
+        }
+    }
 
     /** For destructive routing: null means busy/unavailable, never an empty composition. */
     internal fun compositionActiveForDeletion(): Boolean? {
@@ -823,7 +838,11 @@ class RimeEngine {
         return tryLocked(RimeComposition("", "", "", emptyArray(), false, false, false)) {
             nativeGetComposition().let { result -> result.copy(preedit = displayPreedit(
                 result.input, result.preedit, result.candidates), engineRevision = candidateRevision.get()) }
-                .also { noteTypoView(it.input, it.candidates); noteCommit(it.committedText) }
+                .also {
+                    noteTypoView(it.input, it.candidates)
+                    noteCommit(it.committedText)
+                    noteContextMenu(it.input, it.engineRevision)
+                }
         }
     }
 
@@ -2326,6 +2345,20 @@ class RimeEngine {
         candidateRefinements.record(revision, candidateRevision.incrementAndGet())
         withDisplayPreedit(after)
     }
+
+    internal fun refineContextResult(revision: Long): RimeProcessResult? = locked {
+        if (!isCandidateRevisionCurrent(revision) || !isInitialized || !nativeHasSession() ||
+            nativeIsMaintaining() || nativeIsAsciiMode() || nativeHasPrevPage() ||
+            nativeGetInput().isNullOrEmpty()) return@locked null
+        nativeCaptureContextRanking()
+        com.kingzcheung.xime.model.ContextPrediction.request(revision)
+        if (!nativeApplyContextRanking()) return@locked null
+        val after = nativeGetProcessResult(true)
+        candidateRefinements.record(revision, candidateRevision.incrementAndGet())
+        withDisplayPreedit(after)
+    }
+    private external fun nativeCaptureContextRanking(): Boolean
+    private external fun nativeApplyContextRanking(): Boolean
     private external fun nativeReloadSessionAfterMaintenance(): Boolean
     private external fun nativeT9RefinementState(): Int
     private external fun nativeRefineT9Sentences(): Boolean
@@ -2336,6 +2369,7 @@ class RimeEngine {
             return@locked false
         if (!nativeRefineOmission()) return@locked false
         candidateRefinements.record(revision, candidateRevision.incrementAndGet())
+        noteContextMenu(nativeGetInput().orEmpty(), candidateRevision.get())
         true
     }
 
@@ -2351,7 +2385,7 @@ class RimeEngine {
         val result = nativeGetComposition()
         noteCommit(result.committedText)
         result.copy(preedit = displayPreedit(result.input, result.preedit, result.candidates),
-            engineRevision = candidateRevision.get())
+            engineRevision = candidateRevision.get()).also { noteContextMenu(it.input, it.engineRevision) }
     }
 
     internal fun isCandidateRevisionCurrent(revision: Long): Boolean =

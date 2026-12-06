@@ -410,7 +410,8 @@ internal fun rememberImeKeyboardCallbacks(
             t9 = T9Callbacks(
                 t9LeftContext = {
                     if (service.candidateState.value.inputText.isNotEmpty() || service.t9PartialSegments.isNotEmpty() ||
-                        service.isSecretEditor()) null
+                        service.isSecretEditor() || (service.currentInputEditorInfo?.imeOptions ?: 0) and
+                            android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING != 0) null
                     else runCatching { service.currentInputConnection?.getTextBeforeCursor(16, 0)?.toString() }.getOrNull()
                 },
                 onT9UnconsumedDelete = service.keyRouter::processDeleteKey,

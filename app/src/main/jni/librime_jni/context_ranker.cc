@@ -1,0 +1,326 @@
+#include "context_ranker.h"
+#include "candidate_pins.h"
+#include "jni_text.h"
+#include <jni.h>
+#include <rime/candidate.h>
+#include <rime/composition.h>
+#include <rime/context.h>
+#include <rime/language.h>
+#include <rime/menu.h>
+#include <rime/translation.h>
+#include <rime/gear/translator_commons.h>
+#include "json.hpp"
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <mutex>
+#include <utf8.h>
+
+extern "C" void* caret_model_create(const char*, const char*);
+extern "C" const char* caret_model_request(void*, const char*);
+extern "C" void caret_model_destroy(void*);
+
+namespace {
+using namespace rime;
+using json = nlohmann::json;
+
+struct Request {
+  uint64_t id = 0, epoch = 0;
+  std::string scene, prefix, signature;
+  std::vector<std::string> words;
+  std::vector<size_t> slots;
+  std::vector<double> learned_bonus;
+  size_t head_size = 0;
+};
+struct Pending {
+  Request request;
+  std::weak_ptr<Menu> shown, source;
+  std::vector<double> scores;
+  bool scored = false, handled = false;
+};
+std::mutex state_mutex;
+std::atomic<bool> enabled{false};
+uint64_t epoch = 1, next_id = 1;
+Pending pending;
+std::weak_ptr<Menu> manually_highlighted;
+void* scorer = nullptr;  // Owned exclusively by the Kotlin inference dispatcher.
+
+// These weak references are touched only under the Rime lock, never by the inference worker.
+// Keeping the original native menu lets pause correction evaluate its own candidates before ranking.
+std::weak_ptr<Menu> presentation_menu, presentation_source;
+an<Menu> NativeSource(const an<Menu>& shown) {
+  if (presentation_menu.lock() == shown)
+    if (auto source = presentation_source.lock()) return source;
+  return shown;
+}
+
+std::string SentenceTail(const std::string& prefix) {
+  std::string tail;
+  for (size_t i = 0; i < prefix.size();) {
+    const auto c = static_cast<unsigned char>(prefix[i]);
+    const size_t n = c < 0x80 ? 1 : (c & 0xe0) == 0xc0 ? 2 : (c & 0xf0) == 0xe0 ? 3 : 4;
+    if (i + n > prefix.size()) return {};
+    const auto part = prefix.substr(i, n);
+    if (part == "\n" || part == "\r" || part == "," || part == "." || part == "!" || part == "?" ||
+        part == ";" || part == ":" || part == "，" || part == "。" || part == "！" || part == "？" ||
+        part == "；" || part == "：" || part == "、") tail.clear();
+    else tail += part;
+    i += n;
+  }
+  return tail;
+}
+
+bool Scene(Context* ctx, const std::string& schema, std::string* identity, std::string* prefix) {
+  if (!ctx) return false;
+  const auto& comp = ctx->composition();
+  const auto& input = ctx->input();
+  const auto left = ctx->get_property("cyime_left_context");
+  if (left.empty() || left.front() != '\x1e' || ctx->get_option("ascii_mode") ||
+      ctx->get_option("_cyime_incognito") || !ctx->get_property("cyime_aux").empty() ||
+      comp.empty() || !comp.back().menu || !comp.back().HasTag("abc") || comp.back().end != input.size() ||
+      ctx->caret_pos() != input.size() || comp.back().status >= Segment::kSelected ||
+      comp.back().selected_index != 0 || comp.back().HasTag("paging") || input.empty() || input.size() > 80 ||
+      input.find_first_not_of("abcdefghijklmnopqrstuvwxyz' 23456789QETUOADGJZCB") != std::string::npos)
+    return false;
+  *prefix = SentenceTail(left.substr(1));
+  for (size_t i = 0; i + 1 < comp.size(); ++i) {
+    const auto chosen = comp[i].GetSelectedCandidate();
+    if (!chosen || comp[i].status < Segment::kSelected) return false;
+    *prefix += chosen->text();
+  }
+  *identity = json::array({schema, input, left, *prefix, comp.back().start, comp.back().end}).dump();
+  return true;
+}
+
+CandidateList Head(const an<Menu>& menu, size_t count) {
+  CandidateList head;
+  menu->Prepare(count);
+  for (size_t i = 0; i < count && i < menu->candidate_count(); ++i) {
+    if (auto candidate = menu->GetCandidateAt(i)) head.push_back(candidate);
+    else break;
+  }
+  return head;
+}
+
+an<Phrase> ChinesePhrase(const an<Candidate>& candidate) {
+  if (!candidate || candidate->text().empty()) return nullptr;
+  const auto& text = candidate->text();
+  try {
+    auto position = text.begin();
+    while (position != text.end()) {
+      const auto cp = utf8::next(position, text.end());
+      if (!(cp == 0x3007 || (cp >= 0x3400 && cp <= 0x9fff) ||
+            (cp >= 0xf900 && cp <= 0xfaff) || (cp >= 0x20000 && cp <= 0x323af))) return nullptr;
+    }
+  } catch (...) { return nullptr; }
+  return As<Phrase>(Candidate::GetGenuineCandidate(candidate));
+}
+
+std::string Signature(const CandidateList& head) {
+  json rows = json::array();
+  for (const auto& candidate : head) {
+    const auto genuine = Candidate::GetGenuineCandidate(candidate);
+    const auto phrase = As<Phrase>(genuine);
+    rows.push_back(json::array({candidate->text(), genuine->type(), candidate->start(), candidate->end(),
+        phrase ? phrase->code().ToString() : "", phrase ? phrase->correction_marks() : ""}));
+  }
+  return rows.dump();
+}
+
+// Reuse the final, filtered candidate objects and their lazy tail. Rebuilding a composition here
+// would discard pause corrections and queue another round of ranking of a different native menu.
+class RankedMenuTranslation : public Translation {
+ public:
+  RankedMenuTranslation(an<Menu> source, CandidateList head)
+      : source_(std::move(source)), head_(std::move(head)) { set_exhausted(head_.empty()); }
+  bool Next() override {
+    ++position_;
+    if (position_ >= head_.size() && !source_->GetCandidateAt(position_)) set_exhausted(true);
+    return !exhausted();
+  }
+  an<Candidate> Peek() override {
+    return position_ < head_.size() ? head_[position_] : source_->GetCandidateAt(position_);
+  }
+ private:
+  an<Menu> source_;
+  CandidateList head_;
+  size_t position_ = 0;
+};
+
+class ContextMenu final : public Menu {
+ public:
+  explicit ContextMenu(an<Menu> source) : source_(std::move(source)) {}
+ private:
+  // Menu removes exhausted translations. Keep the native menu alive even when its whole tail
+  // is materialized, so a later pause correction can still use the original native ordering.
+  an<Menu> source_;
+};
+}
+
+namespace cyime {
+bool CaptureContextRanking(rime::Context* ctx, const std::string& schema) {
+  if (!enabled.load(std::memory_order_relaxed)) return false;
+  Request request;
+  if (!Scene(ctx, schema, &request.scene, &request.prefix)) return false;
+  const auto shown = ctx->composition().back().menu;
+  const auto source = NativeSource(shown);
+  {
+    std::lock_guard<std::mutex> lock(state_mutex);
+    if (!enabled.load() || manually_highlighted.lock() == shown ||
+        (pending.shown.lock() == shown && pending.request.scene == request.scene)) return false;
+  }
+  auto head = Head(source, 24);
+  an<Phrase> first;
+  for (const auto& candidate : head) {
+    if ((first = ChinesePhrase(candidate))) break;
+  }
+  // Short single-syllable input needs more homophones; long sentences keep a bounded, small pool.
+  const auto& segment = ctx->composition().back();
+  const bool single_syllable = first && first->code().size() == 1 &&
+      first->start() == segment.start && first->end() == segment.end;
+  // A sentence-start distribution is not a replacement for native single-character frequency.
+  // With no surrounding text, keep the native defaults and learning order for short codes.
+  const bool use_model = !single_syllable || !request.prefix.empty();
+  if (single_syllable && use_model) head = Head(source, 64);
+  request.head_size = head.size();
+  request.signature = Signature(head);
+  const auto correction = first ? first->correction_marks() : "";
+  const auto code = pins::ActiveCode(ctx);
+  for (size_t i = 0; use_model && first && i < head.size(); ++i) {
+    const auto phrase = ChinesePhrase(head[i]);
+    // A table's single English lookup code is not a Chinese syllable. Character-normalized
+    // scores are also incomparable across languages; keep English/mixed words in their native slots.
+    if (!phrase || !Language::intelligible(phrase, first) || pins::IsPinned(code, head[i]->text()) ||
+        phrase->start() != first->start() || phrase->end() != first->end() ||
+        phrase->code().size() != first->code().size() ||
+        phrase->fuzzy_spelling() != first->fuzzy_spelling() || phrase->correction_marks() != correction) continue;
+    request.slots.push_back(i);
+    request.words.push_back(head[i]->text());
+    // Learning is a preference, not an implicit permanent pin that can defeat any context score.
+    request.learned_bonus.push_back(phrase->type() == "user_phrase" ? 0.35 : 0.0);
+  }
+  std::lock_guard<std::mutex> lock(state_mutex);
+  if (!enabled.load()) return false;
+  request.id = next_id++;
+  request.epoch = epoch;
+  pending = {std::move(request), shown, source, {}, false, false};
+  if (pending.request.words.size() < 2) pending.handled = true;
+  return !pending.handled;
+}
+
+bool ApplyContextRanking(rime::Context* ctx, const std::string& schema) {
+  std::string scene, prefix;
+  if (!Scene(ctx, schema, &scene, &prefix)) return false;
+  const auto shown = ctx->composition().back().menu;
+  const auto source = NativeSource(shown);
+  Request request;
+  std::vector<double> scores;
+  {
+    std::lock_guard<std::mutex> lock(state_mutex);
+    if (!enabled.load() || !pending.scored || pending.handled || pending.request.scene != scene ||
+        pending.shown.lock() != shown || pending.source.lock() != source || manually_highlighted.lock() == shown)
+      return false;
+    request = pending.request;
+    scores = pending.scores;
+  }
+  auto head = Head(source, request.head_size);
+  if (Signature(head) != request.signature) return false;
+  std::vector<size_t> supported;
+  for (size_t i = 0; i < scores.size(); ++i)
+    if (std::isfinite(scores[i]) && scores[i] > -1e20) supported.push_back(i);
+  auto order = supported;
+  std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) {
+    return scores[a] + request.learned_bonus[a] > scores[b] + request.learned_bonus[b];
+  });
+  const auto original = head;
+  for (size_t i = 0; i < supported.size(); ++i) head[request.slots[supported[i]]] = original[request.slots[order[i]]];
+  const bool changed = head != original;
+  an<Menu> ranked;
+  if (changed) {
+    ranked = New<ContextMenu>(source);
+    ranked->AddTranslation(New<RankedMenuTranslation>(source, std::move(head)));
+    ranked->Prepare(request.head_size);
+  }
+  std::lock_guard<std::mutex> lock(state_mutex);
+  if (!enabled.load() || epoch != request.epoch || pending.request.id != request.id) return false;
+  pending.handled = true;
+  if (!changed) return false;
+  ctx->composition().back().menu = ranked;
+  pending.shown = ranked;
+  presentation_menu = ranked;
+  presentation_source = source;
+  return true;
+}
+
+void SuppressContextRanking(rime::Context* ctx) {
+  std::lock_guard<std::mutex> lock(state_mutex);
+  ++epoch;
+  pending = {};
+  manually_highlighted = ctx && !ctx->composition().empty() ? ctx->composition().back().menu : nullptr;
+}
+
+bool RefineNativeContext(rime::Context* ctx, const std::function<bool()>& refine) {
+  if (!ctx || ctx->composition().empty()) return refine();
+  const auto previous = ctx->composition().back();
+  const auto source = NativeSource(previous.menu);
+  if (!source || source == previous.menu) return refine();
+  ctx->composition().back().menu = source;
+  const bool changed = refine();
+  if (!changed && !ctx->composition().empty()) ctx->composition().back() = previous;
+  return changed;
+}
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_kingzcheung_xime_model_ContextPrediction_nativeInvalidate(JNIEnv*, jobject) {
+  std::lock_guard<std::mutex> lock(state_mutex);
+  ++epoch;
+  pending = {};
+  manually_highlighted.reset();
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_kingzcheung_xime_model_ContextPrediction_nativeConfigure(JNIEnv* env, jobject, jstring light, jstring standard) {
+  enabled.store(false);
+  Java_com_kingzcheung_xime_model_ContextPrediction_nativeInvalidate(env, nullptr);
+  if (scorer) { caret_model_destroy(scorer); scorer = nullptr; }
+  const auto small = light ? CandidateUtf8(env, light) : std::string();
+  if (small.empty()) return JNI_TRUE;
+  try {
+    const auto full = standard ? CandidateUtf8(env, standard) : std::string();
+    scorer = caret_model_create(small.c_str(), full.c_str());
+    enabled.store(scorer != nullptr);
+    return scorer ? JNI_TRUE : JNI_FALSE;
+  } catch (...) { return JNI_FALSE; }
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_kingzcheung_xime_model_ContextPrediction_nativeRunPending(JNIEnv*, jobject) {
+  Request job;
+  {
+    std::lock_guard<std::mutex> lock(state_mutex);
+    if (!enabled.load() || !pending.request.id || pending.handled || pending.scored) return JNI_FALSE;
+    job = pending.request;  // Value data only; no Rime objects cross into model inference.
+  }
+  try {
+    if (!scorer) return JNI_FALSE;
+    const auto body = json({{"prefix", job.prefix}, {"candidates", job.words}}).dump();
+    const auto reply = json::parse(caret_model_request(scorer, body.c_str()));
+    if (!reply.contains("scores") || reply.at("scores").size() != job.words.size()) throw std::runtime_error("scores");
+    std::vector<double> scores;
+    for (size_t i = 0; i < job.words.size(); ++i) {
+      const auto& item = reply.at("scores").at(i);
+      if (item.at("text").get<std::string>() != job.words[i]) throw std::runtime_error("candidate identity");
+      scores.push_back(item.at("score").get<double>());
+    }
+    std::lock_guard<std::mutex> lock(state_mutex);
+    if (epoch != job.epoch || !enabled.load() || pending.request.id != job.id) return JNI_FALSE;
+    pending.scores = std::move(scores);
+    pending.scored = true;
+    return JNI_TRUE;
+  } catch (...) {
+    std::lock_guard<std::mutex> lock(state_mutex);
+    if (pending.request.id == job.id && epoch == job.epoch) pending.handled = true;
+    return JNI_FALSE;
+  }
+}

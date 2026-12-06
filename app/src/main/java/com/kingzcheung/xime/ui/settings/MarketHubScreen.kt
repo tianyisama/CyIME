@@ -517,6 +517,9 @@ private fun ModelsMarketTab(
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                if (uiState.selectedCategory == null || uiState.selectedCategory == ModelCategory.CANDIDATE) {
+                    item(key = "context-prediction") { ContextModelSettings() }
+                }
                 when {
                     uiState.isLoading && uiState.models.isEmpty() -> item {
                         MarketCenterBox(

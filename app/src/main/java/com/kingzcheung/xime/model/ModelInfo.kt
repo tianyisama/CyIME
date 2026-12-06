@@ -16,6 +16,14 @@ data class ModelFile(
     val sizeBytes: Long = 0,
     /** 内容完全相同的其他下载地址；按 [DownloadMirrors] 的线路偏好排序后依次尝试。 */
     val mirrors: List<String> = emptyList(),
+    val parts: List<ModelFilePart> = emptyList(),
+)
+
+data class ModelFilePart(
+    val downloadUrl: String,
+    val sha256: String,
+    val sizeBytes: Long,
+    val mirrors: List<String> = emptyList(),
 )
 
 /** 单个模型版本：文件清单 + 归档 + 元信息。 */
@@ -39,7 +47,8 @@ data class ModelInfo(
     val description: String,
     val category: ModelCategory,
     val versions: List<ModelVersion> = emptyList(),
-    val size: String = ""
+    val size: String = "",
+    val dependencies: List<String> = emptyList(),
 ) {
     /** 默认取第一个版本（索引中第一个为最新）。 */
     fun resolvedVersion(): ModelVersion? = versions.firstOrNull()

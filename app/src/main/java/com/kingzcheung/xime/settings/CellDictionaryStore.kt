@@ -9,6 +9,10 @@ import java.security.MessageDigest
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
+import java.util.concurrent.ConcurrentHashMap
 
 @Serializable
 data class InstalledCellDictionary(
@@ -44,9 +48,14 @@ data class CellDictionaryState(
     val appliedWordRevision: Int = 0,
     /** 原文件的哈希不变，重新转换后的词频已经变了。保留已应用的 ID，等待显式部署。 */
     val reimportPending: Boolean = false,
+    val subscriptions: List<DictionarySubscription> = emptyList(),
 ) {
     val pending: Boolean get() = reimportPending || selected != applied || selectedEnglish != appliedEnglish ||
-        downloadedWordRevision != appliedWordRevision
+        downloadedWordRevision != appliedWordRevision || subscriptionUpdatesPending
+
+    val subscriptionUpdatesPending: Boolean get() = subscriptions.any { source -> source.entries.any {
+        it.pendingDictionaryId.isNotBlank() && it.dictionaryId in selected
+    } }
 }
 
 /** Downloaded data stays outside Rime until explicitly applied. Never edits learned user dictionaries. */
@@ -57,6 +66,7 @@ class CellDictionaryStore(val directory: File) {
         private val lock = Any()
         @Volatile private var englishIndex: Pair<File, List<String>>? = null
         private val json = Json { ignoreUnknownKeys = true; prettyPrint = true }
+        private val revisions = ConcurrentHashMap<String, MutableStateFlow<Long>>()
         internal fun digest(bytes: ByteArray): String = MessageDigest.getInstance("SHA-256")
             .digest(bytes).joinToString("") { "%02x".format(it) }
 
@@ -101,6 +111,19 @@ class CellDictionaryStore(val directory: File) {
     private fun save(state: CellDictionaryState) {
         writeAtomic(File(directory, "state.json"), json.encodeToString(state))
         if (englishIndex?.first == directory) englishIndex = null
+        revisions[directory.absolutePath]?.update { it + 1 }
+    }
+
+    internal val revision: StateFlow<Long> get() = revisions.getOrPut(directory.absolutePath) { MutableStateFlow(0L) }
+
+    internal fun updateState(change: (CellDictionaryState) -> CellDictionaryState): CellDictionaryState = synchronized(lock) {
+        change(read()).also(::save)
+    }
+
+    internal fun deleteUnusedFiles(ids: Collection<String>) {
+        ids.forEach { id ->
+            runCatching { dictionaryFile(id).delete(); englishFile(id).delete(); strokeWordsFile(id).delete() }
+        }
     }
 
     private fun updateFile(revision: Int) = File(directory, "word-updates-$revision.json")
@@ -385,14 +408,23 @@ class CellDictionaryStore(val directory: File) {
     /** Commit only after the engine accepted the selection; repair its previous state on failure. */
     fun activate(ids: Set<String>, english: Boolean, prepareAndDeploy: (Set<String>, Boolean, Int) -> Unit): Unit = synchronized(lock) {
         val previous = read()
+        val replacements = previous.subscriptionReplacements()
+        val resolved = previous.resolveSubscriptionIds(ids)
+        val oldVersions = previous.subscriptions.flatMap { it.entries }
+            .filter { it.pendingDictionaryId.isNotBlank() }.map { it.dictionaryId }.toSet()
+        var retired: Set<String> = emptySet()
         try {
-            prepareAndDeploy(ids, english, previous.downloadedWordRevision)
-            markApplied(ids, english, previous.downloadedWordRevision)
+            prepareAndDeploy(resolved, english, previous.downloadedWordRevision)
+            val settled = read().settleSubscriptions(replacements)
+            retired = oldVersions - settled.selected - resolved - settled.subscriptionDictionaryIds()
+            save(settled.copy(installed = settled.installed.filterNot { it.id in retired }, applied = resolved,
+                appliedEnglish = english, appliedWordRevision = previous.downloadedWordRevision, reimportPending = false))
         } catch (error: Exception) {
             try { prepareAndDeploy(previous.applied, previous.appliedEnglish, previous.appliedWordRevision) }
             catch (restoreError: Exception) { error.addSuppressed(restoreError) }
             throw error
         }
+        deleteUnusedFiles(retired)
         if (previous.appliedWordRevision != previous.downloadedWordRevision) updateFile(previous.appliedWordRevision).delete()
     }
 }

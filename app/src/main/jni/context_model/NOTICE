@@ -1,0 +1,11 @@
+Context model inference
+
+The character model and custom attention operator originate from shenmin/cassotis-ime
+(GPL-3.0), revision 6c3ad0d2c0d6dbf68542e232f7d411876141542a.
+The light model is msime/pinyin-ime-keystroke-reranker-25M (Apache-2.0), revision
+9ce963999bd40ebede9f73f7e39a200e8d50f25e.
+
+Android adaptations include UTF-16 portability, SIMD portability, prefix/trie caching,
+bounded batches, terminal-node pruning and reclaimable ONNX Runtime allocators.
+Model licenses, data attribution and third-party notices are packaged in
+app/src/main/assets/licenses/context-models/.

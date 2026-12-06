@@ -7,6 +7,10 @@ add_library(rime_jni SHARED
     candidate_pins.cc
     basic_particle_choices.cc
     mixed_input.cc
+    context_ranker.cc
+    ../context_model/NeuralHost.cpp
+    ../context_model/cassotis/nc_pinyin_transformer_ort.cpp
+    ../context_model/cassotis/nc_trie_attention_avx2.cpp
 )
 
 # 日志开关：Debug 构建保留 verbose 日志（支持运行时切换），
@@ -23,7 +27,17 @@ target_include_directories(rime_jni PRIVATE
     ${CMAKE_SOURCE_DIR}/librime/src
     ${CMAKE_BINARY_DIR}/librime/src
     ${CMAKE_SOURCE_DIR}/librime-t9/src
+    ${CMAKE_SOURCE_DIR}/context_model/third_party
 )
+
+set_source_files_properties(../context_model/NeuralHost.cpp
+    ../context_model/cassotis/nc_pinyin_transformer_ort.cpp
+    ../context_model/cassotis/nc_trie_attention_avx2.cpp
+    PROPERTIES COMPILE_OPTIONS "-O2;-ffp-contract=off;-fvisibility=hidden;-Wno-error=deprecated-declarations")
+if(ANDROID_ABI MATCHES "x86")
+  set_property(SOURCE ../context_model/cassotis/nc_trie_attention_avx2.cpp APPEND
+      PROPERTY COMPILE_OPTIONS -mavx2 -mfma)
+endif()
 
 # 链接 librime 和其他依赖库
 target_link_libraries(rime_jni

@@ -11,11 +11,19 @@ import com.kingzcheung.xime.settings.CellDictionaryState
 import com.kingzcheung.xime.settings.CellWordAutoUpdate
 import com.kingzcheung.xime.settings.DictionaryExport
 import com.kingzcheung.xime.settings.DictionaryExportSources
+import com.kingzcheung.xime.settings.DictionarySubscription
+import com.kingzcheung.xime.settings.DictionarySubscriptionConfig
+import com.kingzcheung.xime.settings.DictionarySubscriptionProgress
+import com.kingzcheung.xime.settings.DictionarySubscriptionStore
+import com.kingzcheung.xime.settings.DictionarySubscriptions
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -27,6 +35,8 @@ data class CellDictionaryUiState(
     val message: String? = null,
     val error: Boolean = false,
     val autoUpdate: Boolean = true,
+    val progress: Float? = null,
+    val canCancel: Boolean = false,
 )
 
 class CellDictionaryViewModel(application: Application) : AndroidViewModel(application) {
@@ -34,9 +44,17 @@ class CellDictionaryViewModel(application: Application) : AndroidViewModel(appli
     private val store = CellDictionaryManager.store(context)
     private val state = MutableStateFlow(CellDictionaryUiState())
     val uiState = state.asStateFlow()
+    private val writes = Mutex()
+    private var operation: Job? = null
 
     init {
         state.update { it.copy(autoUpdate = CellWordAutoUpdate.isEnabled(context)) }
+        viewModelScope.launch {
+            store.revision.drop(1).collectLatest {
+                val current = withContext(Dispatchers.IO) { runCatching { store.read() }.getOrNull() }
+                if (current != null) state.update { it.copy(dictionaries = current) }
+            }
+        }
         work("读取词库…", initially = true) { null }
     }
 
@@ -50,22 +68,25 @@ class CellDictionaryViewModel(application: Application) : AndroidViewModel(appli
     }
 
     /** 开关的保存排队写，下载、导入、应用等等它们写完再读，读到的一定是最后拨的样子。 */
-    private val writes = Mutex()
-
-    private fun work(message: String, initially: Boolean = false, action: suspend () -> String?) {
+    private fun work(message: String, initially: Boolean = false, cancellable: Boolean = false, action: suspend () -> String?) {
         if (state.value.busy && !initially) return
-        state.update { it.copy(busy = true, message = message, error = false) }
-        viewModelScope.launch {
+        state.update { it.copy(busy = true, message = message, error = false, progress = null, canCancel = cancellable) }
+        operation = viewModelScope.launch {
             try {
                 val result = withContext(Dispatchers.IO) { writes.withLock { action() to store.read() } }
                 state.update { it.copy(dictionaries = result.second, message = result.first, error = false) }
             } catch (cancelled: CancellationException) {
+                state.update { it.copy(message = "已取消", error = false) }
                 throw cancelled
             } catch (error: Exception) {
-                state.update { it.copy(message = error.message ?: "操作失败，请重试", error = true) }
-            } finally { state.update { it.copy(busy = false) } }
+                val current = withContext(Dispatchers.IO) { runCatching { store.read() }.getOrNull() }
+                state.update { it.copy(dictionaries = current ?: it.dictionaries,
+                    message = error.message ?: "操作失败，请重试", error = true) }
+            } finally { state.update { it.copy(busy = false, progress = null, canCancel = false) } }
         }
     }
+
+    fun cancelOperation() { if (state.value.canCancel) operation?.cancel() }
 
     fun download(offer: CellDictionaryOffer) = work("正在下载 ${offer.name}…") {
         val installed = store.install(CellDictionaryManager.download(context, offer), offer)
@@ -134,6 +155,44 @@ class CellDictionaryViewModel(application: Application) : AndroidViewModel(appli
     fun selectEnglish(selected: Boolean) = saveChoice({ it.copy(selectedEnglish = selected) }) {
         store.selectEnglish(selected)
     }
+
+    private fun subscriptionProgress(progress: DictionarySubscriptionProgress) {
+        state.update { it.copy(message = if (progress.parsing) "正在导入 ${progress.name}…" else "正在下载 ${progress.name}…",
+            progress = if (!progress.parsing && progress.total > 0)
+                (progress.downloaded.toFloat() / progress.total).coerceIn(0f, 1f) else null) }
+    }
+
+    fun saveSubscription(id: String?, config: DictionarySubscriptionConfig) = work("正在保存来源…", cancellable = true) {
+        val sources = DictionarySubscriptionStore(store)
+        val previous = store.read().subscriptions.find { it.id == id }
+        val sourceId = if (id == null) sources.add(config.name, config.url, config.kind,
+            config.autoUpdate, config.intervalHours).id else {
+            sources.edit(id, config.name, config.url, config.kind, config.autoUpdate, config.intervalHours)
+            id
+        }
+        if (previous == null || previous.url != config.url || previous.kind != config.kind) {
+            DictionarySubscriptions.refresh(context, sourceId,
+                selectNew = id == null && config.kind == DictionarySubscription.FILE, progress = ::subscriptionProgress)
+            if (store.read().pending) "来源已保存，点「应用更改」后生效" else "来源已保存"
+        } else "来源已保存"
+    }
+
+    fun refreshSubscription(id: String, key: String? = null) = work("正在检查来源更新…", cancellable = true) {
+        val result = DictionarySubscriptions.refresh(context, id, key, selectNew = key != null, progress = ::subscriptionProgress)
+        if (store.read().pending) "词库已下载，点「应用更改」后生效"
+        else if (result.changed) "来源已更新" else "来源已是最新"
+    }
+
+    fun removeSubscription(id: String) = work("正在移除来源…") {
+        DictionarySubscriptionStore(store).remove(id)
+        "已移除来源，已下载的词库保留在本地"
+    }
+
+    fun selectSubscription(id: String, key: String, selected: Boolean) = saveChoice({ current ->
+        val dictionary = current.subscriptions.find { it.id == id }?.entries?.find { it.key == key }?.dictionaryId
+        if (dictionary.isNullOrBlank()) current else current.copy(selected =
+            if (selected) current.selected + dictionary else current.selected - dictionary)
+    }) { DictionarySubscriptionStore(store).select(id, key, selected) }
 
     fun checkWordUpdates() = work("正在检查词库更新…") {
         if (CellDictionaryManager.checkWordUpdates(context)) "词库更新已下载，点「应用更改」后生效"
