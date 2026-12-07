@@ -3111,6 +3111,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
             service.uiState.value.let { (it.isAsciiMode || it.inputProfile.typesLettersDirectly) && !it.inputTarget.isInternal } &&
             SettingsPreferences.getPrefsPublic(service).getBoolean(EnglishAutoSpace.PREF_KEY, false)
         val picked = associationWordAt(state, index)
+        val associationContext = service.predictionManager.lastCommittedText
         val prefix = state.pendingEnglishText
         val spellingSuggestions = !autoSpace && !nextWordPick && picked != null && prefix.isNotEmpty() &&
             !picked.startsWith(prefix, ignoreCase = true) && SettingsPreferences.getPrefsPublic(service).getBoolean(
@@ -3130,6 +3131,10 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
             },
             suffix = if (autoSpace) " " else "")
         if (!accepted) return false
+        if (!state.isDeletionRecovery && !state.isShowingRecentClipboard && !emailSuffix && !nextWordPick &&
+            state.pendingEnglishText.isEmpty() && service.isChineseMode && !service.isSecretEditor() &&
+            !service.uiState.value.inputTarget.isInternal && picked != null)
+            service.predictionManager.recordAssociationSelection(associationContext, picked)
         if (!state.isDeletionRecovery) associationWordAt(state, index)?.let(com.kingzcheung.xime.stats.TypingStats::onAssociationPicked)
         if (autoSpace) associationWordAt(state, index)?.let(englishAutoSpace::arm)
         if (caret != null && picked != null) selectedEnglishCompletion.arm(prefix, picked,

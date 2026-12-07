@@ -241,6 +241,24 @@ class PredictionManager(
         learn(text, learningHistory.accept(_lastCommittedText, text))
     }
 
+    fun recordAssociationSelection(prefix: String, text: String) {
+        if (com.kingzcheung.xime.settings.IncognitoState.active || !SettingsPreferences.isSmartPredictionEnabled(context) ||
+            prefix.isEmpty() || _lastCommittedText != (prefix + text).takeLast(MAX_CONTEXT_LENGTH)) return
+        val bridge = traditionalBridge()
+        if (bridge == null && AssociationManager.isInitialized()) {
+            AssociationManager.recordSelection(prefix, text)
+            return
+        }
+        val generation = AssociationManager.learningGeneration
+        serviceScope.launch(learningLane) {
+            if (!AssociationManager.isInitialized() && !AssociationManager.initialize(context)) return@launch
+            if (generation != AssociationManager.learningGeneration || com.kingzcheung.xime.settings.IncognitoState.active ||
+                !SettingsPreferences.isSmartPredictionEnabled(context)) return@launch
+            AssociationManager.recordSelection(bridge?.toSimplified?.invoke(prefix) ?: prefix,
+                bridge?.toSimplified?.invoke(text) ?: text)
+        }
+    }
+
     /** 学习记录一律存简体，切回简体后繁体时打的也能联想出来。 */
     private fun learn(text: String, neighbours: LearningNeighbours) {
         val (preceding, previous, wordContext) = neighbours
