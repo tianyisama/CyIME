@@ -1,0 +1,114 @@
+package com.kingzcheung.xime.association
+
+import android.app.Application
+import androidx.test.core.app.ApplicationProvider
+import com.kingzcheung.xime.service.PredictionManager
+import com.kingzcheung.xime.settings.IncognitoState
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.io.File
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = Application::class)
+class AssociationPreferenceTest {
+    private val app get() = ApplicationProvider.getApplicationContext<Application>()
+
+    @Before fun clean() { File(app.filesDir, "user_ngram_cache.json").delete() }
+
+    private fun engine(): Pair<NgramFusionEngine, UserNgramCache> {
+        val cache = UserNgramCache(app).apply { saveDelayMs = 600_000L }
+        return NgramFusionEngine(app, cache).also { assertTrue(runBlocking { it.initialize() }) } to cache
+    }
+
+    @Test fun explicitSingleCharacterChoicesOvercomeUnrelatedSuffixHistoryAndSurviveReload() = runBlocking {
+        val (engine, cache) = engine()
+        repeat(64) {
+            engine.recordUserInput("晚上好")
+            engine.recordUserInput("啊", "晚上好", "晚上好")
+        }
+        assertNotEquals("喵", engine.fuseCandidates("早上好", true).first().text)
+        repeat(3) {
+            engine.recordUserInput("早上好")
+            engine.recordUserInput("喵", "早上好", "早上好")
+            engine.recordSelection("早上好", "喵")
+        }
+        assertEquals("喵", engine.fuseCandidates("早上好", true).first().text)
+        assertTrue(cache.selectedCandidates("晚上好").isEmpty())
+        assertEquals("啊", engine.fuseCandidates("晚上好", true).first().text)
+        engine.saveCache()
+        val (restored, restoredCache) = this@AssociationPreferenceTest.engine()
+        assertEquals("喵", restored.fuseCandidates("早上好", true).first().text)
+        assertEquals(cache.snapshot().selections, restoredCache.snapshot().selections)
+    }
+
+    @Test fun changingTheSelectionReplacesTheRecentPreferenceWithoutPinning() {
+        val (engine, _) = engine()
+        repeat(32) { engine.recordSelection("早上好", "喵") }
+        assertEquals("喵", engine.fuseCandidates("早上好", true).first().text)
+        repeat(3) { engine.recordSelection("早上好", "呀") }
+        assertEquals("呀", engine.fuseCandidates("早上好", true).first().text)
+    }
+
+    @Test fun selectionsKeepSentenceBoundariesAndSupplementaryCharacters() {
+        val preferences = AssociationPreferences()
+        assertTrue(preferences.record("之前的话，早上好", "喵"))
+        assertEquals("喵", preferences.predict("早上好").single().text)
+        assertTrue(preferences.predict("晚上好").isEmpty())
+        val context = "𠀀".repeat(30) + "好"
+        val key = AssociationPreferences.contextKey(context)
+        assertEquals(24, key.codePointCount(0, key.length))
+        assertTrue(preferences.record(context, "😀"))
+        assertEquals("😀", preferences.predict(context).single().text)
+        assertFalse(preferences.record("", "喵"))
+        assertFalse(preferences.record("早上好", "？"))
+    }
+
+    @Test fun selectionsRoundTripAndOldFilesRemainCompatible() {
+        val original = PersonalLearningData(selections = listOf(AssociationPreference("早上好", "喵", 1.75f)))
+        assertEquals(original, PersonalLearningData.decode(original.encodeForEditing()))
+        assertEquals(original, original.mergedWith(original))
+        val old = JSONObject(original.encode()).apply { remove("selections") }.toString()
+        assertTrue(PersonalLearningData.decode(old).selections.isEmpty())
+        val invalid = JSONObject(original.encode()).apply {
+            getJSONArray("selections").getJSONObject(0).put("weight", -1)
+        }.toString()
+        assertThrows(IllegalArgumentException::class.java) { PersonalLearningData.decode(invalid) }
+    }
+
+    @Test fun acceptedCommitIsRequiredAndIncognitoNeverAddsSelectionPreferences() = runBlocking {
+        AssociationManager.release()
+        AssociationManager.importLearningData(app, PersonalLearningData(), false)
+        assertTrue(AssociationManager.initialize(app))
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val prediction = PredictionManager(app, scope, {})
+            prediction.committedToEditor("早上好", "早上好")
+            prediction.recordInput("早上好")
+            prediction.recordAssociationSelection("早上好", "喵")
+            assertTrue(AssociationManager.learningData(app).selections.isEmpty())
+            prediction.committedToEditor("喵", "早上好喵")
+            prediction.recordInput("喵")
+            prediction.recordAssociationSelection("早上好", "喵")
+            val saved = AssociationManager.learningData(app).selections
+            assertEquals(listOf(AssociationPreference("早上好", "喵", 1f)), saved)
+            prediction.recordAssociationSelection("别处", "喵")
+            IncognitoState.manual = true
+            prediction.recordAssociationSelection("早上好", "喵")
+            assertEquals(saved, AssociationManager.learningData(app).selections)
+        } finally {
+            IncognitoState.manual = false
+            scope.cancel()
+            AssociationManager.release()
+        }
+    }
+}

@@ -936,6 +936,11 @@ class MixedOrder : public Filter {
                                        (phrase && (phrase->correction_marks().find('=') != std::string::npos ||
                                                    phrase->fuzzy_spelling())));
     const bool spelt = mixed->typed_full() && !corrected;
+    const auto& raw_input = engine_->context()->input();
+    const bool explicit_english = mixed->explicit_word() ||
+        std::any_of(raw_input.begin(), raw_input.end(), [](char ch) { return ch >= 'A' && ch <= 'Z'; });
+    const bool learned_chinese = phrase && !corrected && phrase->entry().commit_count > 0 &&
+        !std::any_of(first->text().begin(), first->text().end(), IsLetter);
     double gap = 0;
     int place;  // 0 first, 1 second, -1 left out
     if (!covers) {
@@ -967,6 +972,7 @@ class MixedOrder : public Filter {
       }
     }
     if (mixed->completion() && first && place == 0) place = 1;
+    if (covers && learned_chinese && !explicit_english && place == 0) place = 1;
     if (!mixed->completion() && mixed->explicit_word() && genuine && genuine->type() == "sentence" &&
         first->text() != mixed->text()) place = 0;
     if (place >= 0) head.insert(head.begin() + std::min<size_t>(place, head.size()), mixed);

@@ -18,6 +18,7 @@ data class PersonalLearningData(
     val continuations: List<PersonalContinuation> = emptyList(),
     /** 打字学到的词组接续（上一个词 → 紧接着打的词），见 [TypedPhraseTable]；和导入的个人语料方案分开存、分开算。 */
     val phrases: List<PersonalContinuation> = emptyList(),
+    val selections: List<AssociationPreference> = emptyList(),
 ) {
     val uniqueSequences get() = bigrams.size + trigrams.size
     val observations get() = (bigrams + trigrams).sumOf { it.count.toLong() }
@@ -35,6 +36,9 @@ data class PersonalLearningData(
             }))
             .put("phrases", JSONArray().apply {
                 phrases.forEach { put(JSONObject().put("context", it.context).put("text", it.text).put("count", it.count)) }
+            })
+            .put("selections", JSONArray().apply {
+                selections.forEach { put(JSONObject().put("context", it.context).put("text", it.text).put("weight", it.weight)) }
             })
             .apply { if (profileReference != null) put("profileReference", profileReference) }.toString()
     }
@@ -62,7 +66,10 @@ data class PersonalLearningData(
             append("  \"recentInputs\": ").append(JSONArray(recentInputs).toString()).append(",\n")
             append("  \"profile\": {\n    \"name\": ").append(JSONObject.quote(profileName)).append(",\n")
             append("    \"entries\": ").append(entries).append("\n  },\n")
-            append("  \"phrases\": ").append(phraseRows).append("\n}\n")
+            append("  \"phrases\": ").append(phraseRows).append(",\n")
+            append("  \"selections\": ").append(lines(selections.map {
+                JSONObject().put("context", it.context).put("text", it.text).put("weight", it.weight).toString()
+            }, "  ")).append("\n}\n")
         }
     }
 
@@ -91,8 +98,14 @@ data class PersonalLearningData(
             imported.phrases.forEach { counts.merge(it.context to it.text, it.count, ::maxOf) }
             counts.map { PersonalContinuation(it.key.first, it.key.second, it.value) }
         }
+        val preferences = LinkedHashMap<Pair<String, String>, AssociationPreference>()
+        (selections + imported.selections).forEach { row ->
+            val key = row.context to row.text
+            if (row.weight > (preferences[key]?.weight ?: 0f)) preferences[key] = row
+        }
         return copy(bigrams = merge(bigrams, imported.bigrams), trigrams = merge(trigrams, imported.trigrams),
-            profileName = profileName.ifEmpty { imported.profileName }, continuations = profile, phrases = typed).boundedForStorage()
+            profileName = profileName.ifEmpty { imported.profileName }, continuations = profile, phrases = typed,
+            selections = preferences.values.toList()).boundedForStorage()
     }
 
     /**
@@ -111,8 +124,9 @@ data class PersonalLearningData(
         val r = if (recentInputs.size > MAX_RECENT) recentInputs.takeLast(MAX_RECENT) else recentInputs
         var p = if (phrases.size > PHRASES_HIGH_WATER) phrases.sortedByDescending { it.count }.take(PHRASES_KEPT) else phrases
         while (p.any { it.count > MAX_COUNT }) p = p.map { it.copy(count = maxOf(1, it.count / 2)) }
-        return if (b === bigrams && t === trigrams && r === recentInputs && p === phrases) this
-        else copy(bigrams = b, trigrams = t, recentInputs = r, phrases = p)
+        val s = AssociationPreferences.bounded(selections)
+        return if (b === bigrams && t === trigrams && r === recentInputs && p === phrases && s === selections) this
+        else copy(bigrams = b, trigrams = t, recentInputs = r, phrases = p, selections = s)
     }
 
     companion object {
@@ -308,10 +322,23 @@ data class PersonalLearningData(
                 PersonalContinuation(previous, next, count(row))
             }
             val recent = root.optJSONArray("recentInputs") ?: JSONArray()
+            val selected = root.optJSONArray("selections") ?: JSONArray()
+            require(selected.length() <= AssociationPreferences.MAX_ENTRIES) { "联想选择记录过多" }
+            val seenSelections = hashSetOf<Pair<String, String>>()
+            val selections = List(selected.length()) { index ->
+                val row = selected.getJSONObject(index)
+                val context = row.getString("context")
+                val next = row.getString("text")
+                val weight = row.getDouble("weight").toFloat()
+                require(AssociationPreferences.valid(context, next) && weight.isFinite() && weight > 0f && weight <= 16f) { "无效的联想选择记录" }
+                require(seenSelections.add(context to next)) { "重复的联想选择记录" }
+                AssociationPreference(context, next, weight)
+            }
+            require(lenient || AssociationPreferences.bounded(selections) === selections) { "联想选择记录过多" }
             require(lenient || recent.length() <= MAX_RECENT)
             return PersonalLearningData(sequences("bigrams", 2), sequences("trigrams", 3),
                 List(recent.length()) { recent.getString(it).also { value -> require(value.length in 1..2) } },
-                profile?.optString("name").orEmpty().also { require(it.length <= 100) }, continuations, phrases)
+                profile?.optString("name").orEmpty().also { require(it.length <= 100) }, continuations, phrases, selections)
         }
     }
 }

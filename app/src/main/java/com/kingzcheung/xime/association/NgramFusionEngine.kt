@@ -98,6 +98,8 @@ class NgramFusionEngine(private val context: Context, private val userNgramCache
             TypedPhraseTable.withinCommit(text, typedWordLookup, lexicalPair), wordContext)
     }
 
+    fun recordSelection(context: String, text: String) = userNgramCache.recordSelection(context, text)
+
     private fun knownWord(word: String): Boolean = learningLexicon.knows(word)
     
     /** [afterWholeWord]: see [BaseAssociationModel.predict]; only the corpus table depends on it. */
@@ -175,6 +177,17 @@ class NgramFusionEngine(private val context: Context, private val userNgramCache
             if (score > 0f) allCandidates[word] = (allCandidates[word] ?: 0f) + score
         }
 
+        val selected = userNgramCache.selectedCandidates(context)
+        val totalSelected = selected.sumOf { it.weight.toDouble() }.toFloat()
+        if (totalSelected > 0f) {
+            // Explicit choices can overcome corpus frequency. Recent alternatives gradually replace
+            // the preference instead of permanently pinning a once-selected continuation.
+            val confidence = .85f * minOf(1f, totalSelected / 3f)
+            allCandidates.replaceAll { _, score -> score * (1f - confidence) }
+            selected.forEach { row ->
+                allCandidates[row.text] = (allCandidates[row.text] ?: 0f) + confidence * row.weight / totalSelected
+            }
+        }
         return allCandidates.map { (word, score) ->
             AssociationCandidate(word, score)
         }.sortedByDescending { it.score }
