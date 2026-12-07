@@ -194,10 +194,16 @@ bool CaptureContextRanking(rime::Context* ctx, const std::string& schema) {
         phrase->start() != first->start() || phrase->end() != first->end() ||
         phrase->code().size() != first->code().size() ||
         phrase->fuzzy_spelling() != first->fuzzy_spelling() || phrase->correction_marks() != correction) continue;
+    // Without surrounding text the native first learned reading already reflects actual
+    // choices and recency. Keep that slot; an available context can still change the reading.
+    if (request.prefix.empty() && phrase == first && phrase->entry().commit_count > 0) continue;
     request.slots.push_back(i);
     request.words.push_back(head[i]->text());
-    // Learning is a preference, not an implicit permanent pin that can defeat any context score.
-    request.learned_bonus.push_back(phrase->type() == "user_phrase" ? 0.35 : 0.0);
+    const double commits = std::max(0, phrase->entry().commit_count);
+    const double learned = commits > 0 ? std::min(request.prefix.empty() ? 3.0 : 0.6,
+        std::log1p(commits) * (request.prefix.empty() ? 0.8 : 0.2)) :
+        phrase->type() == "user_phrase" ? 0.35 : 0.0;
+    request.learned_bonus.push_back(learned);
   }
   std::lock_guard<std::mutex> lock(state_mutex);
   if (!enabled.load()) return false;
