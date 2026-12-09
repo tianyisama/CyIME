@@ -21,6 +21,7 @@ class UserNgramCache(context: Context) {
     private var profileIndex = PersonalContinuationIndex(emptyList())
     /** 打字学到的词组接续：上一次上屏的词 → 紧接着上屏的词（「明天」后面接「开会」），联想里整词给出。 */
     private val phrases = TypedPhraseTable()
+    private val selections = AssociationPreferences()
     private val stateLock = Any()
     private val fileMutex = Mutex()
     private val saveScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -126,6 +127,14 @@ class UserNgramCache(context: Context) {
 
     fun profileCandidates(context: String): List<AssociationCandidate> = synchronized(stateLock) { profileIndex.predict(context) }
 
+    fun recordSelection(context: String, text: String) = synchronized(stateLock) {
+        if (!selections.record(context, text)) return@synchronized
+        dirty = true
+        if (pendingSave?.isActive != true) scheduleSave(saveDelayMs)
+    }
+
+    fun selectedCandidates(context: String): List<AssociationPreference> = synchronized(stateLock) { selections.predict(context) }
+
     /** 打字学到的、上文最后一个词后面接过的词（各自占比）和这个词后面一共接过几次，见 [TypedPhraseTable.predict]。 */
     fun phraseCandidates(context: String, topK: Int = 10): TypedPhraseTable.Prediction =
         synchronized(stateLock) { phrases.predict(context, topK) }
@@ -143,7 +152,7 @@ class UserNgramCache(context: Context) {
     fun snapshot(): PersonalLearningData = synchronized(stateLock) {
         PersonalLearningData(bigramTrie.getAllEntries().map { LearnedSequence(it.first, it.second) },
             trigramTrie.getAllEntries().map { LearnedSequence(it.first, it.second) }, recentInputs.toList(), profileName, continuations,
-            phrases.entries())
+            phrases.entries(), selections.entries())
     }
     private fun replaceInMemory(data: PersonalLearningData) = synchronized(stateLock) {
         bigramTrie.clear(); trigramTrie.clear()
@@ -154,6 +163,7 @@ class UserNgramCache(context: Context) {
         continuations = data.continuations
         profileIndex = PersonalContinuationIndex(continuations)
         phrases.replaceWith(data.phrases)
+        selections.replaceWith(data.selections)
     }
     // AtomicFile.finishWrite 在替换失败时可能只写日志。引用文件没换成时绝不能删除原来的语料。
     private fun writeAtomically(target: File, bytes: ByteArray) {
