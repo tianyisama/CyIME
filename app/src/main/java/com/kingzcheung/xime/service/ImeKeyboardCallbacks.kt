@@ -493,6 +493,7 @@ internal fun rememberImeKeyboardCallbacks(
                 onUndoPinyinSyllable = syllableSelector::undo,
             ),
             candidateMenu = CandidateMenuCallbacks(
+                onSnapshotCandidateSelect = service.keyRouter::selectCandidateSnapshot,
                 updatedTapIndex = { snapshot, index, global ->
                     snapshot.updatedTapIndex(service.candidateState.value, index, global,
                         service.rimeEngine.refinedRevision(snapshot.engineRevision))

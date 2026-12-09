@@ -6,6 +6,12 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class CandidateTapTest {
+    @Test fun aRefinementCanMoveThePressedWordBeyondTheDisplayedPage() {
+        val snapshot = CandidateState(candidates = listOf("他们"), candidateComments = listOf("ta men"),
+            inputText = "tamen", isComposing = true, engineRevision = 7)
+        val rows = MutableList(64) { RimeCandidate("第$it", "other") }.apply { set(48, RimeCandidate("他们", "ta men")) }
+        assertEquals(48, snapshot.refinedTapGlobalIndex(0, false) { offset, count -> rows.drop(offset).take(count) })
+    }
     private val old = CandidateState(
         candidates = listOf("你", "泥", "尼"), candidateComments = List(3) { "ni" },
         inputText = "ni", isComposing = true, engineRevision = 7

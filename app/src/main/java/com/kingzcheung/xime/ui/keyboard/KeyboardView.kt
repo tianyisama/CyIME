@@ -1740,6 +1740,37 @@ fun KeyboardView(
                     SentenceCandidateHighlight(owner.sentence(replacement), owner.start, owner.start + replacement.length)
                 },
                 LocalCorrectionFullScheme provides correctionScheme.takeIf { !doublePinyinKeysShown }) {
+            val selectCandidateFromBar: (Int) -> Unit = select@{ index ->
+                if (sentenceEdit != null) {
+                    if (index == 0) applySentenceEdit(true)
+                    else if (sentenceWordsCode == sentenceCode && sentenceWordsSelection == sentenceSelected)
+                        sentenceWordIndices.getOrNull(index - 1)?.let { sentenceWords.getOrNull(it) }?.let { selectSentenceCandidate(it) }
+                    return@select
+                }
+                if (liveGlide != null || englishGlide != null) return@select
+                val global = !showHandwritingCandidates && expandedDataMode && !cs.showsCalculator
+                // 单字筛选后的栏内位置要先还原成所见列表的全局位置，再核对这一个词。
+                val original = if (global) railExpanded.getOrNull(index)?.first ?: return@select else index
+                val snapshotSelect = callbacks.candidateMenu.onSnapshotCandidateSelect
+                if (!showHandwritingCandidates && cs.isComposing && !cs.showsCalculator &&
+                    !cs.isShowingRecentClipboard && cs.pendingEnglishText.isEmpty() && snapshotSelect != null) {
+                    closePreeditEditor()
+                    clearCandidateStroke()
+                    snapshotSelect(cs, original, global)
+                    return@select
+                }
+                val selected = if (showHandwritingCandidates || callbacks.isCandidateSnapshotCurrent(cs)) original
+                    else callbacks.candidateMenu.updatedTapIndex(cs, original, global) ?: return@select
+                closePreeditEditor()
+                if (showHandwritingCandidates && index in handwritingCandidates.indices) {
+                    selectHandwriting(index)
+                } else if (global) {
+                    callbacks.onGlobalCandidateSelect?.let { clearCandidateStroke(); it(selected) }
+                } else {
+                    clearCandidateStroke()
+                    callbacks.onCandidateSelect(selected)
+                }
+            }
             ScaledCandidateBar(candidateBarScaleState.floatValue) {
             CandidateBar(
                 modifier = Modifier.candidateStrokeGesture(candidatePageExpanded && !state.isAsciiMode &&
@@ -1765,6 +1796,8 @@ fun KeyboardView(
                 glidePreviewText = glideCandidatePreview.value,
                 isGlidePreview = liveGlide != null || englishGlide != null,
                 directEnglishInput = state.isAsciiMode || state.inputProfile.typesLettersDirectly,
+                selectionOwner = listOf(state.inputSessionId, state.currentSchemaId, expandedDataMode,
+                    singleCharFilter, strokeCode, glossSwap, showHandwritingCandidates),
                 page = barPage,
                 candidatePageExpanded = candidatePageExpanded,
                 strokeFilterLabel = if (strokeActive) candidateStrokeLabel(strokeCode) else "",
@@ -1834,29 +1867,8 @@ fun KeyboardView(
                     },
                     onClipboardImageSelect = callbacks.onClipboardImageSelect,
                     onExpandClipboardImages = callbacks.onExpandClipboardImages,
-                    onCandidateSelect = select@{ index ->
-                        if (sentenceEdit != null) {
-                            if (index == 0) applySentenceEdit(true)
-                            else if (sentenceWordsCode == sentenceCode && sentenceWordsSelection == sentenceSelected)
-                                sentenceWordIndices.getOrNull(index - 1)?.let { sentenceWords.getOrNull(it) }?.let { selectSentenceCandidate(it) }
-                            return@select
-                        }
-                        if (liveGlide != null || englishGlide != null) return@select
-                        val global = !showHandwritingCandidates && expandedDataMode && !cs.showsCalculator
-                        // 单字筛选后的栏内位置要先还原成所见列表的全局位置，再核对这一个词。
-                        val original = if (global) railExpanded.getOrNull(index)?.first ?: return@select else index
-                        val selected = if (showHandwritingCandidates || callbacks.isCandidateSnapshotCurrent(cs)) original
-                            else callbacks.candidateMenu.updatedTapIndex(cs, original, global) ?: return@select
-                        closePreeditEditor()
-                        if (showHandwritingCandidates && index in handwritingCandidates.indices) {
-                            selectHandwriting(index)
-                        } else if (global) {
-                            callbacks.onGlobalCandidateSelect?.let { clearCandidateStroke(); it(selected) }
-                        } else {
-                            clearCandidateStroke()
-                            callbacks.onCandidateSelect(selected)
-                        }
-                    },
+                    onCandidateSelect = selectCandidateFromBar,
+                    onCandidatePressSelect = selectCandidateFromBar,
                     onCandidateStripScrolled = {
                         if (sentenceEdit != null) return@CandidateBarCallbacks
                         // 展开着滑候选栏：收起展开页，候选栏接着用展开列表滑下去，同一个候选不出现两次。

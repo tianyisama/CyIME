@@ -326,6 +326,8 @@ data class PreeditEditCallbacks(
 
 /** 候选长按卡片（删除、固定、拆词重选）和候选展开页。见 [KeyboardCallbacks]。 */
 data class CandidateMenuCallbacks(
+    /** Select from the frame captured at pointer down, even if a refinement moved the row off-screen. */
+    val onSnapshotCandidateSelect: ((com.kingzcheung.xime.service.CandidateState, Int, Boolean) -> Unit)? = null,
     // 长按候选删除自造词：index 为候选栏显示索引（候选栏→服务层透传）
     val onCandidateDelete: ((Int) -> Unit)? = null,
     /**

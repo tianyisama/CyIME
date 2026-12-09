@@ -3506,8 +3506,10 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         if (hasPendingCandidateCommit) return
         val displayed = service.candidateState.value
         val refined = if (fromTap) service.rimeEngine.refinedRevision(snapshot.engineRevision) else null
+        val relocated = if (refined != null && snapshot.inputText == displayed.inputText)
+            refinedTapIndex(snapshot, index, expandedCandidate != null, refined) else null
         if (!snapshot.hasSameSelectionSource(displayed) && !snapshot.stillOffers(displayed, index, expandedCandidate) &&
-            (refined == null || snapshot.updatedTapIndex(displayed, index, expandedCandidate != null, refined) == null)) {
+            relocated == null) {
             // 只记发生次数，用来统计点击因候选已变化而作废的频率；不记候选内容。
             FileLogger.w("InputLatency", "candidate tap dropped: source changed")
             return
@@ -3518,8 +3520,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
             FileLogger.w("InputLatency", "candidate tap dropped: revision changed")
             return
         }
-        val relocated = if (refined != null)
-            refinedTapIndex(snapshot, index, expandedCandidate != null, refined) ?: return else null
+        if (refined != null && relocated == null) return
         // 展开页点选（expandedCandidate 非空）：取词/注释以展开页显示的同一份
         // 全量列表为准（所见即所得）。index 是全量索引，不得用于索引引擎当前页的
         // candidates/candidateComments——部分选拼音（SELECTION 态）或候选超页时
@@ -3901,6 +3902,16 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         service.sessionController.refreshInputBoxComposition()
     }
 
+    internal fun selectCandidateSnapshot(snapshot: CandidateState, index: Int, global: Boolean) {
+        if (usesDirectFieldInput || hasPendingCandidateCommit) return
+        service.composeViewRef?.let { service.feedbackManager.performKeyPressEffect(view = it) }
+        if (commitHeldCandidateEnglish(snapshot, index, global)) return
+        postRimeJob("select_snapshot") {
+            if (global) selectCandidateGlobalAsync(index, snapshot)
+            else selectCandidateAsync(index, snapshot = snapshot, fromTap = true)
+        }
+    }
+
     internal fun selectCandidate(index: Int) {
         if (usesDirectFieldInput && !service.candidateState.value.isShowingRecentClipboard) return
         service.composeViewRef?.let { service.feedbackManager.performKeyPressEffect(view = it) }
@@ -4079,11 +4090,13 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
             }
             val displayed = service.candidateState.value
             val refined = service.rimeEngine.refinedRevision(snapshot.engineRevision)
+            val relocated = if (refined != null && snapshot.inputText == displayed.inputText)
+                refinedTapIndex(snapshot, globalIndex, true, refined) else null
             if (!snapshot.stillOffers(displayed, globalIndex, expandedCandidate) &&
-                (refined == null || snapshot.updatedTapIndex(displayed, globalIndex, true, refined) == null)) return
+                relocated == null) return
             if (service.japaneseInputController.commit(globalIndex)) return
             val resolved = if (refined == null) globalIndex
-                else refinedTapIndex(snapshot, globalIndex, true, refined) ?: return
+                else relocated ?: return
             val selection = service.rimeEngine.selectCandidateAtRevision(resolved, refined ?: snapshot.engineRevision, global = true) ?: return
             val glideEntry = service.candidateTransform.glideAlternatives.entry
             service.candidateTransform.glideAlternatives.clear()
