@@ -119,6 +119,22 @@ class ContextModelIntegrationTest {
         }
     }
 
+    @Test fun publicationWaitsForScoresAndTimeoutRejectsLateResultsUntilNewInput() = kotlinx.coroutines.runBlocking {
+        use(ContextModelCatalog.STANDARD)
+        suspend fun publish(raw: RimeProcessResult, timeout: Long) = com.kingzcheung.xime.model.awaitContextRefinement(
+            timeout, { ContextPrediction.completionVersion }, { ContextPrediction.awaitCompletionAfter(it) },
+            { engine.contextRankingState(raw.engineRevision) }, { engine.finishOmissionPublication(raw, it) })
+        val scored = publish(type("zwy", "话说"), 250L)
+        assertEquals("这玩意", scored?.candidates?.first()?.text)
+        val raw = type("zwy", "话说")
+        val fallback = publish(raw, 0L)
+        assertEquals("植物园", fallback?.candidates?.first()?.text)
+        Thread.sleep(100)
+        assertNull(engine.refineContextResult(raw.engineRevision))
+        assertEquals("植物园", engine.getCandidates().first())
+        assertEquals("这玩意", ranked(type("zwy", "话说")).candidates.first().text)
+    }
+
     @Test fun oldInferenceCannotReplaceNewInputOrAHandHighlightedCandidate() {
         use(ContextModelCatalog.STANDARD)
         val old = type("zwy", "话说")

@@ -158,6 +158,12 @@ class ContextMenu final : public Menu {
 }
 
 namespace cyime {
+int ContextRankingState() {
+  std::lock_guard<std::mutex> lock(state_mutex);
+  if (!enabled.load() || !pending.request.id || pending.handled) return 0;
+  return pending.scored ? 2 : 1;
+}
+
 bool CaptureContextRanking(rime::Context* ctx, const std::string& schema) {
   if (!enabled.load(std::memory_order_relaxed)) return false;
   Request request;

@@ -2359,6 +2359,8 @@ class RimeEngine {
     }
     private external fun nativeCaptureContextRanking(): Boolean
     private external fun nativeApplyContextRanking(): Boolean
+    private external fun nativeContextRankingState(): Int
+    private external fun nativeSuppressContextRanking()
     private external fun nativeReloadSessionAfterMaintenance(): Boolean
     private external fun nativeT9RefinementState(): Int
     private external fun nativeRefineT9Sentences(): Boolean
@@ -2371,6 +2373,25 @@ class RimeEngine {
         candidateRefinements.record(revision, candidateRevision.incrementAndGet())
         noteContextMenu(nativeGetInput().orEmpty(), candidateRevision.get())
         true
+    }
+
+    internal fun refineOmissionResult(revision: Long): RimeProcessResult? = locked {
+        if (!refineOmission(revision)) return@locked null
+        withDisplayPreedit(nativeGetProcessResult(true))
+    }
+
+    /** -1 stale, 0 no model work, 1 scoring, 2 ready; never waits for inference under the engine lock. */
+    internal fun contextRankingState(revision: Long): Int = locked {
+        if (!isInitialized || !nativeHasSession() || !isCandidateRevisionCurrent(revision)) return@locked -1
+        if (!com.kingzcheung.xime.model.ContextPrediction.isActive) 0 else nativeContextRankingState()
+    }
+
+    internal fun finishOmissionPublication(original: RimeProcessResult, suppressLateResult: Boolean): RimeProcessResult? = locked {
+        if (!isInitialized || !nativeHasSession() || !isCandidateRevisionCurrent(original.engineRevision)) return@locked null
+        if (suppressLateResult) {
+            nativeSuppressContextRanking()
+            original
+        } else refineContextResult(original.engineRevision) ?: original
     }
 
     @androidx.annotation.WorkerThread

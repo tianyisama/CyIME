@@ -1615,6 +1615,11 @@ public:
         return session && cyime::ApplyContextRanking(session->context(), session->schema()->schema_id());
     }
 
+    void suppressContextRanking() {
+        auto session = session_id_ ? rime::Service::instance().GetSession(session_id_) : nullptr;
+        if (session) cyime::SuppressContextRanking(session->context());
+    }
+
     // 长按「固定」：这个编码下排第一，固定多个按先后排（candidate_pins.cc，Windows 版同一份）。
     // 返回 -1 不能固定（没有在组词）、0 没固定、1 已固定。
     int candidatePinState(const std::string& text) {
@@ -3176,6 +3181,16 @@ Java_com_kingzcheung_xime_rime_RimeEngine_nativeCaptureContextRanking(JNIEnv*, j
 JNIEXPORT jboolean JNICALL
 Java_com_kingzcheung_xime_rime_RimeEngine_nativeApplyContextRanking(JNIEnv*, jobject) {
     return Rime::Instance().applyContextRanking() ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jint JNICALL
+Java_com_kingzcheung_xime_rime_RimeEngine_nativeContextRankingState(JNIEnv*, jobject) {
+    return cyime::ContextRankingState();
+}
+
+JNIEXPORT void JNICALL
+Java_com_kingzcheung_xime_rime_RimeEngine_nativeSuppressContextRanking(JNIEnv*, jobject) {
+    Rime::Instance().suppressContextRanking();
 }
 
 JNIEXPORT jint JNICALL

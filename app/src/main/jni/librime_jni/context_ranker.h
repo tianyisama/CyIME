@@ -6,6 +6,7 @@ namespace cyime {
 // Captures values only. Model inference never holds an engine or translation lock.
 bool CaptureContextRanking(rime::Context* context, const std::string& schema);
 bool ApplyContextRanking(rime::Context* context, const std::string& schema);
+int ContextRankingState();
 void SuppressContextRanking(rime::Context* context);
 bool RefineNativeContext(rime::Context* context, const std::function<bool()>& refine);
 }

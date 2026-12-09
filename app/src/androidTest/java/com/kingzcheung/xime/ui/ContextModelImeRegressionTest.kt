@@ -27,10 +27,12 @@ import java.io.File
 
 /** Run on an isolated device with the catalog models staged, including its real pause-correction scheduler. */
 class ContextModelImeRegressionTest {
+    private val renderedHeads = mutableListOf<String>()
     @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
     private val engine = RimeEngine.getInstance()
 
     private fun scenario(prefix: String, code: String, name: String, remember: String? = null): List<RimeComposition> = runBlocking {
+        renderedHeads.clear()
         assumeTrue(InstrumentationRegistry.getArguments().getString("contextModels") == "true")
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         assertTrue(ModelManager.isModelReady(context, ContextModelCatalog.STANDARD))
@@ -83,6 +85,10 @@ class ContextModelImeRegressionTest {
             rule.waitUntil(10_000) { engine.getInput() == code }
             val start = android.os.SystemClock.uptimeMillis()
             while (android.os.SystemClock.uptimeMillis() - start < 2_500) {
+                val config = rule.onAllNodesWithTag("bar-candidate:0").fetchSemanticsNodes().firstOrNull()?.config
+                val textKey = androidx.compose.ui.semantics.SemanticsProperties.Text
+                val shown = if (config != null && config.contains(textKey)) config[textKey].joinToString { it.text } else ""
+                if (shown.isNotEmpty()) renderedHeads += shown
                 val frame = engine.readQueuedComposition()
                 if (frame != null && frame.input == code) {
                     frames += frame
@@ -123,6 +129,10 @@ class ContextModelImeRegressionTest {
         assertEquals("Stopped input must settle", 1,
             tail.map { it.candidates.map { c -> c.text } to it.preedit }.distinct().size)
         assertEquals("No background revision loop", 1, tail.map { it.engineRevision }.distinct().size)
+        val ranked = renderedHeads.indexOfFirst { it.contains("乱七八杂") }
+        assertTrue("The model result must be rendered", ranked >= 0)
+        assertFalse("The intermediate correction menu must not flash over the ranked frame",
+            renderedHeads.drop(ranked + 1).any { it.contains("乱七八咋") })
     }
 
     private fun shell(command: String): String = ParcelFileDescriptor.AutoCloseInputStream(

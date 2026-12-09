@@ -10,6 +10,7 @@ import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -25,6 +26,9 @@ object ContextPrediction {
     }.asCoroutineDispatcher())
     private val signals = Channel<Unit>(Channel.CONFLATED)
     private val revision = AtomicLong()
+    private val completions = MutableStateFlow(0L)
+    internal val completionVersion: Long get() = completions.value
+    internal suspend fun awaitCompletionAfter(observed: Long) { completions.first { it != observed } }
     private val _status = MutableStateFlow("")
     val status: StateFlow<String> = _status
     @Volatile private var loaded = false
@@ -70,11 +74,16 @@ object ContextPrediction {
         scope.launch {
             for (ignored in signals) {
                 if (!nativeAvailable) continue
-                if (dirty) {
-                    dirty = false
-                    configure(app)
+                try {
+                    if (dirty) {
+                        dirty = false
+                        configure(app)
+                    }
+                    if (loaded && nativeRunPending()) listener?.invoke(revision.get())
+                } finally {
+                    // Also finish waiting publishers when scoring fails, is inapplicable or is disabled.
+                    completions.value++
                 }
-                if (loaded && nativeRunPending()) listener?.invoke(revision.get())
             }
         }
         signals.trySend(Unit)
