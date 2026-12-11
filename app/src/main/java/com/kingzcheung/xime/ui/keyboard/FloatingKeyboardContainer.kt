@@ -305,7 +305,8 @@ internal fun FloatingKeyboardContainer(
                     }
                 }
 
-                val curWidth = widthAnim.value.dp.coerceIn(1.dp, maxWidth)
+                // IME 首次测量可能暂时为零宽，最小宽度也需受宿主约束。
+                val curWidth = widthAnim.value.dp.coerceIn(1.dp.coerceAtMost(maxWidth), maxWidth)
                 val curTravel = ((maxWidth - curWidth) / 2f).value
                 val curShift = shiftAnim.value.coerceIn(-curTravel, curTravel)
                 val curCardLeft = curTravel + curShift

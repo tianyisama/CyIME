@@ -107,6 +107,17 @@ class OneHandedSideRailRenderTest {
         rule.waitForIdle()
     }
 
+    @Test fun zeroWidthHostIsSafeDuringInitialImeMeasurement() {
+        renderContainer(
+            hostWidthDp = 0,
+            cardWidthDp = 335,
+            offsetXDp = 0,
+            sidesFilled = true,
+            dark = true,
+        )
+        assertEquals(0f, rule.onNodeWithTag("render-root").fetchSemanticsNode().boundsInRoot.width, 0f)
+    }
+
     @Test fun rightDockedDarkFilledShowsLeftRailAndHandlesClicks() {
         var switches = 0
         var expands = 0
