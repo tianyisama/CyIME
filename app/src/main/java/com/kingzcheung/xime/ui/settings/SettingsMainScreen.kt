@@ -198,7 +198,7 @@ fun SettingsMainContent(
                 SettingsSearchResults(searchQuery) { entry ->
                     if (entry.target == SEARCH_TARGET_CUSTOM_LAYOUT) {
                         context.startActivity(Intent(context, com.kingzcheung.xime.CustomLayoutActivity::class.java))
-                    } else if (entry.target == SEARCH_TARGET_KEY_EDITOR) openKeyEditor(context)
+                    } else if (isKeyEditorTarget(entry.target)) openKeyEditorTarget(context, entry.target)
                     else onNavigateToRoute(entry.target)
                 }
             }

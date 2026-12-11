@@ -38,11 +38,15 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.kingzcheung.xime.clipboard.CLIPBOARD_LIST_LAYOUT_KEY
+import com.kingzcheung.xime.clipboard.CLIPBOARD_LIST_PREVIEW_CHOICES
+import com.kingzcheung.xime.clipboard.CLIPBOARD_LIST_PREVIEW_LINES_KEY
+import com.kingzcheung.xime.clipboard.clipboardListPreviewLines
 import com.kingzcheung.xime.clipboard.ClipboardGroupStore
 import com.kingzcheung.xime.clipboard.ClipboardImages
 import com.kingzcheung.xime.clipboard.ImageAccessActivity
 import com.kingzcheung.xime.clipboard.migrateClipboardDisplayPrefs
 import com.kingzcheung.xime.settings.PerformanceCosts
+import com.kingzcheung.xime.clipboard.CLIPBOARD_BAR_KEEP_ON_DELETE_KEY
 import com.kingzcheung.xime.clipboard.CLIPBOARD_SHOW_IN_BAR_KEY
 import com.kingzcheung.xime.clipboard.clipboardShowsInCandidateBar
 import com.kingzcheung.xime.ui.menubar.CLIPBOARD_CARD_TEXT_SIZE_CHOICES
@@ -123,6 +127,7 @@ private fun ClipboardLookSettings(onNavigateToGroups: () -> Unit) {
     val context = LocalContext.current
     val prefs = remember(context) { context.getSharedPreferences("clipboard_board", Context.MODE_PRIVATE) }
     var list by remember { mutableStateOf(migrateClipboardDisplayPrefs(prefs)) }
+    var listPreviewLines by remember { mutableStateOf(clipboardListPreviewLines(prefs.getInt(CLIPBOARD_LIST_PREVIEW_LINES_KEY, 1))) }
     var textPercent by remember { mutableStateOf(clipboardCardTextPercent(prefs.getInt(CLIPBOARD_CARD_TEXT_SIZE_KEY, 100))) }
     val groups by remember(context) { ClipboardGroupStore.getInstance(context) }.state.collectAsState()
     val images = remember(context) { ClipboardImages.getInstance(context) }
@@ -132,6 +137,7 @@ private fun ClipboardLookSettings(onNavigateToGroups: () -> Unit) {
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         images.refresh()
         list = prefs.getBoolean(CLIPBOARD_LIST_LAYOUT_KEY, false)
+        listPreviewLines = clipboardListPreviewLines(prefs.getInt(CLIPBOARD_LIST_PREVIEW_LINES_KEY, 1))
         photosWanted = images.recentPhotosWanted()
     }
     val recent = when {
@@ -141,13 +147,28 @@ private fun ClipboardLookSettings(onNavigateToGroups: () -> Unit) {
     }
     SettingsSection(title = "外观", searchKey = "剪贴板外观", content = {
         Box(Modifier.padding(start = 12.dp, end = 12.dp, top = 12.dp)) {
-            ClipboardLivePreview(textPercent, list, recent)
+            ClipboardLivePreview(textPercent, list, recent, listPreviewLines)
         }
         SettingsChoiceRow("排列", if (list) "一条一行，图片排成一排左右滑" else "按宽度分几列，长文字多露几行") {
             SettingsSegmented(listOf(false, true), list, { if (it) "列表" else "平铺" }, "clipboard-layout-choice",
                 key = { if (it) "list" else "grid" }) {
                 list = it
                 prefs.edit().putBoolean(CLIPBOARD_LIST_LAYOUT_KEY, it).apply()
+            }
+        }
+        if (list) {
+            val detail = if (listPreviewLines == 8) "按当前卡片高度和字号自动多行显示"
+            else "每条记录最多显示 $listPreviewLines 行，短内容仍只占一行"
+            SettingsChoiceRow("列表文字预览", detail) {
+                SettingsSegmented(
+                    CLIPBOARD_LIST_PREVIEW_CHOICES,
+                    listPreviewLines,
+                    { if (it == 8) "自动" else "$it 行" },
+                    "clipboard-list-preview-lines",
+                ) { lines ->
+                    listPreviewLines = lines
+                    prefs.edit().putInt(CLIPBOARD_LIST_PREVIEW_LINES_KEY, lines).apply()
+                }
             }
         }
         // #497：给老人用时卡片的字太小。只放大卡片里的字，候选、按键的字不变。
@@ -205,9 +226,21 @@ private fun ClipboardPasteSettings() {
     val prefs = remember(context) { context.getSharedPreferences("clipboard_board", Context.MODE_PRIVATE) }
     // Same switch as the clipboard's own ⋯ menu (same preference).
     var closeAfterPaste by remember { mutableStateOf(clipboardClosesAfterPaste(prefs)) }
+    var keepBarOnDelete by remember { mutableStateOf(prefs.getBoolean(CLIPBOARD_BAR_KEEP_ON_DELETE_KEY, false)) }
     var showInBar by remember { mutableStateOf(clipboardShowsInCandidateBar(context)) }
     var pasteToTop by remember { mutableStateOf(prefs.getBoolean(CLIPBOARD_PASTE_TO_TOP_KEY, false)) }
     SettingsSection(title = "粘贴", content = {
+        // #929：默认关＝和以前一样（退格先收起建议条）；打开后才是「只删字、同音字优先、框空才收、验证码 10 秒」。
+        SettingsToggleItem(
+            icon = Icons.TwoTone.ContentPaste,
+            title = "退格不删建议条",
+            subtitle = "打开后：框里有字时退格只删字，同音字优先，框空了才收起建议条；验证码建议条改常驻 10 秒",
+            checked = keepBarOnDelete,
+            onCheckedChange = {
+                keepBarOnDelete = it
+                prefs.edit().putBoolean(CLIPBOARD_BAR_KEEP_ON_DELETE_KEY, it).apply()
+            },
+        )
         // 用户 11-20 转来的反馈：最新复制的内容要能选不显示。默认开，和以前一样。
         SettingsToggleItem(
             icon = Icons.TwoTone.ContentPaste,

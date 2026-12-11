@@ -243,8 +243,9 @@ internal class CandidateTransformCoordinator(private val service: XimeInputMetho
         if (result.isAsciiMode) return null
         if (result.inputText.isEmpty() && result.candidates.isEmpty()) return null
         val state = service.uiState.value
-        val glide = t9GlideAlternatives.injections(result.inputText, result.candidates.map { it.text },
-            !result.hasPrevPage, state.currentSchemaId, state.inputSessionId)
+        val glide = if (service.keyRouter.auxCode.hasActiveConditions()) emptyList() else
+            t9GlideAlternatives.injections(result.inputText, result.candidates.map { it.text },
+                !result.hasPrevPage, state.currentSchemaId, state.inputSessionId)
         val contacts = contactItems(result.inputText, result.preeditText, !result.hasPrevPage).map {
             T9CandidateInjection(null, PluginCandidateSnapshot(it.text, it.comment), contactName = true)
         }

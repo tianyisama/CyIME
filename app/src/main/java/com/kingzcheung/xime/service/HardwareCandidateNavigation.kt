@@ -19,9 +19,11 @@ internal data class HardwareCandidateSnapshot(
     val windowStart: Int = 0,
     /** How many of these the candidate row shows in full; paging moves by this many (see [HardwareCandidateNavigation.step]). */
     val windowStep: Int = HARDWARE_PAGE_SIZE,
+    /** Bottom-docked scrollable strip keeps a fixed bar width, so fill all [windowStep] numbered slots instead of halving 11..19-item pages. */
+    val fixedStride: Boolean = false,
 ) {
     private val basePresentation = hardwareCandidatePresentation(state, english, predictionPending, associationLimit)
-        .let { if (expanded) it else it.window(windowStart, windowStep) }
+        .let { if (expanded) it else it.window(windowStart, windowStep, balanceTail = !fixedStride) }
     private val waitingForPrediction = predictionPending && !english && basePresentation.association
     /** Expanded UI indices refer to a filtered view; commits need the original global index. */
     val expandedGlobalIndices: List<Int>? = if (expanded && state.expandedCandidatesLoaded && !basePresentation.association) {
@@ -173,6 +175,10 @@ internal class HardwareCandidateNavigation {
         return true
     }
 
+    fun clearShown() {
+        shown = null
+    }
+
     /** Latest row's count, for windows not measured yet (paging back into the previous page). */
     private fun estimate(): Int = shown?.count?.coerceIn(1, HARDWARE_PAGE_SIZE) ?: HARDWARE_PAGE_SIZE
 
@@ -202,16 +208,25 @@ internal class HardwareCandidateNavigation {
      * Moves within the engine page; false when the engine itself has to page. Forward moves by what the
      * row shows ([step]), or by [stride]; backward returns to the window it came from.
      */
-    fun moveWindow(state: CandidateState, direction: Int, stride: Int? = null): Boolean {
+    fun moveWindow(
+        state: CandidateState,
+        direction: Int,
+        stride: Int? = null,
+        stepOverride: Int? = null,
+        fixedStride: Boolean = false,
+    ): Boolean {
         val current = windowStart(state)
+        val effectiveStep = (stepOverride ?: step(state, current)).coerceIn(1, HARDWARE_PAGE_SIZE)
         val history = window?.takeIf { it.revision == state.engineRevision && it.candidates == state.candidates }
             ?.previousStarts.orEmpty()
+        val forwardStep = if (fixedStride) (state.candidates.size - current).coerceIn(0, effectiveStep)
+            else hardwareWindowSize(state.candidates.size - current, effectiveStep)
         val (next, previous) = when {
-            direction > 0 -> current + (stride ?: hardwareWindowSize(state.candidates.size - current, step(state, current)))
+            direction > 0 -> current + (stride ?: forwardStep)
                 .coerceAtLeast(1) to history + current
             history.isNotEmpty() -> history.last() to history.dropLast(1)
             // 没走过的窗口（从下一页翻回来）：前面那几个还没量过，按最近一行的个数往前退。
-            current > 0 -> (current - (stride ?: estimate())).coerceAtLeast(0) to emptyList()
+            current > 0 -> (current - (stride ?: stepOverride?.coerceIn(1, HARDWARE_PAGE_SIZE) ?: estimate())).coerceAtLeast(0) to emptyList()
             else -> -1 to emptyList()
         }
         if (next < 0 || next >= state.candidates.size) return false
@@ -239,6 +254,13 @@ internal class HardwareCandidateNavigation {
 
     fun selectedIndex(snapshot: HardwareCandidateSnapshot): Int? = focus
         ?.takeIf { it.source.sameSource(snapshot) && it.index in snapshot.words.indices }?.index
+
+    /** 左方向键跨窗口回退到上一组时，高亮落在上一组的最后一个候选，与右方向键逐个前进互为逆操作。 */
+    fun highlightTail(snapshot: HardwareCandidateSnapshot) {
+        if (snapshot.words.isNotEmpty()) {
+            focus = Focus(snapshot, snapshot.words.lastIndex)
+        }
+    }
 
     /** engineHasInput is read inside the input FIFO; null means the engine cannot safely be inspected. */
     fun decide(

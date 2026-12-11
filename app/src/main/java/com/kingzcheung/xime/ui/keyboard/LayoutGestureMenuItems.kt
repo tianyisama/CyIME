@@ -22,8 +22,7 @@ internal fun ToolbarButton.appliesTo(kind: LayoutKind): Boolean = when (this) {
 }
 
 internal fun ToolbarButton.gestureOn(prefs: KeyboardInputPreferences, chinese: Boolean = false, nine: Boolean = false): Boolean = when (this) {
-    ToolbarButton.GLIDE -> (prefs.keySlideMode == null || prefs.keySlideMode == KeySlideMode.GLIDE) &&
-        (if (nine) prefs.t9GlideTyping else if (chinese) prefs.chineseGlideTyping else prefs.glideTyping)
+    ToolbarButton.GLIDE -> if (nine) prefs.t9GlideActive else if (chinese) prefs.chineseGlideActive else prefs.englishGlideActive
     ToolbarButton.T9_FLICK -> prefs.t9FlickLettersActive &&
         InputGestureLocks.lockFor(prefs, InputGestureLock.Option.T9_FLICK_LETTERS, true) == null
     ToolbarButton.FOURTEEN_SWIPE -> prefs.fourteenLetterSwipeActive
@@ -59,20 +58,10 @@ internal fun ToolbarButton.flipGesture(context: Context, prefs: KeyboardInputPre
     }
     val edit = SettingsPreferences.getPrefsPublic(context).edit()
     gestureKeys(chinese, nine).forEach { edit.putBoolean(it, next) }
-    // 五选一（12-08）：快捷菜单打开滑行或拂动时，同步切到对应的键盘滑动模式并关掉冲突滑动项。
-    if (this == ToolbarButton.GLIDE && next) {
-        if (prefs.keySlideMode != null) edit.putString(KeyboardInputPreferences.KEY_SLIDE_MODE_KEY, KeySlideMode.GLIDE.name)
+    edit.remove(KeyboardInputPreferences.KEY_SLIDE_MODE_KEY)
+    // 仅中文 26 键滑行与中文 26 键键盘手写共用空闲字母区起笔，打开中文滑行时让键盘手写让位；英文滑行、九键滑行与拂动互不干涉。
+    if (this == ToolbarButton.GLIDE && chinese && !nine && next) {
         edit.putBoolean(KeyboardInputPreferences.KEYBOARD_HANDWRITING_KEY, false)
-        edit.putBoolean(KeyboardInputPreferences.STROKE_ASSIST_SLIDE_KEY, false)
-        edit.putBoolean("t9_flick_letters", false)
-    } else if ((this == ToolbarButton.T9_FLICK || this == ToolbarButton.FOURTEEN_SWIPE) && next && prefs.keySlideMode != null) {
-        edit.putString(KeyboardInputPreferences.KEY_SLIDE_MODE_KEY, KeySlideMode.FLICK.name)
-        edit.putBoolean(KeyboardInputPreferences.KEYBOARD_HANDWRITING_KEY, false)
-        edit.putBoolean(KeyboardInputPreferences.STROKE_ASSIST_SLIDE_KEY, false)
-        edit.putBoolean("glide_typing_v2", false)
-        edit.putBoolean("glide_typing", false)
-        edit.putBoolean(KeyboardInputPreferences.CHINESE_GLIDE_KEY, false)
-        edit.putBoolean("t9_glide_typing", false)
     }
     edit.apply()
 }

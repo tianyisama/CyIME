@@ -198,8 +198,6 @@ fun HandwritingKeyboardLayout(
     val functionRowBackground = Color.Transparent
     val pauseMs by rememberUpdatedState((LocalKeyboardInputPreferences.current.handwritingPauseSeconds * 1000).toLong())
     val recognizeWhileWriting by rememberUpdatedState(LocalKeyboardInputPreferences.current.handwritingRecognizeWhileWriting)
-    // 谷歌手写插件（默认关，另装；见 ExternalHandwriting）：开着且插件认出来就用它，出任何问题退回内置识别
-    val useExternal by rememberUpdatedState(LocalKeyboardInputPreferences.current.handwritingExternalEngine)
     val recognitionMutex = remember { Mutex() }
     val stylusPresence = remember { StylusPresence() }
     val eraserRadiusPx = with(LocalDensity.current) { com.kingzcheung.xime.handwriting.PenEraser.Radius.toPx() }
@@ -244,8 +242,6 @@ fun HandwritingKeyboardLayout(
         else listOf(segments[0].copy(candidates = segments[0].candidates.map { it.copy(char = " " + it.char) })) + segments.drop(1)
     val session = remember(scope, sessionKey, language) {
         HandwritingInputSession(scope, { pauseMs }, recognize = { strokes ->
-            val externalTag = if (useExternal && !formulaActive) com.kingzcheung.xime.handwriting.ExternalHandwriting.languageTag(language) else null
-            (externalTag?.let { com.kingzcheung.xime.handwriting.ExternalHandwriting.segments(context, strokes, it, tail()) }) ?: run {
             if (formulaActive) recognitionMutex.withLock {
                 // 公式：整段笔迹一次识别成 LaTeX，候选按设置的标记上屏；首选另外渲染成公式预览（候选栏仍是纯文本）
                 val results = withContext(Dispatchers.Default) {
@@ -329,7 +325,7 @@ fun HandwritingKeyboardLayout(
                     }
                 }
             }
-        } }, onNewCharacter = {
+        }, onNewCharacter = {
             // 落笔就先把模型加载上（已加载时只是两次判断）：键盘收起后模型会卸载，
             // 以前要等这个字写完、停顿到了才在识别里现加载，横屏游戏里要等几秒（11-23）。公式用自己的模型，不加载。
             if (!formulaActive) scope.launch(Dispatchers.IO) { HandwritingEngine.warmUp(context, recognitionLanguage) }

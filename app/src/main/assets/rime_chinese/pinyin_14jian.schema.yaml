@@ -205,8 +205,8 @@ translator:
   sentence_position_penalty: -2.0
   sentence_position_final_only: [吧, 呗, 呢, 吗, 啊, 嘛, 啦, 呀, 哦, 咯, 哟, 哇, 嘞, 喽, 个, 只, 条, 张, 件, 位, 块]
   sentence_position_initial_only: [把, 被]
-  # 四条整句备选，由词组模型挑最自然的一条放第一（菜单仍只显示一条），同 26 键（t9/sentence_rescore）。
-  max_sentences: 4
+  # 十条整句备选，由词组模型挑最自然的一条放第一（菜单仍只显示一条），同 26 键（t9/sentence_rescore）。
+  max_sentences: 10
   sentence_cutoff_threshold: 100
   packs:
     - user_simp
@@ -248,14 +248,6 @@ recognizer:
 # 词组模型给 Rime 的四条整句重新打分（同 26 键；2026-10-20 电脑回归：整句首选 调参 LCCC 299→365、SMS 324→387，
 # 各列不变差，逐键 p95 约 +1.5%）。没有 t9_ngram.lm 时照原样只出一条。14 键不传前文，第一个词不按句首算。
 t9:
-  # 2026-12-07 语法规则（grammar-eval-1207，HSK 考试大纲语法）：再/又/在、句首叹词、把（同键的那/拿）、句首便（同键的年）。
-  # 规则只提议换字，词模型加奖励分决定；奖励分在评测集诊断一半上定，验收一半 14,314 句整句对 +42 −3。
-  grammar_zai_bonus: 2
-  grammar_you_bonus: 3
-  grammar_zai_place_bonus: 3
-  grammar_interjection_bonus: 3
-  grammar_ba_bonus: 1.5
-  grammar_bian_bonus: 3
   # 按偏一个键（太大了 打成 TAUDAJE 太大可、太低了 打成 TAUDUJE 态度可，后者差一点）：纠出的整词和整句也拿来和原样的整句一起
   # 让词组模型比，词组模型认为纠出的常见 e^7 倍以上（每纠一个音节算一次）才排第一，原样的退第二。打的键本身拼得
   # 出词时不造句，不纠；英文和专名照样第一（CTUmE 仍是 CyIME）。2026-11-22 门槛扫过 5～9，回归数字见 k14-correct-1122。
@@ -282,9 +274,15 @@ t9:
   # 云端 2026-11-23（1.15.105 的引擎和词库）：旧 2000 句首选对 66.6% → 73.8%（修好 162 句、改坏 22 句；不加这个权重是
   # 修好 180、改坏 37），新测试句 343 句 48.7% → 54.8%，必过 19 条不变；停顿那一步云端中位多 7 毫秒。
   # joint_requires_ngram 到 reading_table 是拼句用的设置，值同 26 键 t9 段里的同名项。
-  model_sentences: 4
+  model_sentences: 18
   model_sentences_on_pause: true
   model_sentences_rime_weight: 0.15
+  sentence_model: t9_rerank
+  sentence_weight: 2.05
+  sentence_margin: 1.40
+  sentence_min_syllables: 4
+  sentence_max_candidates: 24
+  sentence_use_context: true
   # model_sentences_fuzzy_penalty（2026-11-24）：开了模糊音时，停手这一步也让词组模型拼经过模糊音读法的句子，另占 model_sentences
   # 个名额（不挤按键拼全的那几句），比的时候每个模糊音节扣这么多分（ln 分）；这种句子排第一时，原来停手后排第一的那句跟在第二。
   # 不写或写负数 = 只收按键拼全的句子（以前的做法）；没开模糊音时没有模糊音读法，结果不变；打字途中每个键的候选也不变。以前开了

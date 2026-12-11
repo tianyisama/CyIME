@@ -275,6 +275,7 @@ class KeyboardViewModel(application: Application) : AndroidViewModel(application
             },
             inputCommands = callbacks.inputCommands,
             leftContext = { currentKeyboardCallbacks?.t9LeftContext?.invoke() },
+            onConsumeAuxDelete = { currentKeyboardCallbacks?.onT9ConsumeAuxDelete?.invoke() == true },
             onUnconsumedDelete = onUnconsumedDelete,
             onCompositionRefresh = { composition, snapshots ->
                 currentKeyboardCallbacks?.onT9RefreshComposition?.invoke(composition, snapshots)

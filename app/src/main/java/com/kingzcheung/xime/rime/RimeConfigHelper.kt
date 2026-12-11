@@ -1131,11 +1131,43 @@ object RimeConfigHelper {
             }
         }
         sync("", targetDir)
+        if (repairWubi86SortOrder(targetDir)) updated++
         if (updated > 0) {
             if (registry != null) registryFile.writeText(registry.toString(2))
             if (manifest != null) manifestFile.writeText(manifest.toString(2))
         }
         return updated
+    }
+
+    /**
+     * 修复已落盘五笔 86 主码表（含旧内置及市场下载副本）声明 `sort: by_weight` 却无权重列，
+     * 导致导入 `wubi86_extra` 时带权重的英文/扩展词（如 `bb -> BlackBerry`、`it -> IT`、`fm -> FM`）抢占二级简码首选的问题。
+     */
+    internal fun repairWubi86SortOrder(targetDir: File): Boolean {
+        val dictFile = File(targetDir, "wubi86.dict.yaml")
+        if (!dictFile.isFile) return false
+        val header = java.io.FileInputStream(dictFile).use { input ->
+            val buf = ByteArray(512)
+            val n = input.read(buf)
+            if (n <= 0) return false
+            String(buf, 0, n, Charsets.UTF_8)
+        }
+        if (!header.contains("sort: by_weight") || !header.contains("wubi86_extra")) return false
+        val full = dictFile.readText(Charsets.UTF_8)
+        val dotEnd = full.indexOf("\n...")
+        if (dotEnd <= 0) return false
+        val yamlHead = full.substring(0, dotEnd)
+        if (!yamlHead.contains("sort: by_weight") || !yamlHead.contains("wubi86_extra")) return false
+        val patchedHead = yamlHead
+            .replaceFirst("sort: by_weight", "sort: original")
+            .replaceFirst("version: \"4.3\"", "version: \"4.4\"")
+        if (patchedHead == yamlHead) return false
+        dictFile.writeText(patchedHead + full.substring(dotEnd), Charsets.UTF_8)
+        val buildDir = File(targetDir, "build")
+        File(buildDir, "wubi86.table.bin").delete()
+        File(buildDir, "wubi86.prism.bin").delete()
+        File(buildDir, "wubi86.reverse.bin").delete()
+        return true
     }
 
     /** assets 文件与本地文件内容逐块比对（流式，避免大词典整读进内存）。 */

@@ -28,6 +28,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.boundsInWindow
@@ -206,13 +207,36 @@ private fun readableSideTint(container: Color, preferred: Color): Color {
     }
 }
 
+private fun resolveSidePillColors(
+    panelBg: Color?,
+    functionBg: Color,
+    keyBg: Color?,
+    preferredText: Color,
+    fallbackText: Color,
+    borderBase: Color,
+): Triple<Color, Color, Color?> {
+    val bg = (panelBg ?: functionBg).copy(alpha = 1f)
+    val base = (keyBg ?: functionBg).copy(alpha = 1f)
+    val container = if (sideContrast(bg, base) >= 1.25f) base
+    else {
+        val liftTarget = if (bg.luminance() < 0.35f) Color.White else Color.Black
+        lerp(base, liftTarget, if (bg.luminance() < 0.35f) 0.14f else 0.08f)
+    }
+    val tintPreferred = preferredText.copy(alpha = 1f).takeIf { sideContrast(container, it) >= 3.5f }
+        ?: fallbackText.copy(alpha = 1f)
+    val tint = readableSideTint(container, tintPreferred)
+    val border = if (sideContrast(bg, container) < 1.15f) borderBase.copy(alpha = 0.16f) else null
+    return Triple(container, tint, border)
+}
+
 /**
  * Gboard 样式的空侧单手竖排按钮：换边（←/→）、恢复全宽（⤢）、调节尺寸（Tune）。
+ * 按钮使用与键帽一致的实心浮层底色，避免半透明混底发灰或生硬描边。
  */
 @Composable
 internal fun OneHandedSideRail(
     sideState: OneHandedSideState,
-    sidesFilled: Boolean,
+    @Suppress("UNUSED_PARAMETER") sidesFilled: Boolean,
     onSwitchSide: () -> Unit,
     onExpand: () -> Unit,
     onResize: () -> Unit,
@@ -224,19 +248,19 @@ internal fun OneHandedSideRail(
     val baseFn = palette?.function ?: MaterialTheme.colorScheme.surfaceVariant
     val baseText = palette?.functionText ?: MaterialTheme.colorScheme.onSurfaceVariant
     val borderBase = palette?.text ?: MaterialTheme.colorScheme.onSurface
+    val (containerColor, iconTint, borderColor) = resolveSidePillColors(
+        panelBg = palette?.background,
+        functionBg = baseFn,
+        keyBg = palette?.key,
+        preferredText = palette?.text ?: baseText,
+        fallbackText = baseText,
+        borderBase = borderBase,
+    )
 
-    val containerColor = if (sidesFilled) {
-        baseFn.copy(alpha = 0.62f)
-    } else {
-        baseFn.copy(alpha = 0.92f)
-    }
-    val iconTint = readableSideTint(containerColor.copy(alpha = 1f), baseText.copy(alpha = 1f))
-    val borderColor = borderBase.copy(alpha = if (sidesFilled) 0.12f else 0.16f)
-
-    val buttonSizeDp = (sideState.railWidthDp - 10f).coerceIn(32f, 44f)
+    val buttonSizeDp = (sideState.railWidthDp - 12f).coerceIn(34f, 44f)
     val buttonSize = buttonSizeDp.dp
     val iconSize = (buttonSizeDp * 0.52f).dp
-    val gap = if (sideState.railWidthDp >= 56f) 14.dp else 10.dp
+    val gap = if (sideState.railWidthDp >= 56f) 16.dp else 12.dp
 
     val switchIcon = if (sideState.dockedSide == OneHandedSide.RIGHT) {
         Icons.AutoMirrored.Filled.ArrowBack
@@ -276,7 +300,7 @@ internal fun OneHandedSideRail(
                 .size(buttonSize)
                 .clip(CircleShape)
                 .background(containerColor, CircleShape)
-                .border(0.75.dp, borderColor, CircleShape)
+                .then(if (borderColor != null) Modifier.border(0.75.dp, borderColor, CircleShape) else Modifier)
                 .testTag(tag)
                 .semantics { contentDescription = description }
                 .onGloballyPositioned { coords ->

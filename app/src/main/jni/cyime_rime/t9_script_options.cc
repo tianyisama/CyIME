@@ -100,12 +100,6 @@ void T9ScriptOptions::LoadT9Options(Config* config, Context* context) {
       t9_ngram_ = T9NgramModel::Open(T9ResolveOnce("t9_ngram", ".lm", ngram_model));
     config->GetBool("t9/ngram_sentence_start", &t9_ngram_sentence_start_);
     config->GetDouble("t9/merged_tail_word_margin", &t9_merged_tail_word_margin_);
-    config->GetDouble("t9/grammar_zai_bonus", &t9_grammar_zai_bonus_);
-    config->GetDouble("t9/grammar_you_bonus", &t9_grammar_you_bonus_);
-    config->GetDouble("t9/grammar_zai_place_bonus", &t9_grammar_zai_place_bonus_);
-    config->GetDouble("t9/grammar_interjection_bonus", &t9_grammar_interjection_bonus_);
-    config->GetDouble("t9/grammar_ba_bonus", &t9_grammar_ba_bonus_);
-    config->GetDouble("t9/grammar_bian_bonus", &t9_grammar_bian_bonus_);
     config->GetDouble("t9/rescore_rime_weight", &t9_rescore_rime_weight_);
     config->GetDouble("t9/tail_correction_margin", &t9_tail_correction_margin_);
     config->GetDouble("t9/slip_correction_margin", &t9_slip_correction_margin_);
@@ -121,6 +115,13 @@ void T9ScriptOptions::LoadT9Options(Config* config, Context* context) {
     config->GetDouble("t9/model_sentences_rime_weight", &t9_model_sentences_rime_weight_);
     config->GetDouble("t9/model_sentences_fuzzy_penalty", &t9_model_sentences_fuzzy_penalty_);
     config->GetDouble("t9/final_g_word_margin", &t9_final_g_word_margin_);
+    config->GetString("t9/sentence_model", &t9_sentence_model_);
+    config->GetDouble("t9/sentence_weight", &t9_sentence_weight_);
+    config->GetDouble("t9/sentence_margin", &t9_sentence_margin_);
+    config->GetInt("t9/sentence_min_syllables", &t9_sentence_min_syllables_);
+    config->GetInt("t9/sentence_max_candidates", &t9_sentence_max_candidates_);
+    config->GetBool("t9/sentence_reorder_all", &t9_sentence_reorder_all_);
+    config->GetBool("t9/sentence_use_context", &t9_sentence_use_context_);
     int keys_per_syllable = 0;
     config->GetInt("t9/rescore_keys_per_syllable", &keys_per_syllable);
     t9_rescore_keys_per_syllable_ = static_cast<size_t>(std::max(0, keys_per_syllable));
@@ -163,17 +164,16 @@ void T9ScriptOptions::LoadT9Options(Config* config, Context* context) {
     config->GetDouble("t9/tail_completion_weight", &t9_tail_completion_weight_);
     config->GetString("t9/sentence_model", &t9_sentence_model_);
     config->GetDouble("t9/sentence_weight", &t9_sentence_weight_);
+    config->GetDouble("t9/sentence_margin", &t9_sentence_margin_);
+    config->GetInt("t9/sentence_min_syllables", &t9_sentence_min_syllables_);
+    config->GetInt("t9/sentence_max_candidates", &t9_sentence_max_candidates_);
+    config->GetBool("t9/sentence_reorder_all", &t9_sentence_reorder_all_);
+    config->GetBool("t9/sentence_use_context", &t9_sentence_use_context_);
     string ngram_model;
     if (!model_sentences && config->GetString("t9/ngram_model", &ngram_model) && !ngram_model.empty()) {
       // Not .bin: Rime cleanup moves *.bin in the user directory to trash.
       t9_ngram_ = T9NgramModel::Open(T9ResolveOnce("t9_ngram", ".lm", ngram_model));
     }
-    config->GetDouble("t9/grammar_zai_bonus", &t9_grammar_zai_bonus_);
-    config->GetDouble("t9/grammar_you_bonus", &t9_grammar_you_bonus_);
-    config->GetDouble("t9/grammar_zai_place_bonus", &t9_grammar_zai_place_bonus_);
-    config->GetDouble("t9/grammar_interjection_bonus", &t9_grammar_interjection_bonus_);
-    config->GetDouble("t9/grammar_ba_bonus", &t9_grammar_ba_bonus_);
-    config->GetDouble("t9/grammar_bian_bonus", &t9_grammar_bian_bonus_);
     config->GetDouble("t9/ngram_user_weight", &t9_ngram_user_weight_);
     config->GetDouble("t9/ngram_user_input_weight", &t9_ngram_user_input_weight_);
     config->GetDouble("t9/ngram_dictionary_prior", &t9_ngram_dictionary_prior_);

@@ -85,6 +85,12 @@ internal fun DictionaryLookupPanel() {
     var picked by remember { mutableStateOf<LookupCandidate?>(null) }
     var busy by remember { mutableStateOf(false) }
     var note by remember { mutableStateOf<String?>(null) }
+    var deletedWords by remember { mutableStateOf<List<Pair<String, Boolean>>>(emptyList()) }
+
+    LaunchedEffect(refresh) {
+        runCatching { withContext(Dispatchers.IO) { WordLookup.deletedEntries(context) } }
+            .onSuccess { deletedWords = it }
+    }
 
     LaunchedEffect(query, readingEdit, refresh) {
         val target = query.trim()
@@ -124,13 +130,34 @@ internal fun DictionaryLookupPanel() {
         }
         if (searching) item { LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 16.dp)) }
         error?.let { item { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(vertical = 16.dp)) } }
-        val shown = result?.takeIf { it.word == query.trim() }
-        if (shown != null) {
+        val trimmedQuery = query.trim()
+        val shown = result?.takeIf { it.word == trimmedQuery }
+        if (trimmedQuery.isEmpty()) {
+            note?.let { item { SettingsNote(it) } }
+            if (deletedWords.isNotEmpty()) {
+                item { SettingsGroupTitle("已删除的字词", Modifier.padding(top = 4.dp)) }
+                itemsIndexed(deletedWords, key = { _, (word, t9) -> (if (t9) "t9:" else "all:") + word }) { i, (word, t9) ->
+                    SettingsGroupRow(i, deletedWords.size) {
+                        SettingsListRow(word, if (t9) "九键" else "全部键盘",
+                            modifier = Modifier.clickable { query = word; picked = null; note = null }) {
+                            androidx.compose.material3.TextButton(
+                                enabled = !busy,
+                                onClick = { act("恢复失败，请重试", "已恢复「$word」") { WordLookup.restore(context, word) } },
+                            ) { Text("恢复") }
+                        }
+                    }
+                }
+            }
+        } else if (shown != null) {
             item {
                 WordCard(shown, busy = busy, readingEdit = readingEdit ?: shown.reading,
                     onReadingChange = { readingEdit = it },
-                    onDelete = { act("删除失败，请重试") { WordLookup.delete(context, shown.word) } },
-                    onRestore = { act("恢复失败，请重试") { WordLookup.restore(context, shown.word) } },
+                    onDelete = {
+                        act("删除失败，请重试", "已加入删除列表；清空搜索框或切到「删掉的候选」可随时恢复") {
+                            WordLookup.delete(context, shown.word)
+                        }
+                    },
+                    onRestore = { act("恢复失败，请重试", "已恢复「${shown.word}」") { WordLookup.restore(context, shown.word) } },
                     onAddPhrase = { act("加入失败，请重试") { WordLookup.addPhrase(context, shown.word, shown.reading) } },
                     onLearn = { act("没能添加：这个读音打不出这个词，改一下读音再试") {
                         WordLookup.learn(context, shown.word, shown.keyboards)
@@ -160,8 +187,12 @@ internal fun DictionaryLookupPanel() {
                         CandidateLine(row, highlighted = row.text == shown.word, onClick = { picked = row })
                         if (picked?.text == row.text) CandidateActions(row, keyboard, busy,
                             onPin = { pin -> act("没改成，请重试") { WordLookup.setPinned(context, keyboard, row.text, pin) } },
-                            onDelete = { act("删除失败，请重试") { WordLookup.delete(context, row.text) } },
-                            onRestore = { act("恢复失败，请重试") { WordLookup.restore(context, row.text) } },
+                            onDelete = {
+                                act("删除失败，请重试", "已加入删除列表；清空搜索框或切到「删掉的候选」可随时恢复") {
+                                    WordLookup.delete(context, row.text)
+                                }
+                            },
+                            onRestore = { act("恢复失败，请重试", "已恢复「${row.text}」") { WordLookup.restore(context, row.text) } },
                             onLookUp = { query = row.text; picked = null; note = null })
                     }
                 }
@@ -225,6 +256,11 @@ private fun WordCard(result: WordLookupResult, busy: Boolean, readingEdit: Strin
                         if (!result.inPhrases && result.reading.isNotEmpty()) OutlinedButton(onClick = onAddPhrase, enabled = !busy) { Text("加入短语") }
                     }
                 }
+            }
+            if (!result.deleted && !result.unlisted && result.keyboards.isNotEmpty()) {
+                Text("删除会在所有键盘隐藏该字词；若只想换掉首选，可点下方目标字选「固定在第一」",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 8.dp))
             }
         }
     }

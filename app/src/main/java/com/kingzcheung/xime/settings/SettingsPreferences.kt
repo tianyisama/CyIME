@@ -212,7 +212,7 @@ object SettingsPreferences {
     }
 
     /**
-     * 这块屏幕上分体键盘是否真的分开：「分体键盘」开着，且不是手机竖屏（折叠屏展开除外）、屏幕够宽；
+     * 这块屏幕上分体键盘是否真的分开：「分体键盘」开着，且不是竖屏（折叠屏展开跨竖折痕除外）、屏幕够宽；
      * 不分时用完整键盘，存着的开关不改。规则见 SplitKeyboardGeometry.fitsScreen。
      */
     fun isSplitKeyboardShown(
@@ -385,8 +385,6 @@ object SettingsPreferences {
         // 深色模式（12-08）：已保存过的菜单也放进去一次，紧跟玻璃；之后拿掉就不再放回。
         insertMenuItemOnce(context, toolbar, com.kingzcheung.xime.keyboard.ToolbarButton.DAY_NIGHT.id,
             "quick_actions_day_night_inserted", com.kingzcheung.xime.keyboard.ToolbarButton.GLASS.id)
-        insertMenuItemOnce(context, toolbar, com.kingzcheung.xime.keyboard.ToolbarButton.ONE_HANDED.id,
-            "quick_actions_one_handed_inserted", com.kingzcheung.xime.keyboard.ToolbarButton.FLOATING.id)
         val raw = getPrefs(context).getString(KEY_MENU_BUTTONS, null)
         val menu = raw?.split(",")?.filter { it.isNotEmpty() }
             ?: com.kingzcheung.xime.keyboard.QuickActionLayout.defaultMenu(toolbar)

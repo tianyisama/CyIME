@@ -19,6 +19,7 @@ data class GlideScoringProfile(
     val maxEndpoint: Float,
     val turnPenalty: Float = 0f,
     val diffShapeMaxGap: Double = GlideRanking.MAX_GAP,
+    val repeatStepCost: Float = SyllableGlide.KEY_COST + SyllableGlide.REPEAT_COST,
 ) {
     companion object {
         /** 26 键（小键高容错）：沿用既有基线参数。 */
@@ -28,6 +29,7 @@ data class GlideScoringProfile(
             maxEndpoint = 1.0f,
             turnPenalty = 0f,
             diffShapeMaxGap = GlideRanking.MAX_GAP,
+            repeatStepCost = SyllableGlide.KEY_COST + SyllableGlide.REPEAT_COST,
         )
 
         /** 14 键 / 合并键（中键中容错）：供后续合并键滑行复用。 */
@@ -37,15 +39,17 @@ data class GlideScoringProfile(
             maxEndpoint = 0.85f,
             turnPenalty = 0.02f,
             diffShapeMaxGap = 4.0,
+            repeatStepCost = 0.35f,
         )
 
-        /** 九键（大键低位置容错 + 拐点核验 + 异线上下文上限收窄）。 */
+        /** 九键（大键低位置容错 + 拐点核验 + 异线上下文上限收窄 + 同键连按仅按词频竞争）。 */
         val T9 = GlideScoringProfile(
             priorWeight = 0.05f,
             band = 5,
             maxEndpoint = 0.75f,
             turnPenalty = 0.05f,
             diffShapeMaxGap = 2.0,
+            repeatStepCost = 0.05f,
         )
     }
 }
@@ -105,7 +109,7 @@ class GlideDecoder(
     /** 按布局物理尺寸分层的评分参数，默认 26 键配置。 */
     private val profile: GlideScoringProfile = GlideScoringProfile.QWERTY,
 ) {
-    private val syllableGlide = syllables?.let { SyllableGlide(keyboard, it, words) }
+    private val syllableGlide = syllables?.let { SyllableGlide(keyboard, it, words, profile.repeatStepCost) }
     /** [shape] 是合并相邻重复字母后的写法，形状相同的词只比一次。 */
     private class Template(val word: String, val shape: String, val prior: Float, val xs: FloatArray, val ys: FloatArray)
 
@@ -307,13 +311,20 @@ class GlideDecoder(
         // 按音节认出的编码不在词表里时，与词表结果用同一把尺子（形状 + 起止点）比，词频按比词表最后一名还差算。
         // 直线路过的键加不加，形状几乎一样，按音节识别自己的名次（[SYLLABLE_RANK_COST]）分先后。
         var longGeometry: Float? = null
-        val path = syllableGlide?.decodePath(qx, qy, limit = 3, ts = ts)
+        val allowSameShapeUnlisted = profile.repeatStepCost < 0.2f
+        val path = syllableGlide?.decodePath(qx, qy, limit = if (allowSameShapeUnlisted) 6 else 3, ts = ts)
         val codes = path?.codes.orEmpty()
+        val unlistedShapeBaseRank = HashMap<String, Int>()
         codes.forEachIndexed { rank, code ->
             if (code in known || code.length > MAX_SENTENCE_KEYS) return@forEachIndexed
             val shape = collapseRepeats(code)
-            // 末尾多按几下同一个键（naer / naerrr）划出来一模一样，只留名次靠前的那串。
-            if (results.any { collapseRepeats(it.word) == shape }) return@forEachIndexed
+            // 26 键末尾多按几下同一个键（naer / naerrr）只留名次最前的一串；九键同折线含不同连键音节（如 一堆吗 9438462 / 这对吗 94338462），
+            // 在词表内无同形状整词时最多留 3 个交给词组语言模型分通顺度。
+            val existingSame = results.count { collapseRepeats(it.word) == shape }
+            if (existingSame > 0 && (!allowSameShapeUnlisted || existingSame >= 3 || results.any { it.listed && collapseRepeats(it.word) == shape })) {
+                return@forEachIndexed
+            }
+            val baseRank = unlistedShapeBaseRank.getOrPut(shape) { rank }
             val px = FloatArray(shape.length) { keyboard.centers.getValue(shape[it]).first / unit }
             val py = FloatArray(shape.length) { keyboard.centers.getValue(shape[it]).second / unit }
             val (tx, ty) = resample(px, py)
@@ -323,11 +334,12 @@ class GlideDecoder(
             // 一笔划几个词的长编码：整笔只取 [SAMPLES] 个点，十几个键的形状比不准（对的那串常被判成差得远，或者和认错一个键的
             // 那串分不出先后），所以不按形状筛，也不按形状重排：都用按音节识别第一名的形状代价，先后照它给的名次。
             val long = shape.length > LONG_SHAPE_KEYS
-            val dtw = shapes.getOrPut(shape) { dtw(sx, sy, tx, ty) }
+            val dtw = shapes.getOrPut(shape) { dtw(sx, sy, tx, ty, bandWidth = band) }
             if (!long && dtw > MAX_SHAPE) return@forEachIndexed
             val own = dtw + (start + end) / 2f * ENDPOINT_WEIGHT
             val geometry = if (long) longGeometry ?: own.coerceAtMost(MAX_SHAPE).also { longGeometry = it } else own
-            results += GlideCandidate(code, geometry + UNLISTED_PRIOR * PRIOR_WEIGHT + rank * SYLLABLE_RANK_COST, geometry, listed = false)
+            val rankPenalty = baseRank * SYLLABLE_RANK_COST + existingSame * 0.01f
+            results += GlideCandidate(code, geometry + UNLISTED_PRIOR * priorWeight + rankPenalty, geometry, listed = false)
         }
         val ordered = results.sortedWith(compareBy<GlideCandidate> { it.cost }.thenBy { it.word })
         val first = ordered.firstOrNull()

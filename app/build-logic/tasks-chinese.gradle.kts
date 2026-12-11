@@ -113,7 +113,7 @@ val prepareChineseDictionaries by tasks.registering {
     inputs.property("pinyin26WordModel", 5)
     inputs.property("pinyinUAsV", 1)
     inputs.property("candidateComments", 1)
-    inputs.property("cyimeTerms", 3)
+    inputs.property("cyimeTerms", 4)
     inputs.property("taiwanTraditional", 1)
     inputs.property("rareCharacters", 5)
     inputs.property("datetimeHints", 2)
@@ -341,10 +341,10 @@ val prepareChineseDictionaries by tasks.registering {
         }
         val domainTexts = domainFloors.keys.associateBy { it.substringBefore('\t') }
         val domainPresent = mutableSetOf<String>()
-        for (name in listOf("base", "ext", "tencent")) {
+        for (name in listOf("8105", "base", "ext", "tencent")) {
             val dict = File(root, "cn_dicts/$name.dict.yaml")
             var header = true
-            val kept = dict.readLines().filter { line ->
+            val kept = if (name == "8105") dict.readLines() else dict.readLines().filter { line ->
                 if (line.trim() == "...") header = false
                 header || line.substringBefore('\t') !in removed
             }
@@ -886,11 +886,7 @@ val prepareChineseDictionaries by tasks.registering {
             // Since 2026-10-20 the word model only reorders Rime's four sentences (sentence_rescore): the
             // joint decoder above cost +40% per key, the rescoring +5% for most of the sentence gain. 26-key
             // never passes the committed text, so the first word is not scored as a sentence start.
-            // 2026-12-07 语法规则（grammar-eval-1207，HSK 考试大纲语法 18 再/167 又/17 在/27 叹词/把字句/395 便）：规则只提议换字，
-            // 词模型加奖励分决定（cyime_rime/t9_sentence_rescore.cc T9PreferGrammarVariant）；奖励分在评测集诊断一半上定。
             "\nt9:\n  sentence_rescore: true\n  joint_decoder: false\n  joint_requires_ngram: true\n  source_budget: 16\n  pool_budget: 16\n" +
-            "  grammar_zai_bonus: 2\n  grammar_you_bonus: 3\n  grammar_zai_place_bonus: 3\n  grammar_interjection_bonus: 3\n" +
-            "  grammar_ba_bonus: 1.5\n  grammar_bian_bonus: 3\n" +
             "  dictionary_beam: 64\n  sentence_beam: 8\n  result_budget: 12\n  display_sentences: 1\n" +
             // 2026-11-23: still one whole sentence (asked 10-10: a long input recommends one sentence), then the
             // first sentence cut at its word boundaries, longest first, so a wrong tail is fixed by picking the
@@ -910,7 +906,8 @@ val prepareChineseDictionaries by tasks.registering {
             // 只在那几句里挑，它会选对的那句常常不在里面（首选错的 485 句里 108 句）。只在停顿后算一次，每个键的候选和耗时不变。
             // 云端 3ec5d6b + v10d：tune 每 3 句取 1 句 2153 句首选 1668 → 1682（修好 14、改坏 0），hot 840 句 546 → 558（13/1）；
             // 4 / 8 / 16 句结果相同。reading_table 给拼句用（少见读音扣分，否则 kuai 会拼出「会」）。
-            "  model_sentences: 4\n  model_sentences_on_pause: true\n  model_sentences_rime_weight: 0.15\n  reading_table: cyime_readings\n" +
+            "  model_sentences: 16\n  model_sentences_on_pause: true\n  model_sentences_rime_weight: 0.15\n  reading_table: cyime_readings\n" +
+            "  sentence_model: t9_rerank\n  sentence_weight: 2.05\n  sentence_margin: 1.15\n  sentence_min_syllables: 4\n  sentence_max_candidates: 24\n  sentence_use_context: true\n" +
             // 2026-12-04 上文（光标前已上屏的字，同九键）：整句重排时句子的分数往「接在上文后」的分数挪一半。输入框空着或上文以
             // 标点结尾 = 句首。云端 3ec5d6b + v10d：接真上文 tune 2000 句首选 +17（18/1），另 1146 句 +7（11/4）；空输入框
             // 2153 句 +9（10/1）；上文和这句无关（最坏）1146 句 −6（1/7）。1.0 改坏更多，0.3 改好更少。只打声母不用上文
@@ -1225,15 +1222,13 @@ val prepareChineseDictionaries by tasks.registering {
                 check(schema.split("    - script_translator\n").size == 2) { "Upstream double_pinyin_flypy translator list changed" }
                 schema.replace("    - script_translator\n", "    - script_translator\n    - lua_translator@*cyime_rare_chars\n") +
                     "\ncyime_rare_double_pinyin: true\n" +
-                    // 2026-12-07 语法规则，同上面 26 键 t9 段（grammar-eval-1207）。
                     "\nt9:\n  sentence_rescore: true\n  rescore_keys_per_syllable: 2\n  ngram_model: t9_ngram\n" +
-                    "  grammar_zai_bonus: 2\n  grammar_you_bonus: 3\n  grammar_zai_place_bonus: 3\n  grammar_interjection_bonus: 3\n" +
-                    "  grammar_ba_bonus: 1.5\n  grammar_bian_bonus: 3\n" +
                     "  ngram_sentence_start: false\n  rescore_rime_weight: 0.15\n  near_homophone_penalty: 3.0\n" +
                     "  menu_prefixes: 3\n" +
                     // 2026-12-04 停顿后让词组模型自己再拼句，同全拼（上面 26 键 t9 段）；拼句设置值同 26 键。云端 3ec5d6b + v10d：
                     // tune 双拼 2153 句首选 1666 → 1680（修好 14、改坏 0）。每个键的候选和耗时不变。
-                    "  model_sentences: 4\n  model_sentences_on_pause: true\n  model_sentences_rime_weight: 0.15\n" +
+                    "  model_sentences: 16\n  model_sentences_on_pause: true\n  model_sentences_rime_weight: 0.15\n" +
+                    "  sentence_model: t9_rerank\n  sentence_weight: 2.05\n  sentence_margin: 1.15\n  sentence_min_syllables: 4\n  sentence_max_candidates: 24\n  sentence_use_context: true\n" +
                     "  joint_requires_ngram: true\n  source_budget: 16\n  pool_budget: 16\n  dictionary_beam: 64\n  sentence_beam: 8\n" +
                     "  result_budget: 12\n  spelling_penalty: 0\n  word_penalty: 8.0\n  whole_input_phrases: 16\n" +
                     "  prefer_user_entries: true\n  ngram_dictionary_prior: 0.02\n  reading_table: cyime_readings\n" +

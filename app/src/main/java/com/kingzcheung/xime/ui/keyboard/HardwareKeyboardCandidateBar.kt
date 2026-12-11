@@ -3,6 +3,8 @@ package com.kingzcheung.xime.ui.keyboard
 import com.kingzcheung.xime.ui.theme.LocalSelectedCandidateWeight
 import com.kingzcheung.xime.ui.common.wheelSteps
 import android.graphics.Rect
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.background
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
@@ -111,6 +113,8 @@ fun HardwareKeyboardCandidateBar(
     onWheelPage: ((Int) -> Unit)? = null,
     /** 输入框会话编号：切换输入框时重置宽度只增不减、初始光标锁定及跨帧位置记忆。 */
     inputSessionId: Long = 0L,
+    /** 展开多行面板时可展示的本组完整候选（单行因超长整句只放得下 1 个时，仍保留展开按钮与其余候选）。 */
+    expandedCandidates: List<String> = candidates,
 ) {
     val reportBounds by rememberUpdatedState(onBoundsChanged)
     val wheelPage by rememberUpdatedState(onWheelPage)
@@ -332,18 +336,20 @@ fun HardwareKeyboardCandidateBar(
                     .animateContentSize(com.kingzcheung.xime.ui.theme.CyMotion.panel(expanded))
                     .padding(horizontal = 6.dp, vertical = 4.dp)
                     .glassTextHalo(textSurface?.halo)) {
+                    val gridCandidates = if (expandedCandidates.size > candidates.size) expandedCandidates else candidates
                     androidx.compose.animation.Crossfade(expanded,
                         animationSpec = com.kingzcheung.xime.ui.theme.CyMotion.enter(com.kingzcheung.xime.ui.theme.CyMotion.MEDIUM),
                         label = "hardware-candidate-expand") { open ->
-                    if (open) HardwareCandidateGrid(candidates.take(MAX_VISIBLE_CANDIDATES), highlightIndex,
-                        visuals, onCandidateSelect, onCollapse = { expanded = false })
+                    if (open) HardwareCandidateGrid(gridCandidates.take(MAX_VISIBLE_CANDIDATES), highlightIndex,
+                        visuals, onCandidateSelect = { expanded = false; onCandidateSelect?.invoke(it) },
+                        onCollapse = { expanded = false }, showNumberLabels = showNumberLabels)
                     else Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.weight(1f)) {
                             HardwareCandidateRow(candidates, comments, highlightIndex, hasPrevPage, hasNextPage,
                                 visuals, onCandidateSelect, onPrevious, onNext, showNumberLabels, commentsAreGlosses,
                                 onShown = reportFit)
                         }
-                        if (candidates.size > 1) KeyboardToolbarButton({ expanded = true }, Color.Transparent,
+                        if (gridCandidates.size > 1) KeyboardToolbarButton({ expanded = true }, Color.Transparent,
                             modifier = Modifier.testTag("hardware-candidate-expand")) {
                             Icon(Icons.Default.ExpandMore, "展开候选", tint = visuals.textColor)
                         }
@@ -355,33 +361,115 @@ fun HardwareKeyboardCandidateBar(
     }
 }
 
-/** Expanded floating candidates: rows of five, each numbered for the digit keys. */
-@Composable
-private fun HardwareCandidateGrid(
-    candidates: List<String>, highlightIndex: Int, visuals: CandidateBarVisuals,
-    onCandidateSelect: ((Int) -> Unit)?, onCollapse: () -> Unit,
-) {
-    val fontSize = rememberCandidateTextSize().sp
-    Column(Modifier.testTag("hardware-candidate-grid")) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-            KeyboardToolbarButton(onCollapse, Color.Transparent, modifier = Modifier.testTag("hardware-candidate-collapse")) {
-                Icon(Icons.Default.ExpandLess, "收起候选", tint = visuals.textColor)
-            }
+/**
+ * 按候选实际文字宽度分配跨列格数（1..[columns]），避免窄屏下长整句候选被挤在 1/5 列宽里截断看不全，
+ * 同时短词保持 4～5 列紧凑排列。返回每一行的 `(candidateIndex, columnSpan)` 列表。
+ */
+internal fun packHardwareGridRows(
+    itemWidthsPx: List<Int>,
+    columnWidthPx: Int,
+    columns: Int,
+): List<List<Pair<Int, Int>>> {
+    if (itemWidthsPx.isEmpty()) return emptyList()
+    val safeColumns = columns.coerceAtLeast(1)
+    val safeColWidth = columnWidthPx.coerceAtLeast(1)
+    val rows = ArrayList<List<Pair<Int, Int>>>()
+    var currentRow = ArrayList<Pair<Int, Int>>(safeColumns)
+    var usedCols = 0
+    for (index in itemWidthsPx.indices) {
+        val needed = ((itemWidthsPx[index].coerceAtLeast(1) + safeColWidth - 1) / safeColWidth)
+            .coerceIn(1, safeColumns)
+        if (usedCols > 0 && usedCols + needed > safeColumns) {
+            rows.add(currentRow)
+            currentRow = ArrayList(safeColumns)
+            usedCols = 0
         }
-        candidates.chunked(5).forEachIndexed { row, words ->
-            Row(Modifier.fillMaxWidth()) {
-                words.forEachIndexed { column, word ->
-                    val index = row * 5 + column
-                    val selected = index == highlightIndex
-                    Box(Modifier.weight(1f).heightIn(min = 44.dp).clip(RoundedCornerShape(6.dp))
-                        .background(if (selected) visuals.accentColor.copy(alpha = .18f) else Color.Transparent)
-                        .clickable { onCandidateSelect?.invoke(index) }.testTag("hardware-grid-candidate:$index"),
-                        contentAlignment = Alignment.Center) {
-                        Text(candidateNumberedText(word, index, true), color = if (selected) visuals.selectedTextColor else visuals.textColor,
-                            fontSize = fontSize, maxLines = 1, softWrap = false)
+        currentRow.add(index to needed)
+        usedCols += needed
+    }
+    if (currentRow.isNotEmpty()) rows.add(currentRow)
+    return rows
+}
+
+/** Expanded candidates grid: adaptive multi-column spans so long sentence candidates never clip, shared by floating & docked bars. */
+@Composable
+internal fun HardwareCandidateGrid(
+    candidates: List<String>,
+    highlightIndex: Int,
+    visuals: CandidateBarVisuals,
+    onCandidateSelect: ((Int) -> Unit)?,
+    onCollapse: () -> Unit,
+    showNumberLabels: Boolean = true,
+    maxGridHeight: androidx.compose.ui.unit.Dp = 236.dp,
+    hasPrevPage: Boolean = false,
+    hasNextPage: Boolean = false,
+    onPreviousPage: (() -> Unit)? = null,
+    onNextPage: (() -> Unit)? = null,
+    headerLeading: (@Composable () -> Unit)? = null,
+    headerTrailing: (@Composable () -> Unit)? = null,
+) {
+    val protectedVisuals = visuals.withTextSurface(LocalFrostedTextSurface.current)
+    val fontSize = rememberCandidateTextSize().sp
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    BoxWithConstraints(Modifier.fillMaxWidth().testTag("hardware-candidate-grid")) {
+        val columns = if (maxWidth < 460.dp) 4 else 5
+        val colWidthPx = with(density) { (maxWidth / columns).roundToPx().coerceAtLeast(1) }
+        val cellPadPx = with(density) { 16.dp.roundToPx() }
+        val textStyle = candidatePrimaryTextStyle(fontSize, AppFonts.candidateFontFamily, androidx.compose.ui.text.font.FontWeight.Normal)
+        val rows = remember(candidates, showNumberLabels, fontSize, colWidthPx, columns) {
+            val widths = candidates.mapIndexed { index, word ->
+                val label = candidateNumberedText(word, index, showNumberLabels && index < MAX_VISIBLE_CANDIDATES)
+                measurer.measure(AnnotatedString(label), textStyle, softWrap = false).size.width + cellPadPx
+            }
+            packHardwareGridRows(widths, colWidthPx, columns)
+        }
+        Column(Modifier.fillMaxWidth()) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f).padding(start = 6.dp), contentAlignment = Alignment.CenterStart) {
+                    headerLeading?.invoke()
+                }
+                if (onPreviousPage != null && hasPrevPage) {
+                    KeyboardToolbarButton(onPreviousPage, Color.Transparent, modifier = Modifier.testTag("hardware-grid-previous")) {
+                        Icon(Icons.Default.ChevronLeft, "上一页", tint = protectedVisuals.textColor)
                     }
                 }
-                repeat(5 - words.size) { Spacer(Modifier.weight(1f)) }
+                if (onNextPage != null && hasNextPage) {
+                    KeyboardToolbarButton(onNextPage, Color.Transparent, modifier = Modifier.testTag("hardware-grid-next")) {
+                        Icon(Icons.Default.ChevronRight, "下一页", tint = protectedVisuals.textColor)
+                    }
+                }
+                headerTrailing?.invoke()
+                KeyboardToolbarButton(onCollapse, Color.Transparent, modifier = Modifier.testTag("hardware-candidate-collapse")) {
+                    Icon(Icons.Default.ExpandLess, "收起候选", tint = protectedVisuals.textColor)
+                }
+            }
+            Column(Modifier.fillMaxWidth().heightIn(max = maxGridHeight).verticalScroll(rememberScrollState())) {
+                rows.forEach { rowItems ->
+                    val usedSpan = rowItems.sumOf { it.second }
+                    Row(Modifier.fillMaxWidth()) {
+                        rowItems.forEach { (index, span) ->
+                            val word = candidates[index]
+                            val selected = index == highlightIndex
+                            Box(Modifier.weight(span.toFloat()).heightIn(min = 42.dp).clip(RoundedCornerShape(6.dp))
+                                .background(if (selected) protectedVisuals.accentColor.copy(alpha = .18f) else Color.Transparent)
+                                .clickable { onCandidateSelect?.invoke(index) }
+                                .padding(horizontal = 6.dp)
+                                .testTag("hardware-grid-candidate:$index"),
+                                contentAlignment = if (span > 1) Alignment.CenterStart else Alignment.Center) {
+                                Text(
+                                    candidateNumberedText(word, index, showNumberLabels && index < MAX_VISIBLE_CANDIDATES),
+                                    color = if (selected) protectedVisuals.selectedTextColor else protectedVisuals.textColor,
+                                    fontSize = fontSize,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                        if (usedSpan < columns) Spacer(Modifier.weight((columns - usedSpan).toFloat()))
+                    }
+                }
             }
         }
     }
@@ -407,6 +495,12 @@ internal fun HardwareCandidateRow(
     onShown: ((List<String>, Int) -> Unit)? = null,
     /** 鼠标滚轮在这一行上滚一格：-1 上一页，+1 下一页；null = 不接滚轮（候选卡里由卡片接）。 */
     onWheelPage: ((Int) -> Unit)? = null,
+    /** 贴底候选条允许手指左右滑动查看并点选全部候选，不再把超长首项后面的候选全部裁掉。 */
+    scrollable: Boolean = false,
+    /** 窄屏贴底条靠手指横滑与「展开」查看，省去挤占候选宽度的左右翻页箭头。 */
+    showPageArrows: Boolean = true,
+    /** 贴底候选条右侧「展开候选」按钮：点开多行面板看全整句与后续词条。 */
+    onExpand: (() -> Unit)? = null,
 ) {
     val protectedVisuals = visuals.withTextSurface(LocalFrostedTextSurface.current)
     val context = LocalContext.current
@@ -422,18 +516,25 @@ internal fun HardwareCandidateRow(
                 onVisibleCandidatesChanged = { visible -> if (visible.isNotEmpty()) reportShown?.invoke(shownWords, visible.size) }),
             fontSize = SettingsPreferences.getCandidateTextSize(context).sp,
             highlightIndex = highlightIndex, showNumberLabels = showNumberLabels, itemSpacing = 8.dp,
+            scrollable = scrollable, scrollKey = shownWords,
             commentsAreGlosses = commentsAreGlosses, glossEdgeCounts = true,
             modifier = Modifier.weight(1f).padding(vertical = 4.dp))
-        if (candidates.isNotEmpty() && onPrevious != null && (hasPrevPage || highlightIndex > 0)) {
+        if (showPageArrows && candidates.isNotEmpty() && onPrevious != null && (hasPrevPage || highlightIndex > 0)) {
             KeyboardToolbarButton(onPrevious, Color.Transparent,
                 modifier = Modifier.testTag("hardware-candidate-previous")) {
                 Icon(Icons.Default.ChevronLeft, "上一候选", tint = protectedVisuals.textColor)
             }
         }
-        if (candidates.isNotEmpty() && onNext != null && (hasNextPage || highlightIndex < candidates.lastIndex)) {
+        if (showPageArrows && candidates.isNotEmpty() && onNext != null && (hasNextPage || highlightIndex < candidates.lastIndex)) {
             KeyboardToolbarButton(onNext, Color.Transparent,
                 modifier = Modifier.testTag("hardware-candidate-next")) {
                 Icon(Icons.Default.ChevronRight, "下一候选", tint = protectedVisuals.textColor)
+            }
+        }
+        if (onExpand != null && candidates.size > 1) {
+            KeyboardToolbarButton(onExpand, Color.Transparent,
+                modifier = Modifier.testTag("hardware-candidate-expand")) {
+                Icon(Icons.Default.ExpandMore, "展开候选", tint = protectedVisuals.textColor)
             }
         }
     }

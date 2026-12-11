@@ -34,18 +34,35 @@ import com.kingzcheung.xime.ui.i18n.Text
 
 /** 页面名：键盘布局里的入口、各处指路和设置搜索都用它。 */
 internal const val KEY_EDITOR_TITLE = "自定义按键"
+internal const val SEARCH_TARGET_KEY_EDITOR_PREFIX = "activity:key_editor:"
 
-/** 打开「自定义按键」页（在布局编辑那个 Activity 里）。 */
-internal fun openKeyEditor(context: Context) {
+internal fun isKeyEditorTarget(target: String): Boolean =
+    target == SEARCH_TARGET_KEY_EDITOR || target.startsWith(SEARCH_TARGET_KEY_EDITOR_PREFIX)
+
+/** 打开「自定义按键」页（在布局编辑那个 Activity 里），[symbolTarget] 不为空时直达对应页签（如九键 `"t9"`）。 */
+internal fun openKeyEditor(context: Context, symbolTarget: String? = null) {
     context.startActivity(Intent(context, com.kingzcheung.xime.CustomLayoutActivity::class.java)
-        .putExtra("edit_symbols", true))
+        .putExtra("edit_symbols", true)
+        .apply { if (symbolTarget != null) putExtra("symbol_target", symbolTarget) })
 }
 
-/** 原来放这些设置的地方只留这一行：标题 + 一句「在哪」，点了打开「自定义按键」。 */
+internal fun openKeyEditorTarget(context: Context, target: String) {
+    val tab = target.removePrefix(SEARCH_TARGET_KEY_EDITOR_PREFIX)
+        .takeIf { target.startsWith(SEARCH_TARGET_KEY_EDITOR_PREFIX) && it.isNotEmpty() }
+    openKeyEditor(context, tab)
+}
+
+/** 原来放这些设置的地方只留这一行：标题 + 一句「在哪」，点了打开「自定义按键」（可指定直达页签）。 */
 @Composable
-internal fun KeyEditorJumpRow(title: String, detail: String, tag: String, modifier: Modifier = Modifier) {
+internal fun KeyEditorJumpRow(
+    title: String,
+    detail: String,
+    tag: String,
+    modifier: Modifier = Modifier,
+    symbolTarget: String? = null,
+) {
     val context = LocalContext.current
-    Row(modifier.fillMaxWidth().heightIn(min = 56.dp).clickable { openKeyEditor(context) }.testTag(tag)
+    Row(modifier.fillMaxWidth().heightIn(min = 56.dp).clickable { openKeyEditor(context, symbolTarget) }.testTag(tag)
         .padding(start = 16.dp, end = 12.dp, top = 10.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)

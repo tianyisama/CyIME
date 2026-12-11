@@ -81,6 +81,11 @@ object DoublePinyinSchemes {
         else if (isOnLayout(id)) find(baseId(id))
         else DoublePinyinScheme.ALL_BUILTINS.firstOrNull { it.id == id } ?: cached.firstOrNull { it.id == id }
 
+    /** 该双拼方案编码本身使用分号键（内置微软双拼、将韵母绑到 ; 的自建双拼，以及导入的 Rime 微软/搜狗/紫光双拼）。 */
+    fun usesSemicolon(schemaId: String): Boolean =
+        find(schemaId)?.usesSemicolon == true ||
+            baseId(schemaId) in setOf("double_pinyin_mspy", "double_pinyin_sogou", "double_pinyin_ziguang")
+
     internal fun parseJson(text: String): List<DoublePinyinScheme> {
         val array = JSONArray(text)
         return (0 until array.length()).map { decode(array.getJSONObject(it)) }

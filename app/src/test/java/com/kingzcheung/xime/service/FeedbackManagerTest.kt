@@ -158,23 +158,37 @@ class FeedbackManagerTest {
         org.junit.Assert.assertFalse(FeedbackManager.isSamsungTuned(com.kingzcheung.xime.platform.DeviceVendor.of(null)))
     }
 
-    @Test fun `enabled mode is marked as touch feedback except on samsung or with system haptics off`() {
+    @Test fun `enabled mode is marked as touch feedback except on samsung, vivo or with system haptics off`() {
         // 11-16 魅族 21（Flyme 12.6）：「启用」不标用途时一下都不震。
         org.junit.Assert.assertTrue(FeedbackManager.enabledUsesTouchUsage(enabled = true, samsungTuned = false, systemHapticEnabled = true))
-        // 三星按实测调过，照旧；系统触感关着时触摸反馈会被拦，「启用」照旧强制震。
+        // 三星按实测调过，vivo / iQOO（OriginOS）「启用」不标用途改走裸脉冲；系统触感关着时触摸反馈会被拦，「启用」照旧强制震。
         org.junit.Assert.assertFalse(FeedbackManager.enabledUsesTouchUsage(enabled = true, samsungTuned = true, systemHapticEnabled = true))
+        org.junit.Assert.assertFalse(FeedbackManager.enabledUsesTouchUsage(enabled = true, samsungTuned = false, systemHapticEnabled = true,
+            vendor = com.kingzcheung.xime.platform.DeviceVendor.VIVO))
+        org.junit.Assert.assertTrue(FeedbackManager.enabledUsesTouchUsage(enabled = true, samsungTuned = false, systemHapticEnabled = true,
+            vendor = com.kingzcheung.xime.platform.DeviceVendor.XIAOMI))
         org.junit.Assert.assertFalse(FeedbackManager.enabledUsesTouchUsage(enabled = true, samsungTuned = false, systemHapticEnabled = false))
         org.junit.Assert.assertFalse(FeedbackManager.enabledUsesTouchUsage(enabled = false, samsungTuned = false, systemHapticEnabled = true))
     }
 
-    @Test fun `samsung, huawei and honor skip the system key haptic`() {
+    @Test fun `samsung, huawei, honor and vivo skip the system key haptic`() {
         org.junit.Assert.assertTrue(FeedbackManager.bypassesSystemKeyHaptic(com.kingzcheung.xime.platform.DeviceVendor.of("samsung")))
         org.junit.Assert.assertTrue(FeedbackManager.bypassesSystemKeyHaptic(com.kingzcheung.xime.platform.DeviceVendor.of("HUAWEI")))
         org.junit.Assert.assertTrue(FeedbackManager.bypassesSystemKeyHaptic(com.kingzcheung.xime.platform.DeviceVendor.of("huawei")))
         org.junit.Assert.assertFalse(FeedbackManager.bypassesSystemKeyHaptic(com.kingzcheung.xime.platform.DeviceVendor.of("Xiaomi")))
         org.junit.Assert.assertTrue(FeedbackManager.bypassesSystemKeyHaptic(com.kingzcheung.xime.platform.DeviceVendor.of("HONOR")))
+        org.junit.Assert.assertTrue(FeedbackManager.bypassesSystemKeyHaptic(com.kingzcheung.xime.platform.DeviceVendor.of("vivo")))
+        org.junit.Assert.assertTrue(FeedbackManager.bypassesSystemKeyHaptic(com.kingzcheung.xime.platform.DeviceVendor.of("iQOO")))
         org.junit.Assert.assertFalse(FeedbackManager.bypassesSystemKeyHaptic(com.kingzcheung.xime.platform.DeviceVendor.of("Google")))
         org.junit.Assert.assertFalse(FeedbackManager.bypassesSystemKeyHaptic(com.kingzcheung.xime.platform.DeviceVendor.of(null)))
+    }
+
+    @Test fun `only vivo and iqoo bypass primitive compositions to use short one-shot pulses`() {
+        org.junit.Assert.assertTrue(FeedbackManager.bypassesHapticPrimitives(com.kingzcheung.xime.platform.DeviceVendor.of("vivo")))
+        org.junit.Assert.assertTrue(FeedbackManager.bypassesHapticPrimitives(com.kingzcheung.xime.platform.DeviceVendor.of("iQOO")))
+        listOf("samsung", "Xiaomi", "OPPO", "HUAWEI", "HONOR", "Google", null).forEach { m ->
+            org.junit.Assert.assertFalse("$m", FeedbackManager.bypassesHapticPrimitives(com.kingzcheung.xime.platform.DeviceVendor.of(m)))
+        }
     }
 
     @Test fun `other vendors follow the system key haptic unless the user tuned it`() {

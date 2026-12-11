@@ -85,9 +85,10 @@ object TxtCellDictionary {
             val latin = englishWord(trimmed)
             if (latin != null) { english += latin; return@lines }
             val row = if (frost) frostRow(trimmed) else columns?.let { rimeRow(raw, it) }
-            // Rime 行只看词和拼音两列，权重、stem 等列不混进拼音。
+            // Rime 行只看词和拼音两列，权重、stem 等列不混进拼音；显式写了编码和权重的 Rime 单字保留自身权重（不拿默认 100 顶生僻字）。
             val line = row?.line ?: trimmed
             val weight = row?.weight ?: DEFAULT_WEIGHT
+            val explicitRimeSingle = columns != null && columns.code >= 0 && row?.weight != null
             val entry = if (frost && row != null) {
                 // Avoid splitting all three columns again on the ~1.9 million standard rows.
                 val space = line.indexOf(' ')
@@ -98,7 +99,7 @@ object TxtCellDictionary {
                         syllables(code, text.codePointLength())?.let { DictEntry(text, it, weight) }
                     else parseLine(line, weight)
                 } else null
-            } else parseLine(line, weight)
+            } else parseLine(line, weight, minChars = if (explicitRimeSingle) 1 else 2)
             if (entry == null) {
                 val strokeWord = strokeWord(line)
                 if (strokeWord != null) {
@@ -186,10 +187,10 @@ object TxtCellDictionary {
     /** Columns that are no pinyin: Gboard's language (`zh-CN`), Rime user dictionary stats (`c=3 d=0.9 t=12`). */
     private val notPinyin = Regex("[a-z]{2,3}[-_][A-Za-z]{2,4}|[a-z]=.*|[+-]?[0-9]+(?:\\.[0-9]+)?[eE][+-]?[0-9]+")
 
-    internal fun parseLine(line: String, weight: Int = DEFAULT_WEIGHT): DictEntry? {
+    internal fun parseLine(line: String, weight: Int = DEFAULT_WEIGHT, minChars: Int = 2): DictEntry? {
         // Baidu mobile writes `你好(ni|hao) 20000`.
         val fields = line.split('\t', ' ', ',', '，', '(', ')', '|').filter { it.isNotEmpty() && !notPinyin.matches(it) }
-        val text = fields.firstOrNull { it.isDictionaryHanWord() } ?: return null
+        val text = fields.firstOrNull { it.isDictionaryHanWord(min = minChars) } ?: return null
         val pinyin = toneless(fields.filter { it != text && it.any(Char::isLetter) }
             .joinToString(" ").lowercase()).replace('ü', 'v').replace("u:", "v")
         if (pinyin.isEmpty() || !letters.matches(pinyin)) return null

@@ -227,3 +227,26 @@ t9:
   ngram_model: t9_ngram
   ngram_sentence_start: false
   rescore_rime_weight: 0
+  context_weight: 0.5
+  model_sentences: 18
+  model_sentences_on_pause: true
+  model_sentences_rime_weight: 0.15
+  sentence_model: t9_rerank
+  sentence_weight: 2.05
+  sentence_margin: 1.40
+  sentence_min_syllables: 4
+  sentence_max_candidates: 24
+  sentence_use_context: true
+  joint_requires_ngram: true
+  source_budget: 16
+  pool_budget: 16
+  dictionary_beam: 64
+  sentence_beam: 8
+  result_budget: 12
+  spelling_penalty: 0
+  word_penalty: 8.0
+  whole_input_phrases: 16
+  prefer_user_entries: true
+  ngram_user_weight: 0.3
+  ngram_dictionary_prior: 0.02
+  reading_table: cyime_readings

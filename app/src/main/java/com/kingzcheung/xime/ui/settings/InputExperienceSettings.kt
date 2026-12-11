@@ -7,6 +7,7 @@ import androidx.compose.material.icons.twotone.Draw
 import androidx.compose.material.icons.twotone.FilterAlt
 import androidx.compose.material.icons.twotone.Gesture
 import androidx.compose.material.icons.twotone.OpenWith
+import androidx.compose.material.icons.twotone.SwapHoriz
 import androidx.compose.material.icons.twotone.SwipeVertical
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
@@ -35,6 +36,7 @@ import com.kingzcheung.xime.ui.keyboard.rememberKeyboardInputPreferences
 import com.kingzcheung.xime.ui.keyboard.InputGestureLock
 import com.kingzcheung.xime.ui.keyboard.InputGestureLocks
 import com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences
+import com.kingzcheung.xime.ui.keyboard.keyboardHandwritingActive
 import com.kingzcheung.xime.settings.SettingsPreferences
 
 // Groups of [InputExperienceSettings]; the 布局与显示 sub-pages each show some of them.
@@ -45,7 +47,7 @@ import com.kingzcheung.xime.settings.SettingsPreferences
 internal enum class InputExperiencePart { SYMBOLS, CORNER_HINTS, DELETE, FLICK_DISC, KANA, CURSOR, EDGE, TIMING, HANDWRITING, KEY_TEXT }
 
 /** 「时长与距离」里的几项（设置搜索点中其中一项时自动展开，见 [InputExperienceSettings] 的 collapsedSummary）。 */
-internal val TIMING_SEARCH_KEYS = setOf("长按空格多久开始", "从中间滑到边缘走几行", "光标每移动一字所需距离", "上下滑输入符号的距离",
+internal val TIMING_SEARCH_KEYS = setOf("长按空格多久开始", "从中间滑到边缘走几行", "光标每移动一字所需距离",
     "长按语言键", "符号键变 Ctrl 的时长", "时长与距离")
 
 @Composable
@@ -82,9 +84,6 @@ internal fun InputExperienceSettings(
             @Composable fun divider() { if (!first) HorizontalDivider(); first = false }
             if (InputExperiencePart.SYMBOLS in parts) {
             divider()
-            // 键盘滑动五选一（12-08 他：「说白了，我的键盘滑动只能有一种功能」）：整行开关列表，同一时间只有一个生效。
-            KeySlideModeToggles(settings, edgePadding = false) { settings = it; it.save(context) }
-            HorizontalDivider()
             // 分两组（用户 11-14）：上面管手势（滑不滑得出、长按做什么、方向），下面管键上画不画。
             // 「上下滑输入符号」关着时下面这些手势选项都没用，收起来：这时只剩三个开关。
             Row(Modifier.settingsSearchAnchor("上下滑输入符号", bleed = 16.dp, bleedVertical = 6.dp).fillMaxWidth(),
@@ -114,7 +113,7 @@ internal fun InputExperienceSettings(
                     com.kingzcheung.xime.ui.keyboard.CornerInputChoice.entries.forEach { choice ->
                         IllustratedChoiceCard(choice.label, corner == choice,
                             onClick = { settings = choice.applyTo(settings); settings.save(context) },
-                            enabled = glideLock == null || choice == com.kingzcheung.xime.ui.keyboard.CornerInputChoice.LONG_PRESS,
+                            enabled = glideLock == null || t9OnlyLock || choice == com.kingzcheung.xime.ui.keyboard.CornerInputChoice.LONG_PRESS,
                             modifier = Modifier.weight(1f).then(if (choice == com.kingzcheung.xime.ui.keyboard.CornerInputChoice.SWIPE_BUBBLE)
                                 Modifier.settingsSearchAnchor("长按弹出字母气泡") else Modifier),
                             tag = "corner-input:${choice.name}", titleMaxLines = 2, illustrationPadding = 2.dp) {
@@ -164,6 +163,8 @@ internal fun InputExperienceSettings(
                         settings = settings.copy(reverseSymbolSwipe = it); settings.save(context)
                     })
             }
+            Text("角标与动作滑动距离、选字母与拂动距离在「按键与手势 › 键盘滑动」统一调整。",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             }
             if (InputExperiencePart.CORNER_HINTS in parts) {
@@ -478,14 +479,6 @@ internal fun InputExperienceSettings(
                     onValueChange = { settings = settings.copy(languageMenuHoldSeconds = normalizeLanguageMenuHoldSeconds(it)) },
                     onValueChangeFinished = { settings.save(context) }, valueRange = 0.05f..1f, steps = 18)
             }
-            // #426：打拼音时手指一偏就滑出符号，可以调远一点。
-            Column(Modifier.settingsSearchAnchor("上下滑输入符号的距离", bleed = 16.dp, bleedVertical = 6.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("上下滑输入符号的距离：${settings.symbolSwipeDp.toInt()} dp")
-                Text("越大越不容易误触", style = MaterialTheme.typography.bodySmall)
-                Slider(value = settings.symbolSwipeDp, modifier = Modifier.testTag("symbol-swipe-distance-slider"),
-                    onValueChange = { settings = settings.copy(symbolSwipeDp = com.kingzcheung.xime.ui.keyboard.normalizeSymbolSwipeDistance(it)) },
-                    onValueChangeFinished = { settings.save(context) }, valueRange = 30f..90f, steps = 14)
-            }
             Column(Modifier.settingsSearchAnchor("符号键变 Ctrl 的时长", bleed = 16.dp, bleedVertical = 6.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("符号键变 Ctrl 的时长：${"%.1f".format(settings.symbolKeyHoldSeconds)} 秒")
                 Text("长按 !@# 达到设定时间后切换为 Ctrl", style = MaterialTheme.typography.bodySmall)
@@ -513,21 +506,6 @@ internal fun InputExperienceSettings(
                 Switch(checked = settings.handwritingRecognizeWhileWriting, colors = settingsSwitchColors(),
                     modifier = Modifier.testTag("handwriting-recognize-while-writing"), onCheckedChange = {
                         settings = settings.copy(handwritingRecognizeWhileWriting = it); settings.save(context)
-                    })
-            }
-            Row(Modifier.settingsSearchAnchor("谷歌手写插件", bleed = 16.dp, bleedVertical = 6.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                // 插件另装（不在本安装包里）；没装时照常显示、开关不能开，并写明（不做「功能与描述不符」的开关）
-                val pluginInstalled = remember { com.kingzcheung.xime.handwriting.ExternalHandwriting.find(context) != null }
-                Column(Modifier.weight(1f)) {
-                    Text("用谷歌手写识别（插件）", style = MaterialTheme.typography.titleSmall)
-                    Text("中文、日语、英文手写改用谷歌的识别，连写几个字也能一起认。识别在本机；第一次用每种语言要连谷歌服务器下载约 20 MB 模型，连不上时自动用内置识别。",
-                        style = MaterialTheme.typography.bodySmall)
-                    if (!pluginInstalled) Text("没装「谷歌手写插件」，装好后才能打开。",
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                Switch(checked = settings.handwritingExternalEngine && pluginInstalled, enabled = pluginInstalled, colors = settingsSwitchColors(),
-                    modifier = Modifier.testTag("handwriting-external-engine"), onCheckedChange = {
-                        settings = settings.copy(handwritingExternalEngine = it); settings.save(context)
                     })
             }
             Column(Modifier.settingsSearchAnchor("手写公式两边的标记", bleed = 16.dp, bleedVertical = 6.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -617,8 +595,8 @@ internal fun symbolLongPressLabel(seconds: Float): String =
     String.format(java.util.Locale.ROOT, "%.2f", normalizeSymbolLongPressSeconds(seconds)).trimEnd('0').trimEnd('.')
 
 /**
- * 「按键与手势」页顶部的「键盘滑动」五选一整组（用户 12-08：「角标符号、拂动输入、滑行输入、笔画辅助、键盘手写……
- * 我的键盘滑动只能有一种功能」；遵循 AGENTS.md 整行开关规范：每项一行“标题 + 一行说明 + 右侧 Switch”，不用并排卡片或分段按钮）。
+ * 「按键与手势」页顶部的「键盘滑动」快捷分组（12-10 解除五选一强制互斥）：
+ * 各滑动手势按所属布局与打字状态独立开关、自由并存，不再互相清零；遵循整行开关规范（标题 + 一行说明 + 右侧 Switch）。
  */
 @Composable
 internal fun KeySlideModeSection() {
@@ -631,6 +609,26 @@ internal fun KeySlideModeSection() {
             settings = it
             it.save(context)
         }
+        HorizontalDivider()
+        Column(Modifier.settingsSearchAnchor("角标与动作滑动距离").padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("角标与动作滑动距离：${settings.symbolSwipeDp.toInt()} dp", style = MaterialTheme.typography.titleSmall)
+            Text("26 键、14 键、九键输入角标数字或触发按键滑动动作的距离，越大越不容易误触",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Slider(value = settings.symbolSwipeDp, modifier = Modifier.testTag("symbol-swipe-distance-slider"),
+                onValueChange = { settings = settings.copy(symbolSwipeDp = com.kingzcheung.xime.ui.keyboard.normalizeSymbolSwipeDistance(it)) },
+                onValueChangeFinished = { settings.save(context) }, valueRange = 30f..90f, steps = 14)
+        }
+        HorizontalDivider()
+        Column(Modifier.settingsSearchAnchor("选字母与拂动距离").padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("选字母与拂动距离：${settings.fourteenLetterSwipeDp.toInt()} dp", style = MaterialTheme.typography.titleSmall)
+            Text("双字母键左右滑、九键拂动、日语假名拂动选字母的距离，越大越不容易误触",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Slider(value = settings.fourteenLetterSwipeDp, modifier = Modifier.testTag("fourteen-letter-distance"),
+                onValueChange = { settings = settings.copy(fourteenLetterSwipeDp = com.kingzcheung.xime.ui.keyboard.normalizeLetterSwipeDistance(it)) },
+                onValueChangeFinished = { settings.save(context) }, valueRange = 12f..72f, steps = 29)
+        }
     }
 }
 
@@ -640,9 +638,13 @@ internal fun KeySlideModeToggles(
     edgePadding: Boolean = true,
     onChange: (KeyboardInputPreferences) -> Unit,
 ) {
-    val current = com.kingzcheung.xime.ui.keyboard.KeySlideMode.resolved(settings)
-    fun lockMsg(mode: com.kingzcheung.xime.ui.keyboard.KeySlideMode): String? =
-        com.kingzcheung.xime.ui.keyboard.KeySlideMode.lockFor(settings, mode)?.takeIf { current != mode }?.message
+    val cursorLock = com.kingzcheung.xime.ui.keyboard.KeySlideMode.lockFor(settings, com.kingzcheung.xime.ui.keyboard.KeySlideMode.GLIDE)?.message
+    val t9FlickLock = com.kingzcheung.xime.ui.keyboard.InputGestureLocks.lockFor(
+        settings, com.kingzcheung.xime.ui.keyboard.InputGestureLock.Option.T9_FLICK_LETTERS, true,
+    )?.message ?: com.kingzcheung.xime.ui.keyboard.InputGestureLocks.lockFor(
+        settings, com.kingzcheung.xime.ui.keyboard.InputGestureLock.Option.T9_FLICK_LETTERS, false,
+    )?.takeIf { settings.t9FlickLetters }?.message
+    val anyGlideOn = settings.englishGlideActive || settings.chineseGlideActive || settings.t9GlideActive
     fun flip(mode: com.kingzcheung.xime.ui.keyboard.KeySlideMode, on: Boolean) {
         onChange(com.kingzcheung.xime.ui.keyboard.KeySlideMode.toggle(settings, mode, on))
     }
@@ -652,33 +654,38 @@ internal fun KeySlideModeToggles(
             .testTag("key-slide-mode")
     ) {
         SettingsToggleItem(Icons.TwoTone.SwipeVertical, "角标符号",
-            "上下滑动按键输入角标里的符号和数字",
-            checked = current == com.kingzcheung.xime.ui.keyboard.KeySlideMode.CORNER_SYMBOL,
-            lockMessage = lockMsg(com.kingzcheung.xime.ui.keyboard.KeySlideMode.CORNER_SYMBOL),
+            "上下滑动按键输入角标里的符号和数字；开启滑行或手写的按键自动改为长按弹出角标",
+            checked = settings.cornerSymbolInput,
             onCheckedChange = { flip(com.kingzcheung.xime.ui.keyboard.KeySlideMode.CORNER_SYMBOL, it) })
         HorizontalDivider()
+        SettingsToggleItem(Icons.TwoTone.SwapHoriz, "双字母键左右滑",
+            "14 键与合并键左滑输入左边的字母、右滑输入右边的，与角标上下滑同时生效",
+            checked = settings.fourteenLetterSwipeActive,
+            lockMessage = cursorLock?.takeIf { !settings.fourteenLetterSwipe },
+            onCheckedChange = { onChange(settings.copy(fourteenLetterSwipe = it, keySlideMode = null)) })
+        HorizontalDivider()
         SettingsToggleItem(Icons.TwoTone.OpenWith, "拂动输入",
-            "九键上下左右滑选字母、合并键左右滑选字母，角标改为长按",
-            checked = current == com.kingzcheung.xime.ui.keyboard.KeySlideMode.FLICK,
-            lockMessage = lockMsg(com.kingzcheung.xime.ui.keyboard.KeySlideMode.FLICK),
+            "九键上下左右滑选字母，数字改为长按",
+            checked = settings.t9FlickLettersActive && !settings.t9GlideActive,
+            lockMessage = cursorLock?.takeIf { !settings.t9FlickLetters } ?: t9FlickLock,
             onCheckedChange = { flip(com.kingzcheung.xime.ui.keyboard.KeySlideMode.FLICK, it) })
         HorizontalDivider()
         SettingsToggleItem(Icons.TwoTone.Gesture, "滑行输入",
-            "一笔划过多个按键输入整词（26 键与九键），角标改为长按",
-            checked = current == com.kingzcheung.xime.ui.keyboard.KeySlideMode.GLIDE,
-            lockMessage = lockMsg(com.kingzcheung.xime.ui.keyboard.KeySlideMode.GLIDE),
+            "一笔划过多个按键输入整词；英文、中文 26 键与九键可在「键盘布局 › 滑行输入」分别开关",
+            checked = anyGlideOn,
+            lockMessage = cursorLock?.takeIf { !anyGlideOn },
             onCheckedChange = { flip(com.kingzcheung.xime.ui.keyboard.KeySlideMode.GLIDE, it) })
         HorizontalDivider()
         SettingsToggleItem(Icons.TwoTone.FilterAlt, "笔画辅助",
-            "打拼音时在键盘上划横竖撇点折筛候选字，角标改为长按",
-            checked = current == com.kingzcheung.xime.ui.keyboard.KeySlideMode.STROKE_ASSIST,
-            lockMessage = lockMsg(com.kingzcheung.xime.ui.keyboard.KeySlideMode.STROKE_ASSIST),
+            "打拼音时在键盘上划横竖撇点折筛候选字，未打拼音时不影响角标滑动与键盘手写",
+            checked = settings.strokeAssistSlideActive,
+            lockMessage = cursorLock?.takeIf { !settings.strokeAssistSlide },
             onCheckedChange = { flip(com.kingzcheung.xime.ui.keyboard.KeySlideMode.STROKE_ASSIST, it) })
         HorizontalDivider()
         SettingsToggleItem(Icons.TwoTone.Draw, "键盘手写",
-            "中文 26 键上直接手写认字，点按照常打字母，角标改为长按",
-            checked = current == com.kingzcheung.xime.ui.keyboard.KeySlideMode.HANDWRITING,
-            lockMessage = lockMsg(com.kingzcheung.xime.ui.keyboard.KeySlideMode.HANDWRITING),
+            "中文 26 键未打拼音时直接在字母区手写认字，点按照常打字母，可与英文滑行和笔画辅助并存",
+            checked = settings.keyboardHandwritingActive,
+            lockMessage = cursorLock?.takeIf { !settings.keyboardHandwriting },
             onCheckedChange = { flip(com.kingzcheung.xime.ui.keyboard.KeySlideMode.HANDWRITING, it) })
     }
 }

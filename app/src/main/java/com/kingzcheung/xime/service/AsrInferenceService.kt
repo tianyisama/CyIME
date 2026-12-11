@@ -207,9 +207,9 @@ class AsrInferenceService : Service() {
                         },
                         onRegion = { id, samples, boundary -> recorder?.region(id, samples, boundary) },
                         wholeSentence = wholeSentence,
-                        // 中文流式 + 二次校正：第二遍改的字要过九键词组模型（没装模型时照旧整句采用第二遍）。
+                        // 中文流式 + 二次校正：即使未安装九键词组模型，也启用首遍英文词与截短保护。
                         gate = if (selection.first != null && selection.secondDir != null && selection.recognitionLanguage == "zh")
-                            com.kingzcheung.xime.speech.SecondPassGate.forFiles(filesDir) else null,
+                            com.kingzcheung.xime.speech.SecondPassGate.forContext(this@AsrInferenceService) else null,
                         // 极速版：说话中的字一个一个出（不改文字，只改节奏）。
                         pace = true,
                         // 极速版：接着说话时不回头改上一段，结束时一起改。

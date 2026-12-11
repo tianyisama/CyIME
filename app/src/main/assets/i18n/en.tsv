@@ -365,10 +365,6 @@ fan 也出“方”，xin 也出“星”	fan also gives “方”, xin also giv
 键内炫光	Key glow
 按键时键里不再亮一下	Keys no longer light up when pressed
 手写边写边识别	Recognize while writing
-谷歌手写插件	Google handwriting plugin
-用谷歌手写识别（插件）	Use Google handwriting recognition (plugin)
-中文、日语、英文手写改用谷歌的识别，连写几个字也能一起认。识别在本机；第一次用每种语言要连谷歌服务器下载约 20 MB 模型，连不上时自动用内置识别。	Chinese, Japanese and English handwriting use Google recognition, which reads several characters written together. Recognition runs on the device; the first use of each language downloads a model of about 20 MB from Google servers, and the built-in recognizer is used when that fails.
-没装「谷歌手写插件」，装好后才能打开。	The Google handwriting plugin is not installed; install it to turn this on.
 写完停一下才出字	Text appears only after you pause
 点按弹出气泡	Key press popup
 点字母键时上方不再弹出放大的字母	No enlarged letter pops up above letter keys
@@ -780,6 +776,9 @@ Clipboard sync plugin {0} 未声明同步协议，拒绝启动	=
 我的世界（Minecraft）	Minecraft
 物理词汇大全	Physics terms
 化学化工词汇大全	Chemistry & chemical engineering terms
+生物词汇大全	Biology terms
+天文词汇大全	Astronomy terms
+植物词汇大全	Botany terms
 成语俗语	Idioms & sayings
 古诗词名句	Classical poetry lines
 法律词汇大全	Legal terms
@@ -791,9 +790,14 @@ Clipboard sync plugin {0} 未声明同步协议，拒绝启动	=
 农业词汇大全	Agriculture terms
 农林渔畜	Agriculture, forestry, fishery & livestock
 林业树种名词库	Tree species names
+常见畜禽品种	Livestock & poultry breeds
+兽药饲料	Veterinary medicines & feed
+动物疫病病名	Animal diseases
 医学词汇大全	Medical terms
 医学	Medicine
+中外药品名称大全	Pharmaceutical names
 中医中药大全	Traditional Chinese medicine
+医学中常见寄生虫	Medical parasitology terms
 绘画美术词汇大全	Painting & fine arts terms
 艺术	Arts
 摄影大全	Photography
@@ -3707,7 +3711,7 @@ Language · 语言	Language · 语言
 0 改在回车上{0}输入	0 moves to {0} on Enter
 1 关闭、2 刷新、3 重做、4 全选、5 剪切、6 查找、7 撤销、8 复制、9 粘贴。	1 close, 2 refresh, 3 redo, 4 select all, 5 cut, 6 find, 7 undo, 8 copy, 9 paste.
 14 键等合并键布局里，各键宽度更均匀	More even key widths on 14-key and other merged layouts
-26 键和 14 键分成左右两半，九键分成数字和字母两半；手机竖屏不分，折叠屏展开时可以分	Split QWERTY and 14-key into two halves and 9-key into numbers and letters; not on phones held upright, except unfolded foldables
+26 键和 14 键分成左右两半，九键分成数字和字母两半；竖屏不分，折叠屏展开时可以分	Split QWERTY and 14-key into two halves and 9-key into numbers and letters; not in portrait, except unfolded foldables
 ; 下载 X-ASR 更准	; download X-ASR for better accuracy
 Gboard 导出的压缩包直接导入。	Import the archive exported from Gboard as is.
 Shift、Ctrl、空格、删除键的小技巧	Tips for Shift, Ctrl, Space and Delete
@@ -4513,6 +4517,9 @@ CyIME 默认使用本地输入与识别。主动启用在线语音或其他联�
 实体键盘上，按 ` 后输入形码字母或声调数字 1–5。未选择形码表时，h、s、p、n、z 分别对应横、竖、撇、点、折。	On a physical keyboard, press ` then enter a shape code or tone 1–5. Without a shape table, h, s, p, n and z represent strokes.
 辅助码显示在候选栏的拼音后，例如“辅 nz·ˇ”。按退格键时优先删除辅助码。	Hints appear after pinyin, e.g. 辅 nz·ˇ. Backspace removes hints first.
 悬浮工具栏	Floating toolbar
+显示屏幕键盘	Show on-screen keyboard
+连接物理键盘时仍使用完整屏幕键盘，不收起为悬浮工具栏	Keep the full on-screen keyboard while a physical keyboard is connected
+已开启显示屏幕键盘，不显示悬浮工具栏	On-screen keyboard is enabled. The floating toolbar is not shown
 工具栏已固定在{0}，此选项不可用	Toolbar fixed at {0}. This option is unavailable
 工具栏已隐藏，此选项不可用	Toolbar hidden. This option is unavailable
 显示工具栏	Show toolbar
@@ -5058,10 +5065,14 @@ CyIME 默认使用本地输入与识别。主动启用在线语音或其他联�
 笔画辅助	Stroke filter
 键盘手写	Keyboard handwriting
 上下滑动按键输入角标里的符号和数字	Swipe keys up or down to enter corner symbols and digits
-九键上下左右滑选字母、合并键左右滑选字母，角标改为长按	Flick on 9-key or merged keys to pick letters; corner symbols use long press
-一笔划过多个按键输入整词（26 键与九键），角标改为长按	Glide across keys to enter whole words on 26-key and 9-key; corner symbols use long press
-打拼音时在键盘上划横竖撇点折筛候选字，角标改为长按	Draw a stroke on the keyboard while typing Pinyin to filter candidates; corner symbols use long press
-中文 26 键上直接手写认字，点按照常打字母，角标改为长按	Handwrite directly on the Chinese 26-key layout while taps still type letters; corner symbols use long press
+上下滑动按键输入角标里的符号和数字；开启滑行或手写的按键自动改为长按弹出角标	Swipe keys up or down to enter corner symbols and digits; keys using glide or handwriting switch corners to long press
+双字母键左右滑	Merged-key left/right swipe
+14 键与合并键左滑输入左边的字母、右滑输入右边的，与角标上下滑同时生效	Swipe left or right on 14-key and merged keys to enter that side's letter while vertical corner swipes stay active
+九键上下左右滑选字母，数字改为长按	Swipe up, down, left, or right on 9-key to pick letters and hold for digits
+九键上下左右滑选字母，数字改为长按；双字母键左右滑在「九键与 14 键」单独开关	Swipe up, down, left, or right on 9-key to pick letters and hold for digits; merged-key left/right swipe is toggled under 9-key & 14-key
+一笔划过多个按键输入整词；英文、中文 26 键与九键可在「键盘布局 › 滑行输入」分别开关	Glide across keys to enter whole words; toggle English, Chinese 26-key, and 9-key separately under Keyboard Layout › Glide Typing
+打拼音时在键盘上划横竖撇点折筛候选字，未打拼音时不影响角标滑动与键盘手写	Draw strokes on the keyboard while typing Pinyin to filter candidates; idle corner swipes and keyboard handwriting stay active
+中文 26 键未打拼音时直接在字母区手写认字，点按照常打字母，可与英文滑行和笔画辅助并存	Handwrite directly on Chinese 26-key letters when idle while taps still type letters; works alongside English glide and stroke filter
 打拼音时点候选栏的「辅」补声调或笔画	Tap "Aux" on the candidate bar while typing Pinyin to add tone or stroke filters
 自带双拼可直接输入形码，也可点候选栏右侧的「辅」再补码。	Built-in double Pinyin supports direct shape codes, or tap "Aux" on the candidate bar to filter.
 打拼音时可补形码、笔画或声调筛字；需要手动补码时，候选栏右侧会出现「辅」。	Filter Pinyin candidates by shape, stroke, or tone; an "Aux" button appears on the right of the candidate bar when manual input is needed.
@@ -5123,3 +5134,162 @@ TLS 握手失败	TLS handshake failed
 未能连上对端设备	Could not reach the other device
 验证码已过期，未能连上对端设备	Verification code expired before reaching the other device
 {0}（验证码仅走局域网直连，不经网盘）	{0} (verification codes use direct LAN only, never cloud drive)
+
+提示设置	Notification settings
+公开问题追踪	Public issue tracker
+查看已知问题与修复进度，或直接在 GitHub 提交反馈	Browse known issues and fix progress, or open a new issue on GitHub
+1. 点击「开始记录」\n2. 重现问题\n3. 返回此页，点击「结束，填写问题」。填写说明后，点击「提 GitHub Issue」或「分享」。	1. Tap "Start recording"\n2. Reproduce the issue\n3. Return here and tap "Finish and describe". Fill in the details, then tap "Open GitHub Issue" or "Share".
+提 GitHub Issue	Open GitHub Issue
+完整诊断日志已复制到剪贴板，可在 GitHub Issue 中粘贴	Full diagnostic log copied to clipboard; paste it into the GitHub Issue
+本地存储	Local storage
+不含应用本身	Excludes the app itself
+· 应用本身另占 {0}	· App binary takes another {0}
+说话人声纹	Speaker voiceprint
+本机声纹识别与防误触特征	On-device speaker profile for voice filtering
+语音调优录音	Speech tuning recordings
+开发与调优期间保存的本地语音样本	Local audio samples saved during speech tuning
+个人手写模型	Personal handwriting model
+本机训练或自适应生成的个人手写权重	On-device adapted personal handwriting weights
+手写训练样本	Handwriting training samples
+本机采集的手写笔迹样本与草稿	Handwriting stroke samples and drafts collected on this device
+导出快照与临时数据	Exported snapshots & temp data
+外部专属目录中的调试快照、导出文件与其他残留数据	Debug snapshots, exports, and leftover files in external app storage
+已保存的字幕	Saved captions
+实时字幕保存的文字记录	Transcripts saved from live captions
+删除已下载的整句、手写和语音模型？重新下载前对应离线功能不可用。	Delete downloaded sentence, handwriting, and speech models? Those offline features will be unavailable until re-downloaded.
+删除本机保存的全部语音调优录音片段？不影响语音识别功能。	Delete all locally saved speech tuning recordings? Normal voice recognition is unaffected.
+删除导入本机的个人手写与公式模型？删除后将回退到内置或已下载模型。	Delete personal handwriting and math models imported onto this device? CyIME will fall back to built-in or downloaded models.
+删除本机录制的手写训练样本与外置题库？已导出的样本不受影响，日常手写识别不受影响。	Delete locally recorded handwriting training samples and external prompt sets? Exported samples and normal handwriting recognition are unaffected.
+删除应用私有目录中保存的实时字幕记录？系统「下载」公共目录中的文件不受影响。	Delete live caption transcripts saved in app storage? Files in the system Downloads folder are unaffected.
+清理外部目录中的导出快照与临时数据？不影响当前生效的词库和设置。	Clear exported snapshots and temporary files in external app storage? Active dictionaries and settings are unaffected.
+删除实时字幕保存的说话人声纹特征？之后开启区分说话人时会重新建立。	Delete saved speaker voiceprints for live captions? They will be rebuilt next time speaker separation is used.
+清除输入方案编译缓存？不影响词库和自定义配置，下次启动自动重建。	Clear compiled input scheme cache? Dictionaries and custom configs are kept and rebuilt automatically on next launch.
+删除方案市场缓存的安装包？已安装的方案不受影响。	Delete cached scheme packages from the market? Installed schemes are unaffected.
+清空剪贴板历史？已固定和已分组的内容会保留，其余删除后无法恢复。	Clear clipboard history? Pinned and grouped items are kept; other items cannot be recovered.
+删除历史运行日志与问题反馈录制的日志？当日活跃日志文件会保留。	Delete historical runtime logs and recorded feedback logs? Today's active log file is kept.
+清除图片与临时文件缓存？	Clear image and temporary file cache?
+确定清理该项数据吗？	Clear this data item?
+Cyletix 维护开发的开源输入法。支持全拼、双拼、九键、十四键与自建合并键，以及五笔、仓颉、注音、日语、英文与拆字；提供本地手写、滑行输入、离线语音识别、拍照识字与实时字幕。核心打字与本地模型完全离线运行，在线语音、文本校正、翻译、剪贴板跨设备同步与更新检查仅在主动开启或触发时联网。基于 Rime 引擎，遵循 GNU GPLv3 开源协议。	An open-source keyboard maintained by Cyletix. Supports full and double Pinyin, 9-key, 14-key, and custom merged layouts, plus Wubi, Cangjie, Zhuyin, Japanese, English, and radical decomposition; includes on-device handwriting, glide typing, offline speech recognition, OCR, and live captions. Core typing and local models run fully offline, while online speech, text correction, translation, cross-device clipboard sync, and update checks connect only when explicitly enabled or triggered. Powered by Rime under GNU GPLv3.
+项目与开源	Project & open source
+开源仓库	Source repository
+公开缺陷追踪与功能建议	Public bug tracker and feature requests
+开发者主页	Developer profile
+更新与诊断	Updates & diagnostics
+本机内置各版本更新说明与提示开关	Built-in release notes and update prompt toggle
+提交 GitHub Issue 或导出脱敏诊断包	Open a GitHub Issue or export a redacted diagnostic bundle
+查看运行内存、本地存储占用并按项清理	Inspect runtime memory, local storage breakdown, and clear items
+查看或导出本机运行与崩溃日志	View or export on-device runtime and crash logs
+查看在线功能说明与常见问题	Read online user guide and FAQ
+记录详细调试信息用于本机排查	Record verbose debug logs for local troubleshooting
+许可与声明	Licenses & notices
+本地处理边界、可选联网功能与数据同步说明	On-device processing boundaries, optional network features, and sync details
+GNU GPLv3 及第三方开源组件许可清单	GNU GPLv3 and third-party open-source component licenses
+上游项目、词库方案与社区贡献致谢	Credits to upstream projects, dictionary schemes, and contributors
+趣味彩蛋，默认关闭；开启后启动设置页展示模拟开屏	Easter egg (off by default); shows a mock splash screen when opening Settings
+CyIME 隐私策略	CyIME Privacy Policy
+本地处理与存储	On-device processing & storage
+可选联网服务	Optional online services
+剪贴板与跨设备同步	Clipboard & cross-device sync
+更新检查与下载源	Update checks & download mirrors
+诊断反馈与自愿贡献	Diagnostics & voluntary contributions
+开源可审计	Open source & auditable
+更新日期：2026年12月10日	Last updated: December 10, 2026
+# 1.16.10 辅助码解耦、中排分号键与滑动距离统一
+辅助码方案	Auxiliary code schemes
+触发方式	Trigger methods
+大写字母输入形码	Uppercase letters for shape codes
+分号键引导辅助码	Semicolon key guides auxiliary codes
+中排显示分号键	Show semicolon key on middle row
+候选栏显示「辅」键	Show "Aux" button on candidate bar
+九键滑动动作与左栏符号	9-key swipe actions & left rail symbols
+角标与动作滑动距离	Corner symbol & action swipe distance
+选字母与拂动距离	Letter swipe & flick distance
+角标与动作滑动距离：{0} dp	Corner symbol & action swipe distance: {0} dp
+选字母与拂动距离：{0} dp	Letter swipe & flick distance: {0} dp
+26 键、14 键、九键角标符号与自定义滑动动作共用，距离越大越不易误触	Shared by 26-key, 14-key, and 9-key corner symbols and custom swipe actions; larger values reduce accidental triggers
+双字母键左右滑选字母、九键拂动、日语假名拂动共用，距离越大越不易误触	Shared by 2-letter key horizontal swipes, 9-key flicks, and Japanese kana flicks; larger values reduce accidental triggers
+在 L 右侧增加分号键（第二排与第一排同为 10 键，自动锁定对齐排列）	Add a semicolon key to the right of L (both top and middle rows have 10 keys; row stagger is locked to aligned)
+26 键在 L 右侧增加分号键（第一排与第二排同为 10 键，自动锁定对齐排列）	Add a semicolon key to the right of L on 26-key (top and middle rows both have 10 keys; row stagger is locked to aligned)
+已开启「中排显示分号键」，第一排与第二排同为 10 键，自动锁定对齐排列	"Show semicolon key on middle row" is enabled; top and middle rows both have 10 keys, so row stagger is locked to aligned
+当前双拼方案在中排使用分号键，第一排与第二排同为 10 键，自动锁定对齐排列	Current double-pinyin scheme uses a middle-row semicolon key; top and middle rows both have 10 keys, so row stagger is locked to aligned
+辅助码方案与触发方式相互独立：选用形码表或声调笔画不会自动显示「辅」键。独立四码音形方案（小鹤音形、五笔、仓颉）在「语言与方案」中直接启用，无需在此配置。	Auxiliary code tables and trigger methods are independent: selecting a shape table or stroke/tone assist never forces an "Aux" button onto the candidate bar. Standalone 4-code schemes (Flypy YinXing, Wubi, Cangjie) are enabled directly in "Languages & schemes".
+全拼与双拼通用（26 键、14 键及自建字母/合并键）；选择形码表本身不会强制显示候选栏「辅」键，请配合下方触发方式使用。	Works for both full and double Pinyin (26-key, 14-key, and custom letter/merged layouts); selecting a table does not force an "Aux" button—choose a trigger method below.
+全拼、九键、14 键与双拼通用：展开候选页底部显示五笔画筛选，也可配合下方分号键或「辅」键输入笔画与声调	Works across full Pinyin, 9-key, 14-key, and double Pinyin: shows the 5-stroke filter row at the bottom of expanded candidates, and works with the semicolon or "Aux" button for strokes and tones
+关闭 · 不做无引导直接拆码	Off · no unguided direct shape splitting
+直接辅助 · 双拼两码后直接敲 1–2 键形码（如 xnld），切回全拼自动停用，不显示「辅」键	Direct · type 1–2 shape keys right after 2 double-pinyin keys (e.g. xnld); inactive in full Pinyin, hides "Aux" button
+直接辅助 · 双拼两码后直接敲五笔画 hspnz，不显示「辅」键	Direct · type 5-stroke keys (hspnz) right after 2 double-pinyin keys; hides "Aux" button
+请先选择形码表或开启笔画与声调辅助	Select a shape table or enable stroke & tone assist first
+请先选择形码表	Select a shape table first
+未生效 · 请先选择形码表或开启笔画与声调辅助	Inactive · select a shape table or enable stroke & tone assist first
+未生效 · 请先选择形码表	Inactive · select a shape table first
+全拼与双拼打拼音时用 Shift 或长按输入大写字母筛形码（如 xiaoLD、xnLD），空闲与大写锁定仍正常输入英文，不显示「辅」键	Filter by shape codes using Shift or long-press uppercase letters while composing Pinyin (e.g. xiaoLD, xnLD); idle typing and Caps Lock still enter normal English, hides "Aux" button
+全拼与双拼打拼音时用 Shift 或长按输入大写字母筛形码（如 xiaoLD、xnLD；开启后组词中按 Shift 不再直接切英文首字母），空闲与大写锁定仍正常输入英文	Filter by shape codes using Shift or long-press uppercase letters while composing Pinyin (e.g. xiaoLD, xnLD; when enabled, pressing Shift during composition enters shape codes instead of uppercase English); idle typing and Caps Lock still enter normal English
+全拼与双拼打拼音时按 ; 引导形码、五笔画 hspnz 或声调 1–5（如 xiao;ld），空闲按 ; 正常输入分号，不显示「辅」键	Press ; while composing Pinyin to enter shape codes, 5-stroke keys (hspnz), or tones 1–5 (e.g. xiao;ld); idle ; types a normal semicolon, hides "Aux" button
+当前双拼方案已将 ; 用作 ing 韵母，打字中分号优先输入韵母；全拼与其他双拼可按 ; 引导形码、笔画 hspnz 或声调 1–5	Current double-pinyin scheme uses ; for the ing final while composing; full Pinyin and other double-pinyin schemes can press ; to enter shape codes, strokes (hspnz), or tones 1–5
+打拼音时候选栏右侧显示独立「辅」按钮，点按后输入形码或弹出笔画+声调小键盘	Show a dedicated "Aux" button on the right of the candidate bar while composing Pinyin to enter shape codes or open the stroke & tone pad
+全布局通用：输入拼音后输入数字 1–5 直接给当前音节加声调（含九键滑行/拂动长按数字、角标上下滑数字、数字行与物理键盘 1–5），不显示「辅」键	Works on all layouts: entering digits 1–5 while composing Pinyin adds a tone to the current syllable (including 9-key long-press/swipe digits, corner digits, number row, and hardware 1–5); hides "Aux" button
+# 1.16.10 物理键盘方向键选词与浮窗收起展开/自定义符号
+方向键	Arrow keys
+换候选	Switch candidates
+改拼音	Edit Pinyin
+移动光标	Move cursor
+← → 切换候选（到边界自动翻页），↑ ↓ 翻页，空格上屏高亮候选；Ctrl + ← → 移动拼音光标	← → switches candidates (auto-pages at boundary), ↑ ↓ turns pages, Space commits the highlighted candidate; Ctrl + ← → moves the Pinyin caret
+← → 在拼音编码内逐字母移动光标，↑ ↓ 翻页	← → moves the caret character by character inside Pinyin, ↑ ↓ turns pages
+先将已输入的字母原样上屏，再移动正文光标	Commits typed letters literally first, then moves the editor cursor
+展开工具栏	Expand toolbar
+收起工具栏	Collapse toolbar
+显示全部已启用按钮与自定义符号；也可点工具栏上的 ⋯ / ‹ 切换	Show all enabled buttons and custom symbols; can also toggle via ⋯ / ‹ on the toolbar
+中英文标点	Chinese / English punctuation
+在工具栏显示 °，/ ., 标点切换按钮	Show the °，/ ., punctuation toggle button on the toolbar
+设置按钮	Settings button
+在工具栏显示设置齿轮按钮	Show the Settings gear button on the toolbar
+自定义符号	Custom symbols
+在工具栏添加快捷符号，点按直接上屏（成对括号自动居中光标）	Add quick symbols to the toolbar; tap to insert directly (paired brackets center the cursor automatically)
+输入自定义符号	Enter custom symbol
+点击下方常用符号可快速添加或移除（最多 12 个）	Tap common symbols below to add or remove quickly (up to 12)
+收起时保留自定义符号	Keep custom symbols when collapsed
+工具栏收起时仍显示已添加的自定义符号	Still show added custom symbols while the toolbar is collapsed
+请先添加自定义符号	Add custom symbols first
+已删除的字词	Deleted words & characters
+全部键盘	All keyboards
+搜索已删除的字词	Search deleted words & characters
+已加入删除列表；清空搜索框或切到「删掉的候选」可随时恢复	Added to the deleted list; clear the search box or open "Removed candidates" to restore anytime
+已恢复「{0}」	Restored "{0}"
+删除会在所有键盘隐藏该字词；若只想换掉首选，可点下方目标字选「固定在第一」	Deleting hides this entry on all keyboards; if you only want to change the first choice, tap the target entry below and choose "Pin to first"
+字形辅助	Shape assist
+声调辅助	Tone assist
+引导入口	Guide triggers
+笔画筛选	Stroke filter
+键盘滑动筛笔画	Keyboard swipe stroke filter
+声调筛选	Tone filter
+字形、笔画与声调可各自独立开启，均不会自动显示「辅」键，所有辅助码均按正常字符逐键退格回删。独立四码音形方案（小鹤音形、五笔、仓颉）在「语言与方案」中直接启用，无需在此配置。	Shape, stroke, and tone assist can be enabled independently without showing an "Aux" button, and every auxiliary code key is removed one by one by Backspace. Standalone 4-code schemes (Flypy YinXing, Wubi, Cangjie) are enabled directly in "Languages & schemes".
+请先选择形码表或开启笔画筛选	Select a shape table or enable stroke filter first
+未生效 · 请先选择形码表或开启笔画筛选	Inactive · select a shape table or enable stroke filter first
+全拼、九键、14 键与双拼通用：展开候选页底部显示五笔画筛选，也可配合引导键输入 hspnz 筛字	Works across full Pinyin, 9-key, 14-key, and double Pinyin: shows the 5-stroke filter row at the bottom of expanded candidates, or enter hspnz via a guide trigger
+打拼音时在键盘上划横、竖、撇、点、折直接筛当前候选字（与「按键与手势 › 键盘滑动」同步）	Draw horizontal, vertical, left-falling, dot, or turning strokes on the keyboard while composing Pinyin to filter candidates (synced with "Keys & gestures › Keyboard slide")
+「滑动移动光标」已选为键盘滑动，需在「按键与手势」改回长按空格或关闭后才能用键盘滑动筛笔画	"Slide to move cursor" is set to keyboard slide; switch it back to long-press Space or off in "Keys & gestures" first
+未生效 · 「滑动移动光标」已选为键盘滑动，需在「按键与手势」改回长按空格或关闭后才能用键盘滑动筛笔画	Inactive · "Slide to move cursor" is set to keyboard slide; switch it back to long-press Space or off in "Keys & gestures" first
+配合分号键、「辅」键或实体键盘 ` 引导输入 1–5（或右手对称 6–9、0）按声调筛字	Filter characters by tone 1–5 (or symmetric right-hand 6–9, 0) after pressing ;, "Aux", or hardware `
+全布局通用：打拼音后输入左手 1–5 或右手对称 6–9、0 直接给当前音节标 1–5 声（含九键长按数字、角标数字、数字行与物理键盘），无需引导键	Works on all layouts: enter left-hand 1–5 or symmetric right-hand 6–9, 0 while composing Pinyin to mark tones 1–5 directly (including 9-key long-press digits, corner digits, number row, and hardware keyboard) without a guide key
+当前双拼方案已将 ; 用作 ing 韵母，打字中分号优先输入韵母；全拼与其他双拼可按 ; 引导已开启的形码、笔画或声调	Current double-pinyin scheme uses ; for the ing final while composing; full Pinyin and other double-pinyin schemes can press ; to enter enabled shape, stroke, or tone codes
+打拼音时按 ; 引导已开启的形码、五笔画 hspnz 或声调（如 xiao;ld），空闲按 ; 正常输入分号，不显示「辅」键	Press ; while composing Pinyin to enter enabled shape codes, 5-stroke keys (hspnz), or tones (e.g. xiao;ld); idle ; types a normal semicolon, hides "Aux" button
+请先选择形码表，或开启笔画筛选、声调筛选	Select a shape table, or enable stroke filter or tone filter first
+未生效 · 请先选择形码表，或开启笔画筛选、声调筛选	Inactive · select a shape table, or enable stroke filter or tone filter first
+26 键中排分号键已开启，可在「键盘布局 › 26 键」或自定义布局编辑中统一调整	26-key middle-row semicolon key is on; adjust it in "Keyboard layouts › 26-key" or custom layout editor
+也可使用 V 键角标或物理键盘输入分号；需要在 26 键中排常驻分号键可前往「键盘布局 › 26 键」开启	You can also enter ; via the V-key corner or a physical keyboard; open "Keyboard layouts › 26-key" to add a middle-row semicolon key
+打拼音时候选栏右侧显示独立「辅」按钮，点按后输入形码或弹出已开启的笔画/声调小键盘	Show a dedicated "Aux" button on the candidate bar while composing Pinyin to enter shape codes or open the enabled stroke/tone pad
+当前双拼方案默认在中排显示分号键，第一排与第二排同为 10 键，自动锁定对齐排列	Current double-pinyin scheme enables the middle-row semicolon key by default; top and middle rows both have 10 keys, so row stagger is locked to aligned
+微软双拼等需用分号打 ing 的方案默认开启；关闭后将 ing 移至 Shift 键（第二排与第一排同为 10 键时自动锁定对齐排列）	Enabled by default for schemes like Microsoft double Pinyin that use ; for ing; turning it off moves ing onto Shift (row stagger is locked to aligned when both rows have 10 keys)
+在 L 右侧增加分号键（第二排与第一排同为 10 键，自动锁定对齐排列；可用于标点、微软双拼或辅助码引导）	Add a semicolon key to the right of L (both top and middle rows have 10 keys, locking row stagger to aligned; usable for punctuation, Microsoft double Pinyin, or auxiliary code guiding)
+未放到 Shift 键时，26 键默认开启「键盘布局 › 26 键」中的中排显示分号键。	When not placed on Shift, 26-key enables "Show semicolon key on middle row" in "Keyboard layouts › 26-key" by default.
+在第二排增加分号键，也可长按拖到其他位置	Add a semicolon key to the middle row; long-press to drag it elsewhere
+开启后，对应字母的文字和按键底色随主题强调；两个选项均关闭时使用普通按键颜色。备用空位不显示在键盘中。只有开启“中排显示分号键”才增加分号按键。	When on, those letters and their keys use the theme's accent color. With both off, keys use the normal color. Spare slots aren't shown on the keyboard. A semicolon key is only added when "Show semicolon key on middle row" is on.
+整句模型(完整，198 MB)	Sentence model (full, 198 MB)
+九键、14 键、26 键、双拼通用：完整词组模型配 6 层树注意力重排（详情页另可选 8 层增强版），长句首选显著提升。	For 9-key, 14-key, 26-key, and double Pinyin: full phrase model paired with 6-layer tree-attention reranking (8-layer max version also available in details) for major long-sentence accuracy gains.
+整句模型(精简，49 MB)	Sentence model (compact, 49 MB)
+不到旧精简版一半体积，配 6 层树注意力重排，准确率反超旧完整版。几档选一。CyIME 自行训练。	Less than half the old compact size with 6-layer tree-attention reranking, outperforming the old full model. Pick one. Trained by CyIME.
+整句模型(小，24 MB)	Sentence model (small, 24 MB)
+强烈推荐：仅 24 MB，含词组模型与 4 层树注意力重排，逐键一样快，长句比旧 200 MB 版更准。几档选一。CyIME 自行训练。	Strongly recommended: only 24 MB with phrase model and 4-layer tree-attention reranking, zero per-key overhead, more accurate than the old 200 MB model. Pick one. Trained by CyIME.
+支持九键、14 键、26 键和双拼，占用约 49 MB。	Supports 9-key, 14-key, 26-key, and double Pinyin; uses about 49 MB.
+支持九键、14 键、26 键和双拼，占用 24 MB。	Supports 9-key, 14-key, 26-key, and double Pinyin; uses 24 MB.
+优先节省内存：改用轻量版整句模型（24 MB）。	Save memory by using the lite sentence model (24 MB).

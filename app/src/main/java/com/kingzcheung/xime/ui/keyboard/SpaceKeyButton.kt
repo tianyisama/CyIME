@@ -325,16 +325,12 @@ fun SpaceKeyButton(
                                 }
                             }
                             // 空格上滑：长按还没开始时，往上比往旁边多、超过点击容差就到位；滑回来或往旁边偏多了就不算。
-                            // 长按一开始（光标、语音、连续空格）就不再是上滑，照旧交给长按。
+                            // 长按一开始（光标、语音、连续空格）就不再是上滑，照旧交给长按。和别的数字键一致，滑到位不额外震动。
                             if (swipeUp != null) {
                                 val up = if (swipeDownward) change.position.y - down.position.y else down.position.y - change.position.y
                                 val vertical = !held && !swipeCursor && up > abs(change.position.x - down.position.x)
                                 swipeUpProgress = if (vertical) (up / tapTolerance).coerceIn(0f, 1f) else 0f
-                                val armed = vertical && up > tapTolerance
-                                if (armed != swipeUpArmed) {
-                                    swipeUpArmed = armed
-                                    if (armed) view.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
-                                }
+                                swipeUpArmed = vertical && up > tapTolerance
                             }
                             // 拇指点空格常带几毫米横移：在约 4 mm 内仍算一次点击（三星、Gboard 偏移 3.6 mm 仍上屏），
                             // 超出才算滑动。系统 touchSlop 只有约 8 dp，曾让 2.4 mm 的偏移把空格吞掉（1.12.36 实测）。

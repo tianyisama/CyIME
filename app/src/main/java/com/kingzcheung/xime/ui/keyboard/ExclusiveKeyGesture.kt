@@ -322,7 +322,11 @@ internal suspend fun PointerInputScope.detectExclusiveKeyGestures(
                 val blockedUp = verticalDrag == true && actions.blockUpSwipe && dy < -swipeThreshold
                 val blockedDown = verticalDrag == true && actions.blockDownSwipe && dy > swipeThreshold
                 // Free flicks are decided where the finger lifts, so leaving the centre is not sticky.
-                val outsideCentre = !reserveDragForGlide && actions.freeDirection && !atKeyCentre && maxOf(abs(dx), abs(dy)) > swipeThreshold
+                // 14 键/合并键左右滑（默认 24dp）与上下滑角标（默认 50dp）距离独立：按当前扇区轴各自的阈值判定，避免快打两指交叠漏判或阈值不相等时误吞。
+                val activeFreeThreshold = if (verticalDrag == false) horizontalThreshold else swipeThreshold
+                val activeFreeDistance = if (verticalDrag == false) abs(dx) else abs(dy)
+                val outsideCentre = !reserveDragForGlide && actions.freeDirection && !atKeyCentre &&
+                    verticalDrag != null && activeFreeDistance > activeFreeThreshold
                 crossedSwipeThreshold = if (actions.freeDirection) outsideCentre
                     else crossedSwipeThreshold || up || downSwipe || left || right || blockedUp || blockedDown
                 press.swipeScope = if (letter && !slid && !longPressed && !crossedSwipeThreshold && verticalDrag != null)

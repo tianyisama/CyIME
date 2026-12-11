@@ -37,6 +37,18 @@ data class HardwareKeyboardOptions(
     val toolbarClipboard: Boolean = true,
     val toolbarVoice: Boolean = true,
     val toolbarHandwriting: Boolean = true,
+    /** 工具栏中英文标点切换按钮（Windows 同款 °，/ .,）：点按切换全半角标点。默认开（收起时折叠在 ⋯ 内）。 */
+    val toolbarPunctuation: Boolean = true,
+    /** 工具栏设置齿轮按钮（Windows 同款）：点按打开 CyIME 设置。默认关。 */
+    val toolbarSettings: Boolean = false,
+    /** 工具栏自定义快捷符号列表：展开时每个符号作为一个按钮，点按直接上屏（成对括号自动居中光标）。 */
+    val toolbarSymbols: List<String> = emptyList(),
+    /** 工具栏收起时仍保留显示自定义快捷符号。默认关（收起保持最短胶囊）。 */
+    val toolbarSymbolsCollapsed: Boolean = false,
+    /** 工具栏是否处于展开态（对齐 Windows ToolbarExpanded，默认 false = 收起短胶囊，点 ⋯ 展开、点 ‹ 收起，跨重启保留）。 */
+    val toolbarExpanded: Boolean = false,
+    /** 组字有候选时实体键盘方向键的作用，与 Windows 版对齐，默认「换候选」。 */
+    val arrowKeys: HardwareArrowKeys = HardwareArrowKeys.CANDIDATE,
     /**
      * 鼠标侧键（外接鼠标的用户，11-26）：打字时「后退」删一个字母，「前进」等于按空格；没在打字时照旧交给系统。
      * 默认关（和原来一样，后退 = 返回）。不管接没接实体键盘都起作用。
@@ -52,6 +64,11 @@ data class HardwareKeyboardOptions(
      * 只在打字时出拼音和候选窗；联想也放进候选窗。快捷键照旧。默认开（和原来一样）。
      */
     val showToolbar: Boolean = true,
+    /**
+     * 连接物理键盘时仍显示完整屏幕键盘，不收起为悬浮工具栏（用户 12-10：连接物理键盘后总要有一个正常使用原来虚拟键盘的方法）。
+     * 开启后保持完整虚拟键盘常驻，按物理键盘按键也不自动收起。默认关。
+     */
+    val showScreenKeyboard: Boolean = false,
 )
 
 /** 实体键盘浮窗可以固定的四条边；[key] 是存在设置里的值。 */
@@ -60,6 +77,22 @@ enum class HardwareToolbarEdge(val key: String, val label: String) {
 
     companion object {
         fun fromKey(key: String?): HardwareToolbarEdge? = entries.firstOrNull { it.key == key }
+    }
+}
+
+/**
+ * 实体键盘组字有候选时方向键的行为（对齐 Windows 版「实体键盘浮窗 › 方向键」）：
+ * - [CANDIDATE]：← → 切换候选（到边界自动翻页），↑ ↓ 翻页，空格上屏高亮候选；Ctrl + ← → 移动拼音光标。
+ * - [SPELLING]：← → 在拼音编码内移动光标，↑ ↓ 翻页。
+ * - [EDITOR]：先将已输入的字母原样上屏，再移动正文光标。
+ */
+enum class HardwareArrowKeys(val key: String, val label: String) {
+    CANDIDATE("composition", "换候选"),
+    SPELLING("spelling", "改拼音"),
+    EDITOR("editor", "移动光标");
+
+    companion object {
+        fun fromKey(key: String?): HardwareArrowKeys = entries.firstOrNull { it.key == key } ?: CANDIDATE
     }
 }
 
@@ -87,9 +120,16 @@ object HardwareKeyboardPreferences {
             toolbarClipboard = p.getBoolean(PREFIX + "toolbar_clipboard", true),
             toolbarVoice = p.getBoolean(PREFIX + "toolbar_voice", true),
             toolbarHandwriting = p.getBoolean(PREFIX + "toolbar_handwriting", true),
+            toolbarPunctuation = p.getBoolean(PREFIX + "toolbar_punctuation", true),
+            toolbarSettings = p.getBoolean(PREFIX + "toolbar_settings", false),
+            toolbarSymbols = parseToolbarSymbols(p.getString(PREFIX + TOOLBAR_SYMBOLS, null)),
+            toolbarSymbolsCollapsed = p.getBoolean(PREFIX + "toolbar_symbols_collapsed", false),
+            toolbarExpanded = p.getBoolean(PREFIX + "toolbar_expanded", false),
+            arrowKeys = HardwareArrowKeys.fromKey(p.getString(PREFIX + ARROW_KEYS, null)),
             mouseSideButtons = p.getBoolean(PREFIX + "mouse_side_buttons", false),
             gamepad = p.getBoolean(PREFIX + "gamepad", true),
             showToolbar = p.getBoolean(PREFIX + "show_toolbar", true),
+            showScreenKeyboard = p.getBoolean(PREFIX + "show_screen_keyboard", false),
         )
     }
     private const val PASSTHROUGH_APPS = "passthrough_apps"
@@ -140,6 +180,53 @@ object HardwareKeyboardPreferences {
         if (prefs.getString(TOOLBAR_POSITION, null) != value) prefs.edit().putString(TOOLBAR_POSITION, value).apply()
     }
     private const val FIXED_EDGE = "fixed_edge"
+    private const val ARROW_KEYS = "arrow_keys"
+    private const val TOOLBAR_SYMBOLS = "toolbar_symbols"
+    private const val TOOLBAR_EXPANDED = "hardware_toolbar_expanded"
+    const val MAX_TOOLBAR_SYMBOLS = 12
+    const val MAX_TOOLBAR_SYMBOL_LENGTH = 8
+    val PRESET_TOOLBAR_SYMBOLS: List<String> = listOf(
+        "、", "·", "「」", "『』", "（）", "【】", "《》", "—", "～", "…", "/", "@", "#", "￥", "$",
+    )
+
+    fun parseToolbarSymbols(raw: String?): List<String> = raw
+        ?.split('\n')
+        ?.map { it.trim('\r').trim() }
+        ?.filter { it.isNotEmpty() }
+        ?.map { it.take(MAX_TOOLBAR_SYMBOL_LENGTH) }
+        ?.distinct()
+        ?.take(MAX_TOOLBAR_SYMBOLS)
+        .orEmpty()
+
+    fun serializeToolbarSymbols(symbols: List<String>): String =
+        parseToolbarSymbols(symbols.joinToString("\n")).joinToString("\n")
+
+    fun setToolbarSymbols(context: Context, symbols: List<String>) {
+        val cleaned = parseToolbarSymbols(symbols.joinToString("\n"))
+        val editor = SettingsPreferences.getPrefsPublic(context).edit()
+        if (cleaned.isEmpty()) editor.remove(PREFIX + TOOLBAR_SYMBOLS)
+        else editor.putString(PREFIX + TOOLBAR_SYMBOLS, cleaned.joinToString("\n"))
+        editor.apply()
+    }
+
+    fun setArrowKeys(context: Context, mode: HardwareArrowKeys) {
+        val editor = SettingsPreferences.getPrefsPublic(context).edit()
+        if (mode == HardwareArrowKeys.CANDIDATE) editor.remove(PREFIX + ARROW_KEYS)
+        else editor.putString(PREFIX + ARROW_KEYS, mode.key)
+        editor.apply()
+    }
+
+    /** 浮窗展开/收起状态（对齐 Windows ToolbarExpanded，默认收起 = false，跨重启保留；不带 PREFIX 免重读整套设置）。 */
+    fun toolbarExpanded(context: Context): Boolean =
+        SettingsPreferences.getPrefsPublic(context).getBoolean(TOOLBAR_EXPANDED, false)
+
+    fun setToolbarExpanded(context: Context, expanded: Boolean) {
+        val prefs = SettingsPreferences.getPrefsPublic(context)
+        if (prefs.getBoolean(TOOLBAR_EXPANDED, false) != expanded) {
+            prefs.edit().putBoolean(TOOLBAR_EXPANDED, expanded).apply()
+        }
+    }
+
     /** null = 自由拖动：删掉这个键，回到原来的默认。 */
     fun setFixedEdge(context: Context, edge: HardwareToolbarEdge?) {
         val editor = SettingsPreferences.getPrefsPublic(context).edit()
@@ -150,8 +237,10 @@ object HardwareKeyboardPreferences {
         require(key in setOf("ctrl_space", "shift_tap", "follow_cursor", "avoid_editor", "dock_edge",
             "page_minus_equals", "page_brackets", "page_comma_period", "bottom_bar", "association_in_window",
             "game_passthrough", "tool_shortcuts", "lock_position",
-            "toolbar_emoji", "toolbar_clipboard", "toolbar_voice", "toolbar_handwriting", "mouse_side_buttons", "gamepad",
-            "show_toolbar"))
+            "toolbar_emoji", "toolbar_clipboard", "toolbar_voice", "toolbar_handwriting",
+            "toolbar_punctuation", "toolbar_settings", "toolbar_symbols_collapsed", "toolbar_expanded",
+            "mouse_side_buttons", "gamepad",
+            "show_toolbar", "show_screen_keyboard"))
         SettingsPreferences.getPrefsPublic(context).edit().putBoolean(PREFIX + key, enabled).apply()
     }
 }

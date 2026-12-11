@@ -134,11 +134,13 @@ internal fun builtinStateIcon(button: com.kingzcheung.xime.keyboard.ToolbarButto
     else -> button.icon
 }
 
-/** 键盘上显示的名称：全角/半角、简繁开关按当前状态显示，其余按钮用原名称。 */
+/** 键盘上显示的名称：全角/半角、简繁、深色/浅色模式按当前状态显示，其余按钮用原名称。 */
 internal fun ToolbarButtonItem.stateLabel(active: Boolean): String = when {
     this is ToolbarButtonItem.Builtin && button == com.kingzcheung.xime.keyboard.ToolbarButton.FULL_SHAPE ->
         if (active) "全角" else "半角"
     this is ToolbarButtonItem.Builtin && button == com.kingzcheung.xime.keyboard.ToolbarButton.TRADITIONAL ->
         if (active) "繁体" else "简体"
+    this is ToolbarButtonItem.Builtin && button == com.kingzcheung.xime.keyboard.ToolbarButton.DAY_NIGHT ->
+        if (active) "深色模式" else "浅色模式"
     else -> label
 }

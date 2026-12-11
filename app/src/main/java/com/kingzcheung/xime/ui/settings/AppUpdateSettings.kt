@@ -97,7 +97,6 @@ internal fun AppUpdateSection() {
     val uriHandler = LocalUriHandler.current
     val state by AppUpdater.state.collectAsState()
     var autoCheck by remember { mutableStateOf(AppUpdater.isAutoCheckEnabled(context)) }
-    var notesPrompt by remember { mutableStateOf(ReleaseNotes.isPromptEnabled(context)) }
     val prompt = rememberAppUpdatePrompt()
     // 点「检查更新」查到新版本时直接弹出更新内容；自动检查查到的不弹，只在首页和这一行提示。
     var checkingByHand by remember { mutableStateOf(false) }
@@ -163,21 +162,6 @@ internal fun AppUpdateSection() {
             onCheckedChange = { enabled ->
                 autoCheck = enabled
                 AppUpdater.setAutoCheckEnabled(context, enabled)
-            },
-        )
-        HorizontalDivider(
-            modifier = Modifier.padding(start = 56.dp),
-            thickness = 0.5.dp,
-            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-        )
-        SettingsToggleItem(
-            icon = Icons.TwoTone.NewReleases,
-            title = "更新后提示更新内容",
-            subtitle = "更新后在设置首页提示一次",
-            checked = notesPrompt,
-            onCheckedChange = { enabled ->
-                notesPrompt = enabled
-                ReleaseNotes.setPromptEnabled(context, enabled)
             },
         )
     }

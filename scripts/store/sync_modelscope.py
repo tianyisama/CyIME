@@ -35,6 +35,11 @@ ROOT = Path(__file__).resolve().parents[2]
 STORE = ROOT / "store"
 CURATED = ROOT / "app/src/main/java/com/kingzcheung/xime/settings/CuratedRimeSchemes.kt"
 CATALOG = ROOT / "app/src/main/java/com/kingzcheung/xime/model/BuiltinModelCatalog.kt"
+CATALOG_FILES = [
+    CATALOG,
+    ROOT / "app/src/main/java/com/kingzcheung/xime/model/CandidateModelCatalog.kt",
+    ROOT / "app/src/main/java/com/kingzcheung/xime/speech/SpeechModelCatalog.kt",
+]
 MIRROR_HOSTS = {"raw.githubusercontent.com", "github.com"}
 GITHUB_REPO = "Cyletix/CyIME"
 # 与 AppUpdateCatalog.MODELSCOPE_PAGE / apkName 相同。
@@ -82,7 +87,7 @@ def external_files() -> list[tuple[str, str]]:
 def catalog_hash(name: str) -> str | None:
     """模型目录里登记过的 Release 文件名 → sha256（防止传错文件）。
     按每个 ModelFile( 到下一个 ModelFile( 之间找：参数可以分好几行写，Release 上的名字也可以只出现在备用地址里。"""
-    text = CATALOG.read_text(encoding="utf-8")
+    text = "\n".join(p.read_text(encoding="utf-8") for p in CATALOG_FILES if p.is_file())
     # 压缩包（按需下载的原生库）登记在 ModelVersion 里：archiveUrl = RELEASE + "<名字>", sha256 = "<哈希>"。
     archive = re.search(re.escape(name) + r'",\s*sha256\s*=\s*"([0-9a-fA-F]{64})"', text)
     if archive:
@@ -236,7 +241,7 @@ def cmd_models(args) -> None:
             name = remote or src.name
             expected = catalog_hash(name)
             if expected is None:
-                sys.exit(f"模型目录里没有登记 {name}，先改 BuiltinModelCatalog.kt")
+                sys.exit(f"模型目录里没有登记 {name}，先改 BuiltinModelCatalog.kt 或 CandidateModelCatalog.kt")
             if sha256(src) != expected:
                 sys.exit(f"sha256 和模型目录不一致：{src}")
             shutil.copy2(src, staging / name)

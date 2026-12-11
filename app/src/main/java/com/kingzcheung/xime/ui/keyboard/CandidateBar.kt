@@ -274,6 +274,8 @@ fun CandidateBar(
     page: KeyboardPage = KeyboardPage.Main(com.kingzcheung.xime.keyboard.MainType.FULL),
     candidatePageExpanded: Boolean = false,
     strokeFilterLabel: String = "",
+    /** 已输入的笔画筛选串（如「一丨」）：直接拼接在顶部拼音栏显示，不再塞进候选栏左上角取消按钮或展开页右下角。 */
+    strokePreedit: String = "",
     /** 改局部时左边那个键上的字（「取消」）：不看「显示 ‹ 取消键」开关，总显示（#860），点了走 onCancelInput。 */
     editCancelLabel: String = "",
     toolbarActions: List<ToolbarAction> = emptyList(),
@@ -322,8 +324,8 @@ fun CandidateBar(
         drawContent()
         pressLatch.drawn = frame
     }
-    // 自动填充建议（密码框、账号框里密码管理器给的账号）只在没打字时显示，打字时系统那边也会撤掉。
-    val autofillChips = if (state is CandidateBarState.Idle) inlineSuggestions else emptyList<Any>()
+    // 自动填充建议（密码框、账号框里密码管理器给的账号）在未开始输入时优先显示，不被 30 秒内复制过的旧剪贴板预览挡住；点「<」收起后仍可看到剪贴板或工具栏。
+    val autofillChips = if (state is CandidateBarState.Idle || state is CandidateBarState.ClipboardDisplay) inlineSuggestions else emptyList<Any>()
     val glass = LocalKeyboardInputPreferences.current.frostedGlass
     val glassEnabled = glass.enabled
     val themeSurface = com.kingzcheung.xime.ui.theme.LocalMaterialPalette.current?.surface
@@ -557,15 +559,16 @@ fun CandidateBar(
         targetValue = if (candidatePageExpanded) CANDIDATE_EXPANSION_ARROW_EXPANDED_DEGREES else 0f,
         animationSpec = tween(200, easing = FastOutSlowInEasing), label = "candidateExpansion",
     )
-    val existingPreedit = (state as? CandidateBarState.ChineseCandidates)?.let {
-        it.preeditText.ifEmpty { it.inputText }
-    }.orEmpty()
-    val preeditText = if (glidePreviewText.isEmpty()) existingPreedit else
-        listOf(existingPreedit, glidePreviewText).filter { it.isNotBlank() }.joinToString(" ")
     val previewPrefs = LocalKeyboardInputPreferences.current
-    // 编码只显示在选中的一处：显示在输入框时不再另浮气泡（用户 11-01「只显示一处」；另设开关被他否掉：「这是想干什么」）。
-    val showPreedit = showPreeditPreview && showInputTextRow && preeditText.isNotEmpty() &&
-        previewPrefs.showCodeInCandidateBar
+    val existingPreedit = if (previewPrefs.showCodeInCandidateBar) {
+        (state as? CandidateBarState.ChineseCandidates)?.let {
+            it.preeditText.ifEmpty { it.inputText }
+        }.orEmpty()
+    } else ""
+    val preeditText = listOf(existingPreedit, strokePreedit, glidePreviewText)
+        .filter { it.isNotBlank() }.joinToString(" ")
+    // 编码只显示在选中的一处：显示在输入框时不再另浮拼音气泡，但正在输入笔画筛选（strokePreedit 不空）时仍在顶部拼音栏显示笔画。
+    val showPreedit = showPreeditPreview && showInputTextRow && preeditText.isNotEmpty()
     // 分体时工具栏和候选栏也分到中缝两侧；剪贴板预览与自动填充建议仍是整条。
     // 浮窗不受中缝裁剪影响，排进键盘的整行编码也要完整保留（#805）。
     val splitGap = LocalSplitKeyboardGap.current
@@ -707,14 +710,14 @@ fun CandidateBar(
             if (autofillRoomPx > 0) com.kingzcheung.xime.service.InlineSuggestionViews.chipMaxWidthPx = autofillRoomPx
         }
 
-        if (state is CandidateBarState.ClipboardDisplay) {
-            ClipboardPreviewBar(state.candidates, protectedVisuals, callbacks, iconButtonContainer, state.image,
-                extractedCount = state.extractedCount, edgeSlot = edgeSlot, edgeCorner = edgeCorner)
-            return@Column
-        }
         if (autofillChips.isNotEmpty()) {
             AutofillSuggestionBar(autofillChips, protectedVisuals, callbacks, iconButtonContainer,
                 edgeSlot = edgeSlot, edgeCorner = edgeCorner)
+            return@Column
+        }
+        if (state is CandidateBarState.ClipboardDisplay) {
+            ClipboardPreviewBar(state.candidates, protectedVisuals, callbacks, iconButtonContainer, state.image,
+                extractedCount = state.extractedCount, edgeSlot = edgeSlot, edgeCorner = edgeCorner)
             return@Column
         }
         // 窄键盘两端锚定在候选箭头的中心，中间工具均分余宽。宽键盘的所有工具仍各占完整一格。
@@ -752,8 +755,10 @@ fun CandidateBar(
         ) {
             if (cancelAtLeft && strokeFilterLabel.isNotEmpty()) {
                 KeyboardToolbarButton({ callbacks.onCancelInput?.invoke() }, edgePressedFill,
-                    slotWidth = edgeSlot, restingFill = edgeButtonFill, cornerRadius = edgeCorner, continuousPill = true) {
-                    Text(strokeFilterLabel, color = protectedVisuals.textColor, fontSize = 10.sp, lineHeight = 10.sp, maxLines = 2)
+                    slotWidth = null, restingFill = edgeButtonFill, cornerRadius = edgeCorner, continuousPill = true,
+                    modifier = Modifier.padding(horizontal = 2.dp)) {
+                    Text("$strokeFilterLabel ✕", color = protectedVisuals.textColor, fontSize = 12.sp, lineHeight = 14.sp,
+                        maxLines = 1, modifier = Modifier.padding(horizontal = 8.dp))
                 }
                 Spacer(Modifier.width(4.dp).fillMaxHeight().candidateGapTaps())
             } else if (cancelAtLeft && editCancelLabel.isNotEmpty()) {
@@ -821,7 +826,8 @@ fun CandidateBar(
             // 展开靠右边 ▾。往左拉展开只是附加，设置「候选滑到头回弹展开」打开才有：滑到头再往左拉过门槛松手展开（[PullToExpandCandidates]）。
             if (state is CandidateBarState.ChineseCandidates || (isGlidePreview && state is CandidateBarState.AssociationOnly) ||
                 (splitGapX != null && state !is CandidateBarState.Idle) ||
-                (candidatePageExpanded && state is CandidateBarState.AssociationOnly && (state.hasMore || strokeFilterLabel.isNotEmpty()))) {
+                (candidatePageExpanded && state is CandidateBarState.AssociationOnly &&
+                    (state.hasMore || strokePreedit.isNotEmpty() || strokeFilterLabel.isNotEmpty()))) {
                 val previewAssociations = isGlidePreview && state is CandidateBarState.AssociationOnly
                 val stripCallbacks = if (isGlidePreview) callbacks.copy(
                     onVisibleCandidatesChanged = null,
@@ -1505,7 +1511,8 @@ private fun AutofillSuggestionBar(
                     }
                 }
             }
-            val widths = suggestions.map { com.kingzcheung.xime.service.InlineSuggestionViews.inflatedWidth(it) }
+            val fallbackChipPx = with(density) { 180.dp.roundToPx() }
+            val widths = suggestions.map { com.kingzcheung.xime.service.InlineSuggestionViews.inflatedWidth(it, fallbackChipPx) }
             var pages = autofillPages(widths, roomPx, gapPx)
             val chipRoomPx = if (pages.size > 1) (roomPx - moreButtonPx - gapPx).coerceAtLeast(0) else roomPx
             if (pages.size > 1) pages = autofillPages(widths, chipRoomPx, gapPx)
@@ -1739,11 +1746,8 @@ fun CandidateItem(
             .then(if (interactive) gamepadTarget(GamepadTargetKind.CANDIDATE) else Modifier)
             .height(if (fit?.twoLines == true) maxOf(candidateItemHeight(fontSize), LocalCandidateRowHeight.current - 4.dp)
                 else candidateItemHeight(fontSize))
-            .clip(RoundedCornerShape(5.dp))
-            .background(
-                if (isSelected && selectionFill) accentColor.copy(alpha = 0.2f)
-                else Color.Transparent
-            )
+            .then(if (isSelected && selectionFill) Modifier.clip(RoundedCornerShape(5.dp)).background(accentColor.copy(alpha = 0.2f))
+                else Modifier)
             .semantics { selected = isSelected }
             // 鼠标右键 = 长按（出固定 / 删除卡片），见 secondaryClick。
             .then(if (interactive && onLongClick != null) Modifier.secondaryClick { currentLongClick?.invoke() } else Modifier)
@@ -2202,7 +2206,6 @@ private fun PreeditTab(text: androidx.compose.ui.text.AnnotatedString, textColor
         open(if (corrected) null else tap.lettersBefore(slop))
     } }
     Popup(popupPositionProvider = positionProvider, properties = preeditPopupProperties(hidden)) {
-        val placed = tabBounds.value
         val popupDensity = LocalDensity.current
         val stripWidth = with(popupDensity) { stripWidthPx.toDp() }
         val notchDp = with(popupDensity) { notch.toDp() }
@@ -2225,7 +2228,7 @@ private fun PreeditTab(text: androidx.compose.ui.text.AnnotatedString, textColor
             .then(if (edit != null && !hidden) tap.record().clickable(role = Role.Button, onClickLabel = "编辑拼音", onClick = edit) else Modifier)
             // 藏起来（窗口留着等下一个词）时不挂标签：清空语义只管合并树，不合并的树里子节点照样在，测试和无障碍要当小签已经没了。
             .padding(horizontal = if (strip) 12.dp else 8.dp).then(if (hidden) Modifier else Modifier.testTag("preedit-tab"))
-            .then(if (placed != null && !hidden) Modifier.semantics { this[PreeditPopupBoundsKey] = placed } else Modifier),
+            .semantics { if (!hidden) tabBounds.value?.let { this[PreeditPopupBoundsKey] = it } },
             contentAlignment = when {
                 !strip || left -> Alignment.CenterStart
                 right -> Alignment.CenterEnd
@@ -2344,7 +2347,7 @@ internal fun PreeditBubbleHost(visible: Boolean, bubble: @Composable (hidden: Bo
     if (visible || windowOpen) bubble(!visible)
 }
 
-/** 编码清空后透明气泡窗口留多久等下一个词（打字间的停顿一般在这之内）。 */
+/** 编码清空后透明气泡窗口留多久等下一个词（兼顾连打复用与两秒内停顿不断窗）。 */
 internal const val PREEDIT_WINDOW_KEEP_MS = 5_000L
 
 /**
@@ -2544,6 +2547,11 @@ internal fun PreeditLabel(text: String, visuals: CandidateBarVisuals,
     solidBackground: Color? = null,
     /** 大于 1 时放不下就折行，最多这么多行，再多在里面上下滚。 */
     maxLines: Int = 1, hidden: Boolean = false) {
+    // 窗口等待复用期间已不可见：跳过滚动状态、文本排版与字符测量，只绘制最小透明占位以减少 RenderThread 开销。
+    if (hidden) {
+        Spacer(modifier.size(1.dp))
+        return
+    }
     val scrollState = rememberScrollState()
     // The input preview must expose newly typed syllables once it reaches the available width.
     // A manual scroll remains untouched until the text or viewport changes.
@@ -2572,13 +2580,21 @@ internal fun PreeditLabel(text: String, visuals: CandidateBarVisuals,
         // 编码已区分自动分割（空格）和手动分词号（'），九键见 t9MarkedPreedit、字母键盘见 editablePreeditText；
         // 气泡里不要再合并成同一种符号（用户 12-06）。
         val shownText = text
-        val caretAlpha = preeditCaretAlpha(!hidden && com.kingzcheung.xime.service.PREEDIT_CARET in shownText)
+        val caret = com.kingzcheung.xime.service.PREEDIT_CARET in shownText
+        val caretAlpha = preeditCaretAlpha(caret)
         // 折行时在隔音符后面垫零宽空格：tou'ming'du 整串没有空格，不垫就只能从音节中间断开。
-        val displayText = if (maxLines > 1) shownText.replace("'", "'\u200B") else shownText
-        val plainAnnotated = sentenceSelectionText(displayText, LocalSentenceSelection.current.value, visuals.accentColor,
-            preeditWithCaret(displayText, visuals.accentColor, textColor, visuals.selectedTextColor, caretAlpha))
-        val annotated = (LocalPreeditToneText.current?.let { plainAnnotated.withSameLengthText(it) } ?: plainAnnotated)
-            .withDrawnStrokes(LocalStrokeGlyphDrawing.current)
+        val displayText = if (maxLines > 1 && '\'' in shownText) shownText.replace("'", "'\u200B") else shownText
+        val selection = LocalSentenceSelection.current.value
+        val toneText = LocalPreeditToneText.current
+        val drawStrokes = LocalStrokeGlyphDrawing.current
+        val annotated = if (!caret && selection == null && toneText == null && !drawStrokes) {
+            androidx.compose.ui.text.AnnotatedString(displayText)
+        } else {
+            val plainAnnotated = sentenceSelectionText(displayText, selection, visuals.accentColor,
+                preeditWithCaret(displayText, visuals.accentColor, textColor, visuals.selectedTextColor, caretAlpha))
+            (toneText?.let { plainAnnotated.withSameLengthText(it) } ?: plainAnnotated)
+                .withDrawnStrokes(drawStrokes)
+        }
         val strokeContent = strokeInlineContent(textColor)
         val textStyle = LocalTextStyle.current.copy(shadow = visuals.textShadow)
         if (maxLines <= 1) {
@@ -2592,21 +2608,22 @@ internal fun PreeditLabel(text: String, visuals: CandidateBarVisuals,
             val viewportPx = with(density) { (lineHeight * maxLines).roundToPx() }
             val lines = rememberScrollState()
             var layout by remember { mutableStateOf<androidx.compose.ui.text.TextLayoutResult?>(null) }
-            LaunchedEffect(displayText, layout, lines.maxValue) {
-                val result = layout ?: return@LaunchedEffect
-                if (lines.maxValue == 0 || lines.maxValue == Int.MAX_VALUE) return@LaunchedEffect
-                val caret = displayText.indexOf(com.kingzcheung.xime.service.PREEDIT_CARET)
-                val target = if (caret < 0 || caret >= result.layoutInput.text.length) lines.maxValue else {
-                    val line = result.getLineForOffset(caret)
-                    val top = result.getLineTop(line).roundToInt()
-                    val bottom = result.getLineBottom(line).roundToInt()
-                    when {
-                        top < lines.value -> top
-                        bottom > lines.value + viewportPx -> bottom - viewportPx
-                        else -> lines.value
+            if (lines.maxValue > 0 && lines.maxValue != Int.MAX_VALUE) {
+                LaunchedEffect(displayText, layout, lines.maxValue) {
+                    val result = layout ?: return@LaunchedEffect
+                    val caretPos = displayText.indexOf(com.kingzcheung.xime.service.PREEDIT_CARET)
+                    val target = if (caretPos < 0 || caretPos >= result.layoutInput.text.length) lines.maxValue else {
+                        val line = result.getLineForOffset(caretPos)
+                        val top = result.getLineTop(line).roundToInt()
+                        val bottom = result.getLineBottom(line).roundToInt()
+                        when {
+                            top < lines.value -> top
+                            bottom > lines.value + viewportPx -> bottom - viewportPx
+                            else -> lines.value
+                        }
                     }
+                    lines.scrollTo(target.coerceIn(0, lines.maxValue))
                 }
-                lines.scrollTo(target.coerceIn(0, lines.maxValue))
             }
             Text(annotated, color = textColor, fontSize = PreeditStyle.FontSize, lineHeight = lineHeight,
                 softWrap = true, style = textStyle, inlineContent = strokeContent, onTextLayout = { layout = it; tap.layout(it) },
@@ -3009,6 +3026,21 @@ private fun ScrollableCandidateRow(
     // 新编码或键盘焦点换了一屏：直接从那一屏开始，不带上一次滑到的位置。
     val listState = remember(scrollKey, start) { androidx.compose.foundation.lazy.LazyListState(start) }
     var revealed by remember(listState) { mutableStateOf(false) }
+    var lastKeyboardFocus by remember(listState) { mutableStateOf(focused) }
+    LaunchedEffect(listState, focused) {
+        if (focused != lastKeyboardFocus) {
+            lastKeyboardFocus = focused
+            if (focused in all.indices) {
+                val info = listState.layoutInfo
+                val item = info.visibleItemsInfo.firstOrNull { it.index == focused }
+                val viewportSpan = info.viewportEndOffset - info.viewportStartOffset
+                if (item == null || item.offset < info.viewportStartOffset ||
+                    (item.size <= viewportSpan && item.offset + item.size > info.viewportEndOffset)) {
+                    listState.animateScrollToItem(focused)
+                }
+            }
+        }
+    }
     val currentUserScroll by rememberUpdatedState(onUserScroll)
     val currentNearEnd by rememberUpdatedState(onNearEnd)
     val candidateCount by rememberUpdatedState(candidates.size)

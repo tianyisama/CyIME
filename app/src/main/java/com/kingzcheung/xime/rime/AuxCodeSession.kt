@@ -19,13 +19,15 @@ internal class AuxCodeSession {
     /** 正在补码的那一条（按了「辅」还没完）。 */
     var openOffset: Int? = null
         private set
+    /** 引导输入输满自动收起的那一条（如 he;dn）：紧接着按退格先删第二码并重开补码，再退第一码，再退引导步。 */
+    private var autoClosedOffset: Int? = null
 
     val isEmpty: Boolean get() = conditions.isEmpty() && openOffset == null
     val isOpen: Boolean get() = openOffset != null
 
     fun conditions(): List<Condition> = conditions.toList()
 
-    fun reset() { conditions.clear(); snapshot = ""; openOffset = null }
+    fun reset() { conditions.clear(); snapshot = ""; openOffset = null; autoClosedOffset = null }
 
     /** 输入变了：去掉够不着或前面改过的条件。返回有没有变化。 */
     fun prune(input: String): Boolean {
@@ -37,6 +39,7 @@ internal class AuxCodeSession {
         conditions.removeAll { !holds(it.offset) }
         var changed = conditions.size != before
         if (openOffset?.let(holds) == false) { openOffset = null; changed = true }
+        if (autoClosedOffset?.let { it != input.length || !holds(it) } == true) autoClosedOffset = null
         if (!isEmpty) snapshot = input
         return changed
     }
@@ -48,13 +51,27 @@ internal class AuxCodeSession {
         prune(input)
         snapshot = input
         openOffset = input.length
+        autoClosedOffset = null
         return true
     }
 
     fun close() {
+        autoClosedOffset = null
         val offset = openOffset ?: return
         openOffset = null
         conditions.removeAll { it.offset == offset && it.codes.isEmpty() }
+    }
+
+    /** 引导输入输满形码或单声调后自动收起：紧接着退格可重新回到补码态并把引导键也算作一步退格。 */
+    fun autoClose() {
+        val offset = openOffset ?: return
+        openOffset = null
+        if (codesAt(offset).isEmpty()) {
+            conditions.removeAll { it.offset == offset }
+            autoClosedOffset = null
+        } else {
+            autoClosedOffset = offset
+        }
     }
 
     /** 给开着的那条加一个码。声调只留最后一个，形码最多 [shapeLength] 个。 */
@@ -82,7 +99,24 @@ internal class AuxCodeSession {
         return true
     }
 
+    /** 大写字母直接给当前音节末尾追加 1–2 个形码（xiaoLD / xnLD），不保持补码打开态，后续小写字母照常作为下一字音码。 */
+    fun addShapeAtEnd(input: String, shape: Char, shapeLength: Int = 2): Boolean {
+        if (!isShape(shape) || input.isEmpty()) return false
+        prune(input)
+        if (openOffset != null) close()
+        autoClosedOffset = null
+        val offset = input.length
+        val current = codesAt(offset)
+        if (current.count(::isShape) >= shapeLength) return false
+        snapshot = input
+        put(offset, current + shape)
+        return true
+    }
+
     fun shapeCount(): Int = openOffset?.let { o -> codesAt(o).count(::isShape) } ?: 0
+
+    fun shapeCountAtEnd(input: String): Int =
+        if (input.isEmpty()) 0 else codesAt(input.length).count(::isShape)
 
     /** 退格：开着的那条先退一个码，退空就收起；没开着时只退正好在输入结尾的那条。没东西可退返回 false，退格照常删拼音。 */
     fun backspace(input: String): Boolean {
@@ -93,8 +127,14 @@ internal class AuxCodeSession {
             if (openOffset == offset) { close(); return true }
             return false
         }
-        put(offset, current.dropLast(1))
-        if (openOffset != offset && codesAt(offset).isEmpty()) conditions.removeAll { it.offset == offset }
+        val next = current.dropLast(1)
+        put(offset, next)
+        if (autoClosedOffset == offset) {
+            autoClosedOffset = null
+            openOffset = offset
+        } else if (openOffset != offset && next.isEmpty()) {
+            conditions.removeAll { it.offset == offset }
+        }
         return true
     }
 

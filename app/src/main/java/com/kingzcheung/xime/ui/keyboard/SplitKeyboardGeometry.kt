@@ -72,16 +72,16 @@ internal object SplitKeyboardGeometry {
     private const val MAX_FOLD_OFFCENTER = 0.2f
 
     /**
-     * 这块屏幕上分体能不能分开（他 12-07「竖屏禁用，除非折叠屏」）：
+     * 这块屏幕上分体能不能分开（他 12-07「竖屏禁用，除非折叠屏」与 12-10 平板竖屏纠偏）：
      * - 窗口跨在一条竖折痕两边（折叠屏展开，系统通过 FoldingFeature 报告）：分体；
-     * - 手机竖屏（较短边不到 [PHONE_MAX_SMALLEST_WIDTH_DP]、高不小于宽）：不分体，哪怕调了显示大小屏宽超过 600dp；
-     * - 其余（手机横屏、平板）：屏宽够 [MIN_SCREEN_WIDTH_DP] 就分体。分体两半贴边占满屏宽，所以按屏宽判断，不按键盘宽。
-     * 普通手机不报折痕；折叠屏合上用外屏时也不报，外屏竖着就是手机竖屏。
+     * - 其余竖屏（高不小于宽，含手机竖屏与直板平板竖屏）：不分体，自动回退完整/单手键盘与常规边界调节；
+     * - 横屏（宽大于高）：屏宽够 [MIN_SCREEN_WIDTH_DP] 就分体。分体两半贴边占满屏宽，按屏宽判断。
+     * 普通手机与直板平板不报物理铰链折痕；折叠屏合上用外屏时也不报，竖着都不分体。
      */
+    @Suppress("UNUSED_PARAMETER")
     fun fitsScreen(screenWidthDp: Int, screenHeightDp: Int, smallestWidthDp: Int, fold: KeyboardFold?): Boolean {
         if (spansVerticalFold(fold)) return true
-        val phonePortrait = smallestWidthDp in 1 until PHONE_MAX_SMALLEST_WIDTH_DP && screenHeightDp >= screenWidthDp
-        if (phonePortrait) return false
+        if (screenHeightDp >= screenWidthDp) return false
         return screenWidthDp >= MIN_SCREEN_WIDTH_DP
     }
 

@@ -34,11 +34,17 @@ class T9SwipeActionEditorTest {
             .putBoolean("reverse_symbol_swipe", reverse).apply()
         LetterSwipeBindings.saveT9(context, initial)
         SettingsSearchFocus.open(SettingsSearchIndex.first { it.title == "九键滑动动作" })
-        rule.setContent { XimeTheme(darkTheme = dark) { LayoutInputSettingsContent(LayoutInputCategory.Nine, {}) } }
+        rule.setContent {
+            XimeTheme(darkTheme = dark) {
+                QwertySymbolEditor(onBack = {}, initialTarget = com.kingzcheung.xime.ui.keyboard.SideSymbolTarget.T9.key)
+            }
+        }
         rule.mainClock.advanceTimeBy(3500)
         rule.onNodeWithTag("settings-search-anchor:九键滑动动作").assertIsDisplayed()
         for (digit in 1..9) key(digit).assertIsDisplayed().assertHasClickAction()
             .assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp)
+        rule.onNodeWithText("反转上下滑方向").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithTag("settings-search-anchor:九键滑动动作").performScrollTo().assertIsDisplayed()
     }
 
     @Test fun editInTwoTapsCancelAndRestoreOnlyOneKey() {

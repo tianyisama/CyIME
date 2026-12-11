@@ -39,6 +39,7 @@ class DirectAuxCodeTest {
 
     @Test fun realFlypyShapeTableSuppliesDvyAndDvycWithoutLoadingStrokesOrTones() {
         assertEquals("dv", DoublePinyinScheme.FLYPY.code("dui"))
+        assertEquals("he", DoublePinyinScheme.FLYPY.code("he"))
         val data = AuxCodeTables.directTable({ path ->
             assertEquals("rime_chinese/cyime_aux_flypy.dict.yaml", path)
             File("src/main/assets", path).inputStream()
@@ -46,8 +47,55 @@ class DirectAuxCodeTest {
         val map = rows(data.toString(Charsets.UTF_8))
         assertTrue('对' in map.getValue("y"))
         assertTrue('对' in map.getValue("yc"))
+        assertTrue('鹤' in map.getValue("d"))
+        assertTrue('鹤' in map.getValue("dn"))
+        assertTrue('小' in map.getValue("ld"))
+        assertTrue('括' in map.getValue("fk"))
         assertFalse('对' in map.getValue("t"))
         assertFalse(map.containsKey("T"))
+    }
+
+    @Test fun directEnabledDefaultsOnWhenShapeTableIsAlreadySelectedAndHonorsExplicitOff() {
+        val backing = HashMap<String, Any?>()
+        val prefs = java.lang.reflect.Proxy.newProxyInstance(
+            android.content.SharedPreferences::class.java.classLoader,
+            arrayOf(android.content.SharedPreferences::class.java),
+        ) { _, method, args ->
+            when (method.name) {
+                "contains" -> backing.containsKey(args[0] as String)
+                "getString" -> (backing[args[0] as String] as? String) ?: (args[1] as? String)
+                "getBoolean" -> (backing[args[0] as String] as? Boolean) ?: (args[1] as Boolean)
+                else -> error("Unexpected call: ${method.name}")
+            }
+        } as android.content.SharedPreferences
+
+        assertFalse(AuxCodeController.directEnabled(prefs))
+        assertFalse(AuxCodeController.semicolonEnabled(prefs))
+        assertFalse(AuxCodeController.strokeEnabled(prefs))
+        assertFalse(AuxCodeController.toneEnabled(prefs))
+        // 已选形码表但尚未写过 aux_code_auto / aux_code_semicolon 的老配置：默认开启双拼直接辅助与分号引导，不强绑笔画/声调或中排分号键。
+        backing[com.kingzcheung.xime.settings.SpellingPatches.AUX_CODE_KEY] = "flypy"
+        assertTrue(AuxCodeController.directEnabled(prefs))
+        assertTrue(AuxCodeController.semicolonEnabled(prefs))
+        assertFalse(AuxCodeController.strokeEnabled(prefs))
+        assertFalse(AuxCodeController.toneEnabled(prefs))
+        // 旧版合并开关 aux_code_enabled=true 升级后兼容拆分为笔画与声调各自可独立关闭。
+        backing[AuxCodeController.ENABLED_KEY] = true
+        assertTrue(AuxCodeController.strokeEnabled(prefs))
+        assertTrue(AuxCodeController.toneEnabled(prefs))
+        backing[AuxCodeController.TONE_KEY] = false
+        assertTrue(AuxCodeController.strokeEnabled(prefs))
+        assertFalse(AuxCodeController.toneEnabled(prefs))
+        // 左右手对称数字声调映射：1–5 与 6–9、0 对称对应 1–5 声。
+        assertEquals("12345", "12345".mapNotNull(AuxCodeController::toneOfDigit).joinToString(""))
+        assertEquals("12345", "67890".mapNotNull(AuxCodeController::toneOfDigit).joinToString(""))
+        assertNull(AuxCodeController.toneOfDigit('a'))
+        // 用户手动关掉双拼直接辅助后必须保持关闭。
+        backing[AuxCodeController.AUTO_KEY] = false
+        assertFalse(AuxCodeController.directEnabled(prefs))
+        // 手动重新打开后恢复开启。
+        backing[AuxCodeController.AUTO_KEY] = true
+        assertTrue(AuxCodeController.directEnabled(prefs))
     }
 
     @Test fun strokeDirectTableSuppliesDepAndDepsForDeWhenNoSeparateShapeTableIsChosen() {
@@ -112,5 +160,38 @@ class DirectAuxCodeTest {
         assertEquals("2\t台", session.spec { tiny.allowed(it, pairs) })
         session.prune("d")
         assertTrue(session.isEmpty)
+    }
+
+    @Test fun shapeAuxSupportsBothFullPinyinAndDoublePinyinWhileDirectStaysDoublePinyinOnly() {
+        val fullQwerty = InputProfile(InputLanguage.CHINESE, InputScheme.PINYIN, InputLayout.QWERTY, EngineProfile.Rime("rime_ice"))
+        val full14 = InputProfile(InputLanguage.CHINESE, InputScheme.PINYIN, InputLayout.MERGED14, EngineProfile.Rime("rime_ice_k14"))
+        val fullT9 = InputProfile(InputLanguage.CHINESE, InputScheme.PINYIN, InputLayout.T9, EngineProfile.Rime("t9_pinyin"))
+        assertTrue(AuxCodeController.shapeAuxSupports(fullQwerty))
+        assertTrue(AuxCodeController.shapeAuxSupports(full14))
+        assertTrue(AuxCodeController.shapeAuxSupports(profile))
+        assertFalse(AuxCodeController.shapeAuxSupports(fullT9, hardwareConnected = false))
+        assertTrue(AuxCodeController.shapeAuxSupports(fullT9, hardwareConnected = true))
+        // 无引导直接拆码仅限双拼：全拼不能触发四键直接拆码。
+        assertNull(DirectAuxLayout.resolve(fullQwerty, flypy))
+        assertNull(DirectAuxLayout.resolve(full14, flypy))
+        assertNotNull(DirectAuxLayout.resolve(profile, flypy))
+    }
+
+    @Test fun uppercaseShapeAtEndDoesNotSwallowNextLowercaseSyllableAndDeletesCleanly() {
+        val session = AuxCodeSession()
+        assertTrue(session.addShapeAtEnd("xiao", 'y'))
+        assertFalse(session.isOpen)
+        assertEquals(1, session.shapeCountAtEnd("xiao"))
+        assertEquals("辅 y", session.label())
+        assertTrue(session.addShapeAtEnd("xiao", 'c'))
+        assertEquals(2, session.shapeCountAtEnd("xiao"))
+        assertEquals("辅 yc", session.label())
+        // 同一音节最多 2 个形码，第 3 个大写字母不吞。
+        assertFalse(session.addShapeAtEnd("xiao", 'v'))
+        // 退格逐码回删形码，再退才删拼音；继续打下一字小写音节时保留首字条件。
+        assertTrue(session.backspace("xiao"))
+        assertEquals("辅 y", session.label())
+        session.prune("xiaopeng")
+        assertEquals("4\t对云", session.spec { tiny.allowed(it, emptyList()) })
     }
 }

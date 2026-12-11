@@ -26,7 +26,7 @@ class SplitKeyboardGeometryTest {
         }
     }
 
-    /** 手机竖屏分体自动用完整键盘；手机横屏、平板竖屏和横屏照旧分体（用户 11-05，12-07「竖屏禁用」）。 */
+    /** 手机与直板平板竖屏分体均自动回退完整键盘；手机横屏、平板横屏及展开跨竖折痕的折叠屏照常分体（用户 12-07「竖屏禁用，除非折叠屏」与 12-10 平板竖屏纠偏）。 */
     @Test fun narrowScreensFallBackToTheFullKeyboard() {
         for (phonePortrait in listOf(320, 360, 393, 412, 480, 599))
             assertEquals("width=$phonePortrait", false,
@@ -34,10 +34,13 @@ class SplitKeyboardGeometryTest {
         // 手机横屏：较短边是高。
         for (wide in listOf(640, 732, 853, 915))
             assertEquals("phone landscape width=$wide", true, SplitKeyboardGeometry.fitsScreen(wide, 393, 393, null))
-        // 平板竖屏、横屏。
-        assertEquals(true, SplitKeyboardGeometry.fitsScreen(800, 1280, 800, null))
+        // 直板平板：竖屏不分体（不显示分体边界），横屏照常分体。
+        assertEquals(false, SplitKeyboardGeometry.fitsScreen(800, 1280, 800, null))
+        assertEquals(false, SplitKeyboardGeometry.fitsScreen(934, 1493, 934, null))
+        assertEquals(false, SplitKeyboardGeometry.fitsScreen(600, 960, 600, null))
         assertEquals(true, SplitKeyboardGeometry.fitsScreen(1280, 800, 800, null))
-        assertEquals(true, SplitKeyboardGeometry.fitsScreen(600, 960, 600, null))
+        assertEquals(true, SplitKeyboardGeometry.fitsScreen(1493, 934, 934, null))
+        assertEquals(true, SplitKeyboardGeometry.fitsScreen(960, 600, 600, null))
     }
 
     /** 他 12-07：手机竖屏禁用分体，哪怕「显示大小」调到最小、竖屏宽也过了 600dp。 */

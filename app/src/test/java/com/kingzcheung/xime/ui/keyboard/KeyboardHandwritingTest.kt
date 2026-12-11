@@ -43,10 +43,14 @@ class KeyboardHandwritingTest {
         assertFalse(symbols.glideTyping || symbols.chineseGlideTyping || symbols.keyboardHandwriting)
     }
 
-    @Test fun `old saved state with both on behaves as glide`() {
-        val both = base.copy(glideTyping = true, keyboardHandwriting = true)
-        assertEquals(LetterDragChoice.GLIDE, LetterDragChoice.of(both))
-        assertFalse(both.keyboardHandwritingActive)
+    @Test fun `old saved state with chinese glide and handwriting on behaves as glide while english glide coexists`() {
+        val bothChinese = base.copy(chineseGlideTyping = true, keyboardHandwriting = true)
+        assertEquals(LetterDragChoice.GLIDE, LetterDragChoice.of(bothChinese))
+        assertFalse(bothChinese.keyboardHandwritingActive)
+
+        val englishGlidePlusChineseHandwriting = base.copy(glideTyping = true, chineseGlideTyping = false, keyboardHandwriting = true)
+        assertTrue(englishGlidePlusChineseHandwriting.englishGlideActive)
+        assertTrue(englishGlidePlusChineseHandwriting.keyboardHandwritingActive)
     }
 
     @Test fun `keyboard swipe cursor locks handwriting and corners go to long press`() {

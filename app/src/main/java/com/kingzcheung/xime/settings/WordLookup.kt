@@ -184,6 +184,15 @@ object WordLookup {
         )
     }
 
+    /** 已删除的字词列表：(字词, true=仅九键屏蔽 / false=全部键盘屏蔽)。全部键盘在前，九键在后。 */
+    suspend fun deletedEntries(context: Context): List<Pair<String, Boolean>> {
+        check(RimeConfigHelper.prepareEngine(context))
+        val engine = RimeEngine.getInstance()
+        val hidden = engine.getHiddenCandidates()
+        val hiddenSet = hidden.toHashSet()
+        return hidden.map { it to false } + engine.getSuppressedCandidates().filterNot { it in hiddenSet }.map { it to true }
+    }
+
     /** 「删除」：放进「删掉的候选」名单，所有键盘都不再出。 */
     suspend fun delete(context: Context, word: String): Boolean =
         RimeConfigHelper.prepareEngine(context) && RimeEngine.getInstance().hideCandidateText(word)

@@ -306,6 +306,9 @@ struct PhraseContext {
   double weight = 0;
   // translator/cyime_fuzzy_lead_margin (14 keys, ln units; 0 = off): see FuzzyLeads.
   double fuzzy_lead_margin = 0;
+  // Explicit auxiliary filter (cyime_aux) or double-pinyin direct auxiliary table (cyime_aux_auto) is active.
+  bool explicit_aux = false;
+  bool auto_aux = false;
 };
 
 // 14 keys (2026-12-08, 「14 键本身就有这种重码，所以尽可能用权重去修」): a key covers two letters, so the keys typed
@@ -643,8 +646,8 @@ class PolicyTranslation : public Translation {
         return p && p->end() == end_ && HanCharacters(p->text()).size() == 1 && corrections(p) == 0;
       });
       const auto top = As<Phrase>(Candidate::GetGenuineCandidate(head_.front()));
-      if (!syllable && top && !As<Sentence>(top) && top->end() == end_ && HanCharacters(top->text()).size() >= 2 &&
-          SpellingCoverage(top) >= 0.5) {
+      if (!context.explicit_aux && !syllable && top && !As<Sentence>(top) && top->end() == end_ &&
+          HanCharacters(top->text()).size() >= 2 && SpellingCoverage(top) >= 0.5) {
         // A corrected whole word is first listed by its weight among the typed words (2026-11-12): the translator puts
         // every typed word of the full length before any corrected one, so 已经 for yijin came after ten words read
         // yi'jin, off the first page (of the 1500 most common words, 600 end in ng; with the g left off 484 were not
@@ -707,7 +710,9 @@ class PolicyTranslation : public Translation {
     // own keys (spelt_in_full; quality_len stops at three syllables).
     if (head_.size() >= 2) {
       const auto top = As<Phrase>(Candidate::GetGenuineCandidate(head_.front()));
-      if (top && top->end() == end_ && top->type() != "user_phrase" && (Corrected(top) || top->fuzzy_spelling())) {
+      if (top && top->end() == end_ &&
+          (top->type() != "user_phrase" || ((context.explicit_aux || context.auto_aux) && Corrected(top))) &&
+          (Corrected(top) || top->fuzzy_spelling())) {
         const auto exact = std::find_if(head_.begin() + 1, head_.end(), [&](const auto& c) {
           const auto p = As<Phrase>(Candidate::GetGenuineCandidate(c));
           return p && !As<Sentence>(p) && c->start() == 0 && c->end() == end_ &&
@@ -810,7 +815,7 @@ class PolicyTranslation : public Translation {
           // likely by kCompletionMargin (2026-11-29, guangga: 广告 after 光噶, third and marked 纠错; on 14 keys 逛哈).
           // The letters as typed spell no word there, so nothing typed in full loses its place; the sentence follows.
           // It is not marked 纠错: nothing was corrected.
-          if (completion_leads && omission_dict &&
+          if (!context.explicit_aux && !context.auto_aux && completion_leads && omission_dict &&
               As<Sentence>(Candidate::GetGenuineCandidate(head_.front())) && head_.front()->end() == end_ &&
               !As<Sentence>(Candidate::GetGenuineCandidate(c)) && HanCharacters(c->text()).size() >= 2 &&
               TailCompletion(c, omission_dict, input, pause_letters != nullptr) && completion_leads(c, head_.front())) {
@@ -1150,9 +1155,13 @@ class CandidatePolicy : public Filter {
     {
       int count = 0;
       bool on_pause = false, rescore = false;
-      pause_sentences_ = engine_->schema()->config()->GetInt("t9/model_sentences", &count) && count > 0 &&
-                         engine_->schema()->config()->GetBool("t9/model_sentences_on_pause", &on_pause) && on_pause &&
-                         engine_->schema()->config()->GetBool("t9/sentence_rescore", &rescore) && rescore;
+      string kv_model;
+      const bool has_rescore = engine_->schema()->config()->GetBool("t9/sentence_rescore", &rescore) && rescore;
+      const bool has_kv = engine_->schema()->config()->GetString("t9/sentence_model", &kv_model) && !kv_model.empty();
+      pause_sentences_ = has_rescore &&
+                         ((engine_->schema()->config()->GetInt("t9/model_sentences", &count) && count > 0 &&
+                           engine_->schema()->config()->GetBool("t9/model_sentences_on_pause", &on_pause) && on_pause) ||
+                          has_kv);
     }
     // Registered for RefineOmission when there is anything to look up after a pause.
     if (engine_->schema()->config()->GetString("cyime_edit_schema", &edit_id_) || !omission_id_.empty() ||
@@ -1242,8 +1251,10 @@ class CandidatePolicy : public Filter {
   an<Translation> Apply(an<Translation> source, CandidateList*) override {
     const auto& input = engine_->context()->input();
     const bool numeric = !input.empty() && input.find_first_not_of("23456789' ") == std::string::npos;
+    const bool explicit_aux = !engine_->context()->get_property("cyime_aux").empty();
+    const bool auto_aux = !engine_->context()->get_property("cyime_aux_auto").empty();
     const bool idle = omission_context == engine_->context();
-    auto* edits = idle && !numeric && !engine_->context()->get_property("cyime_neighbors").empty() ?
+    auto* edits = !explicit_aux && idle && !numeric && !engine_->context()->get_property("cyime_neighbors").empty() ?
         Edits() : nullptr;
     const auto& comp = engine_->context()->composition();
     const bool at_end = !comp.empty() && comp.back().HasTag("abc") && comp.back().end == input.size() &&
@@ -1285,8 +1296,9 @@ class CandidatePolicy : public Filter {
         }
         return Likely(edited, first, kind != kEditOmission ? pause_swap_margin_ : pause_margin_, start);
       };
-    // The pause prism is opened only after a pause, never while typing.
-    auto* omission = idle && OmissionLookup(input.size()) ? Omission() : nullptr;
+    // The pause prism is opened only after a pause, never while typing, and never while an explicit cyime_aux filter
+    // constrains the composition (the helper prism does not evaluate cyime_aux conditions).
+    auto* omission = !explicit_aux && idle && OmissionLookup(input.size()) ? Omission() : nullptr;
     auto* letters = pause_letters_ ? dynamic_cast<Memory*>(omission) : nullptr;
     auto* omission_memory = dynamic_cast<Memory*>(omission);
     // ln units. At 2.0, four of 5638 correctly typed 14-key words gave way to a completion (能挖 to 能玩, 会被删 to
@@ -1300,11 +1312,12 @@ class CandidatePolicy : public Filter {
         return Likely(word->text(), first->text(), kCompletionMargin, pause_letters_ ? pause_sentence_start_ : false);
       };
     PhraseContext context;
-    if (whole && !numeric && phrase_context_weight_ > 0 && edit_model_ &&
-        engine_->context()->get_property("cyime_aux").empty()) {
+    if (whole && !numeric && phrase_context_weight_ > 0 && edit_model_ && !explicit_aux) {
       context = {edit_model_.get(), engine_->context()->get_property("cyime_left_context"), phrase_context_weight_};
     }
     context.fuzzy_lead_margin = fuzzy_lead_margin_;
+    context.explicit_aux = explicit_aux;
+    context.auto_aux = auto_aux;
     return New<PolicyTranslation>(source, input, numeric, omission,
                                   edits, idle && numeric ? pending_digit_edit : nullptr,
                                   whole || tail ? &particles_ : nullptr, tail ? comp.back().start : 0, short_letters,
@@ -1464,6 +1477,17 @@ bool RefineOmission(rime::Context* context) {
       auto second = menu->GetCandidateAt(1);
       keep = second && Candidate::GetGenuineCandidate(second)->type() == "sentence" && second->end() == after->end() &&
              (!second_before || second_before->text() != second->text());
+    }
+    if (!keep) {
+      for (size_t i = 1; i < 5; ++i) {
+        auto b_i = original.menu->GetCandidateAt(i);
+        auto a_i = menu->GetCandidateAt(i);
+        if (a_i && Candidate::GetGenuineCandidate(a_i)->type() == "sentence" &&
+            (!b_i || b_i->text() != a_i->text() || b_i->end() != a_i->end())) {
+          keep = true;
+          break;
+        }
+      }
     }
   }
   if (!keep) context->composition().back() = original;

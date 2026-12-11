@@ -113,6 +113,7 @@ data class KeyboardCallbacks(
     // T9Callbacks
     val t9LeftContext: () -> String? get() = t9.t9LeftContext
     val onT9CommitIdleOne: (suspend () -> Boolean)? get() = t9.onT9CommitIdleOne
+    val onT9ConsumeAuxDelete: (() -> Boolean)? get() = t9.onT9ConsumeAuxDelete
     val onT9UnconsumedDelete: (suspend (com.kingzcheung.xime.keyboard.RepeatInput?) -> Unit)? get() = t9.onT9UnconsumedDelete
     var onT9RefreshAfterPreeditEdit: (() -> Unit)?
         get() = t9.onT9RefreshAfterPreeditEdit
@@ -156,6 +157,9 @@ data class KeyboardCallbacks(
     var onPreeditKeyInput: ((String) -> Boolean)?
         get() = preeditEdit.onPreeditKeyInput
         set(value) { preeditEdit.onPreeditKeyInput = value }
+    var onConsumeStrokeDelete: (() -> Boolean)?
+        get() = preeditEdit.onConsumeStrokeDelete
+        set(value) { preeditEdit.onConsumeStrokeDelete = value }
     var onSentenceHorizontalDelete: (() -> Unit)?
         get() = preeditEdit.onSentenceHorizontalDelete
         set(value) { preeditEdit.onSentenceHorizontalDelete = value }
@@ -224,7 +228,6 @@ data class KeyboardCallbacks(
     val onFloatingKeyboardDragEnd: (() -> Unit)? get() = floating.onFloatingKeyboardDragEnd
     val onFloatingKeyboardRotate: ((degrees: Float) -> Unit)? get() = floating.onFloatingKeyboardRotate
     val onFloatingKeyboardResize: ((widthDp: Int, heightDp: Int, offsetXDp: Int, bottomOffsetDp: Int) -> Unit)? get() = floating.onFloatingKeyboardResize
-    val onOneHandedToggle: (() -> Unit)? get() = floating.onOneHandedToggle
     val onOneHandedSwitchSide: (() -> Unit)? get() = floating.onOneHandedSwitchSide
     val onOneHandedExpand: (() -> Unit)? get() = floating.onOneHandedExpand
 }
@@ -265,6 +268,8 @@ data class T9Callbacks(
     val t9LeftContext: () -> String? = { null },
     /** 在原按键队列里提交空闲状态的 1，返回 false 时仍按分词键处理。 */
     val onT9CommitIdleOne: (suspend () -> Boolean)? = null,
+    /** 九键退格前先退当前末尾的辅助码（声调、笔画或引导态），返回 true 表示本次退格已消费。 */
+    val onT9ConsumeAuxDelete: (() -> Boolean)? = null,
     val onT9UnconsumedDelete: (suspend (com.kingzcheung.xime.keyboard.RepeatInput?) -> Unit)? = null,
     var onT9RefreshAfterPreeditEdit: (() -> Unit)? = null,
     val onT9ReplaceFullPinyin: ((String) -> Unit)? = null,
@@ -331,6 +336,7 @@ data class PreeditEditCallbacks(
      */
     var onExitPreeditEditor: (() -> Unit)? = null,
     var onPreeditKeyInput: ((String) -> Boolean)? = null,
+    var onConsumeStrokeDelete: (() -> Boolean)? = null,
     var onSentenceHorizontalDelete: (() -> Unit)? = null,
     /** Touch cursor gestures can enter preedit editing; physical arrows never call this. */
     var onPreeditCursorMove: ((String) -> Boolean)? = null,
@@ -478,7 +484,6 @@ data class FloatingCallbacks(
     val onFloatingKeyboardRotate: ((degrees: Float) -> Unit)? = null,
     /** 普通悬浮态拖四角角标松手：保存新的悬浮宽高与位置（不经过调节界面）。 */
     val onFloatingKeyboardResize: ((widthDp: Int, heightDp: Int, offsetXDp: Int, bottomOffsetDp: Int) -> Unit)? = null,
-    val onOneHandedToggle: (() -> Unit)? = null,
     val onOneHandedSwitchSide: (() -> Unit)? = null,
     val onOneHandedExpand: (() -> Unit)? = null,
 )

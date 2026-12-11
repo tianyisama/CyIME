@@ -247,7 +247,11 @@ internal fun CustomLayoutManager(themeId: String, dark: Boolean, createNew: Bool
                 update(changed)
             })
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("独立分号键", modifier = Modifier.weight(1f))
+                Column(Modifier.weight(1f)) {
+                    Text("中排显示分号键")
+                    Text("在第二排增加分号键，也可长按拖到其他位置", style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
                 Switch(checked = layout.hasSemicolon(), onCheckedChange = { update(layout.setSemicolonEnabled(it)); selected = null }, enabled = !busy,
                     colors = settingsSwitchColors())
             }
@@ -296,7 +300,7 @@ internal fun CustomLayoutManager(themeId: String, dark: Boolean, createNew: Bool
                 Text("强调改位字母", modifier = Modifier.weight(1f))
                 Switch(checked = redMoved, onCheckedChange = { redMoved = it }, enabled = !busy, colors = settingsSwitchColors())
             }
-            Text("开启后，对应字母的文字和按键底色随主题强调；两个选项均关闭时使用普通按键颜色。备用空位不显示在键盘中。只有开启“独立分号键”才增加分号按键。", style = MaterialTheme.typography.bodySmall)
+            Text("开启后，对应字母的文字和按键底色随主题强调；两个选项均关闭时使用普通按键颜色。备用空位不显示在键盘中。只有开启“中排显示分号键”才增加分号按键。", style = MaterialTheme.typography.bodySmall)
             }
             }
             Button(modifier = Modifier.fillMaxWidth(), enabled = !busy && layout.valid(), onClick = {

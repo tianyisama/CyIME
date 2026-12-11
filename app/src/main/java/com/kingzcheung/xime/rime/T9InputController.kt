@@ -42,6 +42,8 @@ class T9InputController(
     inputCommands: InputCommandQueue? = null,
     /** 组合为空时光标前的已上屏文字（九键词组模型的上文）；null 表示未知。 */
     private val leftContext: () -> String? = { null },
+    /** 退格先退当前音节末尾的辅助码（声调、笔画或引导态），返回 true 表示已消耗本次删除。 */
+    private val onConsumeAuxDelete: (() -> Boolean)? = null,
     private val onUnconsumedDelete: (suspend (com.kingzcheung.xime.keyboard.RepeatInput?) -> Unit)? = null,
     private val candidateTransform: ((RimeProcessResult) -> List<com.kingzcheung.xime.service.T9CandidateInjection>?)? = null,
 ) {
@@ -107,8 +109,8 @@ class T9InputController(
         val glideCode: String? = null,
         val aliases: List<String> = emptyList(),
     ) {
-        // 显示串只给左栏。送引擎的始终是本方案真实拼写和原始键数。
-        val label: String = if (aliases.isEmpty()) pinyin else aliases.joinToString("/", prefix = "$pinyin/")
+        // 左栏只显示主拼法，不把近音拼成 xin/xing 堆在一格里（12-10）；aliases 仅用于高亮匹配模糊音候选。
+        val label: String = pinyin
         fun matches(reading: String) = reading == pinyin || reading in aliases
     }
 
@@ -608,8 +610,15 @@ class T9InputController(
         }
     }
 
-    /** 单次退格：processKey → flush → 撤销计数 → 取全量结果 → Main 刷新 + 回调。 */
+    /** 单次退格：先退当前音节末尾的辅助码 → processKey → flush → 撤销计数 → 取全量结果 → Main 刷新 + 回调。 */
     private suspend fun processDelete(callback: (DeleteResult) -> Unit, admission: Long, epoch: Long, hold: com.kingzcheung.xime.keyboard.RepeatInput?) {
+        if (onConsumeAuxDelete?.invoke() == true) {
+            hold?.allowsDeletion(imeContent = true)
+            kotlinx.coroutines.withContext(Dispatchers.Main) {
+                if (accepts(admission, epoch)) callback(DeleteResult.DELETED)
+            }
+            return
+        }
         val transaction = rimeEngine.processQueuedT9KeyAndGetResult(0xff08) ?: return
         val undoneCount = transaction.undoneSegments
         val data = fetchAll(transaction.state) ?: return

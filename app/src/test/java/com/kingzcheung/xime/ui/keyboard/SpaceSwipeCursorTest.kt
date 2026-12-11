@@ -1,6 +1,7 @@
 package com.kingzcheung.xime.ui.keyboard
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
@@ -138,5 +139,102 @@ class SpaceSwipeCursorTest {
         rule.waitForIdle()
         assertEquals(0, moved)
         assertFalse(spaces > 0)
+    }
+
+    @Test fun `swiping space up to type zero does not fire extra haptic feedback`() {
+        var zeros = 0
+        lateinit var hostView: android.view.View
+        rule.setContent {
+            hostView = androidx.compose.ui.platform.LocalView.current
+            CompositionLocalProvider(
+                LocalKeyboardInputPreferences provides KeyboardInputPreferences(spaceHold = SpaceHoldAction.VOICE_TOGGLE),
+                LocalKeyboardInputActions provides KeyboardInputActions(),
+            ) {
+                Box(Modifier.size(240.dp, 64.dp)) {
+                    SpaceKeyButton(
+                        onClick = { spaces++ },
+                        backgroundColor = Color.White,
+                        textColor = Color.Black,
+                        modifier = Modifier.testTag("space"),
+                        onSwipeUp = { zeros++ },
+                        swipeUpLabel = "0",
+                        cornerLabel = "0",
+                    )
+                }
+            }
+        }
+        val shadow = org.robolectric.Shadows.shadowOf(hostView)
+        val before = shadow.lastHapticFeedbackPerformed()
+        rule.onNodeWithTag("space").performTouchInput {
+            down(center)
+            moveBy(Offset(0f, -48.dp.toPx()), 40)
+            up()
+        }
+        rule.waitForIdle()
+        assertEquals(1, zeros)
+        assertEquals(0, spaces)
+        assertEquals("上滑输入 0 不应额外触发触感反馈", before, shadow.lastHapticFeedbackPerformed())
+    }
+
+    /** #933：键盘面板滑动光标起滑后垂直滑出当前字母行（甚至切过上/下排并回拉），仍持续移光标且不误出字或符号。 */
+    @Test fun `keyboard panel cursor swipe keeps moving across vertical key rows without misfiring keys`() {
+        AppFonts.initialize(androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>())
+        val prefs = KeyboardInputPreferences(cursorGesture = CursorGestureMode.KEYBOARD)
+        val pressed = mutableListOf<String>()
+        val stepsList = mutableListOf<Int>()
+        val suppress = androidx.compose.runtime.mutableStateOf(false)
+        rule.setContent {
+            CompositionLocalProvider(
+                LocalKeyboardInputPreferences provides prefs,
+                LocalKeyboardInputActions provides KeyboardInputActions(
+                    onCursorMove = { stepsList += it },
+                    onCommitText = { pressed += it },
+                ),
+                LocalSuppressCursorMove provides suppress,
+            ) {
+                Box(
+                    Modifier.size(320.dp, 220.dp)
+                        .testTag("panel")
+                        .then(keyboardSwipeCursor({ stepsList += it }, prefs, suppress))
+                ) {
+                    SwipeableKeyButton(
+                        text = "g",
+                        onClick = { pressed += "g" },
+                        onSwipe = { pressed += "up" },
+                        onSwipeDown = { pressed += "down" },
+                        backgroundColor = Color.White,
+                        textColor = Color.Black,
+                        modifier = Modifier.offset(y = 80.dp).size(60.dp).testTag("key-g"),
+                        swipeText = "!",
+                        swipeDownText = ".",
+                    )
+                }
+            }
+        }
+        rule.onNodeWithTag("panel").performTouchInput {
+            down(Offset(30.dp.toPx(), 110.dp.toPx()))
+            // 先横向越过 60dp 激活键盘面板滑动光标。
+            repeat(9) { moveBy(Offset(10.dp.toPx(), 0f)) }
+        }
+        rule.waitForIdle()
+        val stepsAfterStart = stepsList.sum()
+        assertTrue("横向滑过 60dp 后应已激活光标移动: $stepsList", stepsAfterStart > 0)
+
+        // 接着大幅向上跨出原字母行并继续右滑（dy 远超 dx/4，仍在 220dp 面板内）。
+        rule.onNodeWithTag("panel").performTouchInput {
+            repeat(6) { moveBy(Offset(12.dp.toPx(), -14.dp.toPx())) }
+        }
+        rule.waitForIdle()
+        val afterUpDrift = stepsList.sum()
+        assertTrue("跨到上排后应继续向右移光标: start=$stepsAfterStart all=$stepsList", afterUpDrift > stepsAfterStart)
+
+        // 再向下跨排并左滑回移，最后抬手。
+        rule.onNodeWithTag("panel").performTouchInput {
+            repeat(6) { moveBy(Offset(-15.dp.toPx(), 20.dp.toPx())) }
+            up()
+        }
+        rule.waitForIdle()
+        assertTrue("跨到下排并左滑后应向左回移光标: afterUp=$afterUpDrift all=$stepsList", stepsList.sum() < afterUpDrift)
+        assertEquals("跨行滑光标不应触发任何字母或角标上屏", emptyList<String>(), pressed)
     }
 }

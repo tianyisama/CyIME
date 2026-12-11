@@ -114,6 +114,9 @@ internal fun ConnectedClipboardBoard(
     val cardTextPercent = remember(prefs) { clipboardCardTextPercent(prefs.getInt(CLIPBOARD_CARD_TEXT_SIZE_KEY, 100)) }
     // 平铺 / 列表，顶栏按钮切换，记住上次选的（用户 11-14）。选过旧「1 行」的人第一次打开换成列表。
     var listLayout by remember(prefs) { mutableStateOf(migrateClipboardDisplayPrefs(prefs)) }
+    val listPreviewLines = remember(prefs) {
+        clipboardListPreviewLines(prefs.getInt(CLIPBOARD_LIST_PREVIEW_LINES_KEY, 1))
+    }
     var closeAfterPaste by remember(prefs) { mutableStateOf(clipboardClosesAfterPaste(prefs)) }
     // A search submitted from the keyboard search bar shows only its matches (fixed records too).
     val boardQuery by manager.boardQuery.collectAsState()
@@ -202,6 +205,7 @@ internal fun ConnectedClipboardBoard(
         }, cardMaxLines = CLIPBOARD_AUTO, cardTextPercent = cardTextPercent, imageHeight = ClipboardImageHeight.FULL,
         recentImageCount = CLIPBOARD_AUTO,
         listLayout = listLayout,
+        listPreviewLines = listPreviewLines,
         onListLayoutChange = { value ->
             listLayout = value
             prefs.edit().putBoolean(CLIPBOARD_LIST_LAYOUT_KEY, value).apply()
@@ -286,9 +290,28 @@ internal const val CLIPBOARD_CLOSE_AFTER_PASTE_KEY = "close_after_paste"
  * 主线程一量几秒，按键排队超时（#536 ColorOS 17 ANR，栈在剪贴板瀑布流测量文字）。点了照样用完整内容。
  */
 internal fun clipboardPreviewText(text: String, limit: Int = CLIPBOARD_PREVIEW_CHARS): String {
-    if (text.length <= limit) return text
-    val end = if (Character.isHighSurrogate(text[limit - 1])) limit - 1 else limit
-    return text.substring(0, end) + "…"
+    val start = firstNonBlankLineStart(text)
+    if (text.length - start <= limit) return if (start == 0) text else text.substring(start)
+    val maxEnd = start + limit
+    val end = if (Character.isHighSurrogate(text[maxEnd - 1])) maxEnd - 1 else maxEnd
+    return text.substring(start, end) + "…"
+}
+
+/** #941：跳过开头空白行（保留正文首行前导缩进与粘贴原文），O(前导空白行) 扫描零大串切分。 */
+private fun firstNonBlankLineStart(text: String): Int {
+    var lineStart = 0
+    var lineHasNonSpace = false
+    for (i in text.indices) {
+        val c = text[i]
+        if (c == '\n') {
+            if (lineHasNonSpace) return lineStart
+            lineStart = i + 1
+            lineHasNonSpace = false
+        } else if (c != '\r' && !c.isWhitespace()) {
+            lineHasNonSpace = true
+        }
+    }
+    return if (lineHasNonSpace) lineStart else 0
 }
 
 internal const val CLIPBOARD_PREVIEW_CHARS = 400
@@ -334,6 +357,7 @@ internal fun ClipboardBoardView(
     recentImageCount: Int = 0,
     /** 列表: one record per row, recent pictures in one sideways row; false is the 瀑布流平铺 of several columns. */
     listLayout: Boolean = false,
+    listPreviewLines: Int = 1,
     /** Switches between 平铺 and 列表 from the button in the top row; null hides the button. */
     onListLayoutChange: ((Boolean) -> Unit)? = null,
     /** The search shown in the board, or null; its chip clears it. */
@@ -770,7 +794,7 @@ internal fun ClipboardBoardView(
                 // The list layout's picture row: every picture the same small square, the row scrolls sideways.
                 val stripHeight = pinnedHeight.coerceAtLeast(ClipboardImageMinHeight.dp)
                 val lines = if (cardMaxLines == CLIPBOARD_AUTO)
-                    clipboardAutoCardLines(stableRecordsHeight, cardTextPercent, density.fontScale, list) else cardMaxLines
+                    clipboardAutoCardLines(stableRecordsHeight, cardTextPercent, density.fontScale, list, listPreviewLines) else cardMaxLines
                 @Composable
                 fun RecordCard(card: ClipboardCard, fixedRecords: Boolean, previewHeight: Dp?, modifier: Modifier) {
                     val chosen = card.key in selected
@@ -1016,7 +1040,7 @@ internal fun ClipboardBoardView(
             }
             // 「…」菜单固定在按钮下方靠右（#414）：不再绕开当时看得到的记录找空位，记录一变位置就跟着变。
             CompactActionMenu(moreAnchor.bounds, actions, onDismiss = { menu = false },
-                occupiedBounds = emptyList(), preferSide = false, tag = "clipboard-more-menu",
+                occupiedBounds = emptyList(), preferSide = false, minWidthFraction = 0.5f, tag = "clipboard-more-menu",
                 surfaceTag = "clipboard-board-action-card")
         }
         deleting?.let { records ->

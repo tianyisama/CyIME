@@ -20,7 +20,13 @@ import kotlin.math.sqrt
  *
  * 坐标单位与 [GlideDecoder] 一样是键宽。
  */
-class SyllableGlide(private val keyboard: GlideKeyboard, syllables: List<String>, words: List<String> = emptyList()) {
+class SyllableGlide(
+    private val keyboard: GlideKeyboard,
+    syllables: List<String>,
+    words: List<String> = emptyList(),
+    /** 同键连按（如九键 shi=744、zhe+dui=943384）每次附加的几何代价；26 键默认 KEY_COST + REPEAT_COST，九键大键同键连按无额外位移应大幅降低。 */
+    private val repeatStepCost: Float = KEY_COST + REPEAT_COST,
+) {
     // 同一布局可以按不同顺序注册键。等距时沿固定顺序扩展，不能让 Compose 注册顺序决定回溯路径。
     private val keys: CharArray = keyboard.centers.keys.sorted().toCharArray()
     private val keyX = FloatArray(keys.size) { keyboard.centers.getValue(keys[it]).first / keyboard.keyUnit }
@@ -215,7 +221,7 @@ class SyllableGlide(private val keyboard: GlideKeyboard, syllables: List<String>
                 val limitCost = here.threshold(BEAM)
                 for (s in from until end) {
                     val value = here.costs[s]
-                    if (value <= limitCost) relax(i, here.nodes[s], i, nodeKey[here.nodes[s]], value + KEY_COST + REPEAT_COST)
+                    if (value <= limitCost) relax(i, here.nodes[s], i, nodeKey[here.nodes[s]], value + repeatStepCost)
                 }
                 from = end
             }

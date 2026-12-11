@@ -238,7 +238,13 @@ internal fun QwertySymbolEditor(onBack: () -> Unit, initialTarget: String? = nul
                 text = { Text(sideSymbolPageLabel(target)) }, modifier = Modifier.testTag("symbol-target:${target.key}"))
         }
     }
-    if (side != null) SideSymbolEditor(side, onResetReady = { sideReset = it })
+    if (side != null) {
+        SideSymbolEditor(side, onResetReady = { sideReset = it })
+        if (side == SideSymbolTarget.T9) {
+            Spacer(Modifier.height(4.dp))
+            InputExperienceSettings(setOf(InputExperiencePart.SYMBOLS), "怎么输入")
+        }
+    }
     else {
         // 图上方几句话说清哪个角怎么输入、怎么改（12-04 用户：要直观看到哪个键干什么、怎么改）。一句一行，英文界面整句能翻。
         Column(Modifier.testTag("symbol-editor-legend"), verticalArrangement = Arrangement.spacedBy(2.dp)) {

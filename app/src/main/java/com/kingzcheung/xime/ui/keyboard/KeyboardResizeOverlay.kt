@@ -751,9 +751,10 @@ internal fun KeyboardResizeOverlay(
                                 // 折叠屏两半居中时空余一半给外侧留白，边只走四分之一，倍数见 gapDragFactor。
                                 val dragFactor = SplitKeyboardGeometry.gapDragFactor(splitWidthDp, session.splitOuterDp)
                                 val raw = (splitStartGap + dragFactor * splitEdge * splitDrag) / gestureRect.width
-                                // 在上下限和正方形吸附之前判断。只认向内拖动，抬手前就开始合拢。
+                                // 在上下限和正方形吸附之前判断。只认向内拖动且手指实际向内拖够一段行程，抬手前就开始合拢（防止窄缝长按微调一碰即跳到中间触发合并）。
                                 if (onSplitKeyboardChange != null && splitEdge * amount.x < 0f &&
-                                    raw <= SplitKeyboardGeometry.joinAt(splitStartGap / gestureRect.width) && splitEdge * splitDrag < 0f) {
+                                    raw <= SplitKeyboardGeometry.joinAt(splitStartGap / gestureRect.width) &&
+                                    -splitEdge * splitDrag >= SPLIT_JOIN_MIN_DRAG_DP.dp.toPx()) {
                                     val (left, right) = currentSplitEdges
                                     // 同一帧可能来了多次 move，沿用上次已经画出的缝，别拿旧边界去裁新按键。
                                     session.onSplitGapChange(currentPreviewState.splitGapFraction ?: -1f)
@@ -943,42 +944,6 @@ internal fun KeyboardResizeOverlay(
         val panelRadius = if (keyRadius > 0.dp) keyRadius + panelInset else 0.dp
         val toolShape = RoundedCornerShape(panelRadius)
         val actionShape = RoundedCornerShape(keyRadius)
-        val oneHandedState = if (!floatingMode && !splitMode) {
-            resolveOneHandedSideState(
-                hostWidthDp = viewRect.width / density.density,
-                cardLeftDp = frame.left / density.density,
-                cardRightDp = frame.right / density.density,
-                fold = KeyboardFoldState.fold,
-            )
-        } else {
-            OneHandedSideState(OneHandedEmptySideMode.NONE, null, 0f, 0f)
-        }
-        val oneHandedSelected = oneHandedState.mode != OneHandedEmptySideMode.NONE
-        val oneHandedTarget = computeOneHandedTarget(
-            availableWidthDp = (viewRect.width / density.density).roundToInt(),
-            preferredSide = com.kingzcheung.xime.settings.SettingsPreferences.getOneHandedSide(hostView.context),
-            fold = KeyboardFoldState.fold,
-        )
-        var rectBeforeOneHanded by remember(floatingMode) { mutableStateOf<ResizeRect?>(null) }
-        var pendingOneHandedDock by remember { mutableStateOf(false) }
-        LaunchedEffect(floatingMode, pendingOneHandedDock) {
-            if (!floatingMode && pendingOneHandedDock) {
-                pendingOneHandedDock = false
-                val target = oneHandedTarget ?: return@LaunchedEffect
-                val current = currentPreviewRect ?: frame
-                val docked = fixedKeyboardRect(
-                    viewRect.width, viewRect.height,
-                    (current.height - currentBottomPaddingDpState * density.density).coerceAtLeast(1f),
-                    currentBottomPaddingDpState * density.density,
-                    previewState.fixedBottomInsetDp * density.density,
-                    widthPx = target.widthDp * density.density,
-                    horizontalOffsetPx = target.offsetXDp * density.density,
-                    density = density.density,
-                )
-                currentOnPreviewRectChange(docked)
-                currentPreviewState.onDragEnd()
-            }
-        }
         Box(
             modifier = Modifier
                 .absoluteOffset { IntOffset(controls.left.roundToInt(), controls.top.roundToInt()) }
@@ -1024,13 +989,10 @@ internal fun KeyboardResizeOverlay(
                     floatingEnabled = onFloatingModeChange != null,
                     splitMode = splitMode,
                     splitSupported = onSplitKeyboardChange != null && splitKeyboardSupported,
-                    oneHandedSelected = oneHandedSelected,
-                    oneHandedEnabled = oneHandedSelected || oneHandedTarget != null,
                     onExitOpacityEdit = { editingOpacity = false },
                     onConfirm = ::confirmResize,
                     onReset = {
                         joinMotion.active = null
-                        rectBeforeOneHanded = null
                         opacity = 1f
                         currentOnPreviewOpacity(opacity)
                         if (splitActive) {
@@ -1085,46 +1047,6 @@ internal fun KeyboardResizeOverlay(
                             pending.contact { finishJoin(pending) }
                         } else {
                             closeSplit(joinedRect(current))
-                        }
-                    },
-                    onToggleOneHanded = {
-                        val current = currentPreviewRect ?: frame
-                        if (oneHandedSelected) {
-                            val restored = rectBeforeOneHanded ?: fixedKeyboardRect(
-                                viewRect.width, viewRect.height,
-                                (current.height - currentBottomPaddingDpState * density.density).coerceAtLeast(1f),
-                                currentBottomPaddingDpState * density.density,
-                                previewState.fixedBottomInsetDp * density.density,
-                                widthPx = viewRect.width,
-                                density = density.density,
-                            )
-                            rectBeforeOneHanded = null
-                            currentOnPreviewRectChange(restored)
-                            currentPreviewState.onDragEnd()
-                        } else if (oneHandedTarget != null) {
-                            if (splitMode) {
-                                joinMotion.active = null
-                                splitMode = false
-                                onSplitKeyboardChange?.invoke(false)
-                            }
-                            if (floatingMode) {
-                                pendingOneHandedDock = true
-                                switchFloating(false)
-                            } else {
-                                rectBeforeOneHanded = current
-                                val bodyH = (current.height - currentBottomPaddingDpState * density.density).coerceAtLeast(1f)
-                                val docked = fixedKeyboardRect(
-                                    viewRect.width, viewRect.height,
-                                    bodyH,
-                                    currentBottomPaddingDpState * density.density,
-                                    previewState.fixedBottomInsetDp * density.density,
-                                    widthPx = oneHandedTarget.widthDp * density.density,
-                                    horizontalOffsetPx = oneHandedTarget.offsetXDp * density.density,
-                                    density = density.density,
-                                )
-                                currentOnPreviewRectChange(docked)
-                                currentPreviewState.onDragEnd()
-                            }
                         }
                     },
                 )
@@ -1357,14 +1279,11 @@ private fun ResizeActionButtonsRow(
     floatingEnabled: Boolean,
     splitMode: Boolean,
     splitSupported: Boolean,
-    oneHandedSelected: Boolean,
-    oneHandedEnabled: Boolean,
     onExitOpacityEdit: () -> Unit,
     onConfirm: () -> Unit,
     onReset: () -> Unit,
     onToggleFloating: () -> Unit,
     onToggleSplit: () -> Unit,
-    onToggleOneHanded: () -> Unit,
 ) {
     @Composable
     fun EqualActionButton(
@@ -1465,15 +1384,6 @@ private fun ResizeActionButtonsRow(
             selected = splitMode,
             icon = { Icon(Icons.Default.VerticalSplit, contentDescription = null, modifier = Modifier.size(controlIconSize)) },
             onClick = onToggleSplit,
-        )
-        EqualActionButton(
-            modifier = Modifier.weight(1f).testTag("keyboard-resize-one-handed-button"),
-            enabled = oneHandedEnabled,
-            text = "单手",
-            description = "单手模式",
-            selected = oneHandedSelected,
-            icon = { Icon(Icons.TwoTone.Smartphone, contentDescription = null, modifier = Modifier.size(controlIconSize)) },
-            onClick = onToggleOneHanded,
         )
         EqualActionButton(
             modifier = Modifier.weight(1f),
@@ -1801,6 +1711,8 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawSplitOuterEdges
  * 分体两半内侧边（从键盘左边量起，dp）的估算，和 KeyboardLayout 排键同一套算法：[gapFraction] 是保存的缝宽
  * （两半之外的全部空余）；折叠屏内屏两半各自居中在折痕两边那块屏，外侧留白，内侧边跟着往里挪。
  */
+internal const val SPLIT_JOIN_MIN_DRAG_DP = 36f
+
 internal fun splitInnerEdgesEstimate(widthDp: Float, gapFraction: Float, gutterDp: Float,
     panels: Pair<Float, Float>? = SplitKeyboardGeometry.foldPanels(widthDp), outerDp: Float? = null): Pair<Float, Float> =
     SplitPlacement.resolve(widthDp, gapFraction, gutterDp, panels, outerDp).innerEdges(widthDp, gutterDp)

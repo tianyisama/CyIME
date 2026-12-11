@@ -29,6 +29,9 @@ import com.kingzcheung.xime.glide.GlideTracker
 /** 26 键字母键的拖动留给了键盘层（滑行或键盘上手写，12-04 三选一）：键自己不做上下滑，角标改长按。 */
 internal val LocalLetterGlide = androidx.compose.runtime.staticCompositionLocalOf { false }
 
+/** 笔画辅助在当前键盘此刻是否真正接管键区滑动（仅中文组词/联想激活时为 true，英文与中文空闲时为 false；null 表示未包裹 KeyboardView 的独立测试）。 */
+internal val LocalStrokeAssistSlideActive = androidx.compose.runtime.staticCompositionLocalOf<Boolean?> { null }
+
 /** 字母键的拖动走多远（键宽的倍数）才被键盘层接管；没走到抬手算点按。键盘上手写用 [KEYBOARD_HANDWRITING_CLAIM_KEYS]。 */
 internal val LocalLetterDragClaimKeys = androidx.compose.runtime.staticCompositionLocalOf { GlideTracker.MIN_SPAN_KEYS }
 
@@ -72,6 +75,27 @@ internal class GlidePreviewJob {
     var english: ((List<com.kingzcheung.xime.glide.GlideCandidate>, (String) -> String) -> GlideEnglishPreview)? = null
     /** 中文：这一笔开头取的前文，预览和抬手后按同一前文选编码。 */
     var left: String? = null
+    private var lastCount = -1
+    private var lastTipX = 0f
+    private var lastTipY = 0f
+    private var lastTipTime = 0L
+
+    /** 弧长与点数防抖：保持 60ms 调度节奏不变，仅在手指抖动或轨迹未前进时跳过冗余解码。 */
+    fun needsDecode(xs: FloatArray, ys: FloatArray, ts: LongArray, minArcStepPx: Float = 8f): Boolean {
+        val n = xs.size
+        if (n == 0) return false
+        val x = xs[n - 1]
+        val y = ys[n - 1]
+        val t = ts.getOrElse(n - 1) { 0L }
+        if (lastCount >= 0 && n == lastCount && t - lastTipTime < GLIDE_PREVIEW_INTERVAL_MS) return false
+        if (lastCount >= 0 && kotlin.math.hypot((x - lastTipX).toDouble(), (y - lastTipY).toDouble()) < minArcStepPx &&
+            t - lastTipTime < GLIDE_PREVIEW_INTERVAL_MS * 2) return false
+        lastCount = n
+        lastTipX = x
+        lastTipY = y
+        lastTipTime = t
+        return true
+    }
 
     fun start(gesture: Int) {
         job?.cancel(); job = null
@@ -80,9 +104,10 @@ internal class GlidePreviewJob {
         points = null
         english = null
         left = null
+        lastCount = -1
     }
 
-    fun stop() { job?.cancel(); job = null; points = null }
+    fun stop() { job?.cancel(); job = null; points = null; lastCount = -1 }
 }
 
 data class GlideEnglishPreview(val text: String, val candidates: List<String>, val sentenceStart: Boolean? = null)

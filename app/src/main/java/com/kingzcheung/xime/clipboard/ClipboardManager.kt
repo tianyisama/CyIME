@@ -70,8 +70,10 @@ class ClipboardManager private constructor(private val context: Context) {
         internal const val RECEIVED_CLIP_LABEL = "cyime_received"
         /** 短信验证码只用一次：自动复制 10 分钟后从系统剪贴板删掉。 */
         internal const val SMS_CODE_LIFETIME_MS = 10 * 60_000L
-        /** 候选栏只在短信到达后的 3 分钟内提示验证码；之后仍可从系统剪贴板粘贴，直到 10 分钟清掉。 */
+        /** 默认（「退格不删建议条」关着）：候选栏提示验证码 3 分钟，和以前一样。 */
         internal const val SMS_CODE_SUGGESTION_MS = 3 * 60_000L
+        /** 打开「退格不删建议条」后：验证码建议条常驻 10 秒，切换应用、失焦都不打断（用户 12-09）。 */
+        internal const val SMS_CODE_STICKY_MS = 10_000L
         /** 别的设备发来的验证码：剪贴板描述里记着几点清掉（System.currentTimeMillis），见 VerificationCodeRelay。 */
         internal const val CODE_EXPIRES_EXTRA = "cyime.code_expires_at"
 
@@ -84,8 +86,8 @@ class ClipboardManager private constructor(private val context: Context) {
             "无痕模式开着：复制的内容不记进键盘剪贴板，粘贴照常能用。在键盘菜单点「无痕」可以关掉"
 
         /** The candidate-bar pill shows a code only shortly after the SMS arrived. */
-        internal fun smsCodeSuggested(timestamp: Long, now: Long): Boolean =
-            now - timestamp < SMS_CODE_SUGGESTION_MS
+        internal fun smsCodeSuggested(timestamp: Long, now: Long, windowMs: Long = SMS_CODE_SUGGESTION_MS): Boolean =
+            now - timestamp < windowMs
 
         /**
          * 弹出键盘时只补读没读过的、还会显示出来的那一条：图片、链接等非纯文字、短信验证码，或 30 秒内复制的文字。
@@ -149,6 +151,10 @@ class ClipboardManager private constructor(private val context: Context) {
             }
         }
     }
+
+    /** 验证码建议条提示多久：默认 3 分钟；打开「退格不删建议条」后只提示 10 秒。 */
+    private val codeSuggestionWindowMs: Long
+        get() = if (clipboardBarKeepsOnDelete(context)) SMS_CODE_STICKY_MS else SMS_CODE_SUGGESTION_MS
 
     private val androidClipboardManager = context.getSystemService(Context.CLIPBOARD_SERVICE) as AndroidClipboardManager
     private var lastSmsClipTimestamp = -1L
@@ -284,11 +290,11 @@ class ClipboardManager private constructor(private val context: Context) {
                             val handler = Handler(Looper.getMainLooper())
                             val now = System.currentTimeMillis()
                             // 短信接收已经直接交过同一条（见 SmsCodeInbox）：不再提示第二次，用户点掉了也不冒回来。
-                            if (smsCodeSuggested(timestamp, now) && !isOfferedSmsCode(text, now)) {
+                            if (smsCodeSuggested(timestamp, now, codeSuggestionWindowMs) && !isOfferedSmsCode(text, now)) {
                                 offeredSmsCode = SmsCodeInbox.Code(text, timestamp)
                                 _verificationCode.value = ClipboardItem(text = text, timestamp = timestamp)
                                 handler.postDelayed({ dismissVerificationCode(timestamp) },
-                                    minOf(timestamp + SMS_CODE_SUGGESTION_MS, expiresAt) - now)
+                                    minOf(timestamp + codeSuggestionWindowMs, expiresAt) - now)
                             }
                             handler.postDelayed({ expireSmsCode(timestamp) }, remaining)
                         }
@@ -368,11 +374,11 @@ class ClipboardManager private constructor(private val context: Context) {
 
     private fun offerSmsCode(code: SmsCodeInbox.Code) {
         val now = System.currentTimeMillis()
-        if (offeredSmsCode == code || !smsCodeSuggested(code.arrivedAt, now)) return
+        if (offeredSmsCode == code || !smsCodeSuggested(code.arrivedAt, now, codeSuggestionWindowMs)) return
         offeredSmsCode = code
         _verificationCode.value = ClipboardItem(text = code.text, timestamp = code.arrivedAt)
         Handler(Looper.getMainLooper()).postDelayed({ dismissVerificationCode(code.arrivedAt) },
-            code.arrivedAt + SMS_CODE_SUGGESTION_MS - now)
+            code.arrivedAt + codeSuggestionWindowMs - now)
     }
 
     /** 这段文字就是刚提示过的短信验证码（还在系统剪贴板保留期内）。 */
@@ -1114,7 +1120,7 @@ class ClipboardManager private constructor(private val context: Context) {
         val now = System.currentTimeMillis()
         val cutoff = now - seconds * 1000L
         // 候选栏只展示未消费的最近剪贴板项（用户点选上屏后标记 consumed 不再显示）
-        val sms = _verificationCode.value?.takeIf { smsCodeSuggested(it.timestamp, now) }
+        val sms = _verificationCode.value?.takeIf { smsCodeSuggested(it.timestamp, now, codeSuggestionWindowMs) }
         return recentBarItems(sms, _clipboardItems.value, cutoff, includeCopied)
     }
 

@@ -89,7 +89,7 @@ internal object PortablePreferences {
                 "Theme" -> primitive.content in modes
                 "Accent" -> primitive.content in accents
                 "CandidateComments" -> primitive.content in setOf("auto", "show", "hide")
-                "CandidateCommentContent" -> primitive.content in setOf("pinyin", "gloss")
+                "CandidateCommentContent" -> primitive.content in setOf("pinyin", "gloss", "aux_code")
                 "PreeditPosition" -> primitive.content in setOf("inline", "candidate")
                 else -> false
             }) appearance[name] = value

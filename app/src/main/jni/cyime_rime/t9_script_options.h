@@ -57,6 +57,11 @@ struct T9ScriptOptions {
   // initial of a 模糊音 spelling (T9FuzzyInitials in t9_joint_decoder.cc).
   double t9_fuzzy_initial_penalty_ = 0;
   double t9_sentence_weight_ = 0.25;
+  double t9_sentence_margin_ = 4.605170185988091;  // ln(100) default; configurable via t9/sentence_margin
+  int t9_sentence_min_syllables_ = 10;             // configurable via t9/sentence_min_syllables
+  int t9_sentence_max_candidates_ = 12;            // configurable via t9/sentence_max_candidates
+  bool t9_sentence_reorder_all_ = false;           // configurable via t9/sentence_reorder_all
+  bool t9_sentence_use_context_ = false;           // configurable via t9/sentence_use_context
   string t9_sentence_model_;
   GramDb* t9_gram_db_ = nullptr;
   the<Grammar> t9_grammar_;
@@ -88,13 +93,6 @@ struct T9ScriptOptions {
   std::shared_ptr<const std::vector<std::pair<int32_t, int32_t>>> t9_ngram_typo_bigrams_;  // T9NgramModel::Pairs
   // 14-key: see T9PreferMergedTailWord (t9_sentence_rescore.h); 0 keeps the typed letters' sentence first.
   double t9_merged_tail_word_margin_ = 0;
-  // t9/grammar_zai_bonus, t9/grammar_you_bonus, t9/grammar_zai_place_bonus, grammar_interjection_bonus, grammar_ba_bonus, grammar_bian_bonus (ln units, 0 = off): T9PreferGrammarVariant.
-  double t9_grammar_zai_bonus_ = 0;
-  double t9_grammar_you_bonus_ = 0;
-  double t9_grammar_zai_place_bonus_ = 0;
-  double t9_grammar_interjection_bonus_ = 0;
-  double t9_grammar_ba_bonus_ = 0;
-  double t9_grammar_bian_bonus_ = 0;
   // t9/rescore_rime_weight: how much Rime's own sentence weight counts next to the word model when the
   // 26-key rescoring picks a sentence (0: the word model alone, as before).
   double t9_rescore_rime_weight_ = 0;

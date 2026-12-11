@@ -66,6 +66,34 @@ class AuxCodeSessionTest {
         s.toggle(upToZai); s.add('4'); s.close()
         assertTrue(s.backspace(upToZai))
         assertTrue(s.isEmpty)
+        // 数字键直接打声调（如 ma3 / ma8）：退格第一下只删声调、不删字母，第二下才返回 false 让引擎删字母。
+        assertTrue(s.addToneAtEnd("ma", '3'))
+        assertEquals("辅 ˇ", s.label())
+        assertTrue(s.backspace("ma"))
+        assertTrue(s.isEmpty)
+        assertFalse(s.backspace("ma"))
+        // 大写字母直接打形码（如 xiaoLD）：两码形码按退格逐码回删，两下后才返回 false 删字母。
+        assertTrue(s.addShapeAtEnd("xiao", 'l'))
+        assertTrue(s.addShapeAtEnd("xiao", 'd'))
+        assertEquals("辅 ld", s.label())
+        assertTrue(s.backspace("xiao"))
+        assertEquals("辅 l", s.label())
+        assertTrue(s.backspace("xiao"))
+        assertTrue(s.isEmpty)
+        assertFalse(s.backspace("xiao"))
+        // 分号引导输满两码自动收起（如 he;dn）：第一下退格删 n 并重开补码（可立即改输 k），第二下删 d，第三下退出引导态。
+        assertTrue(s.toggle("he"))
+        assertTrue(s.add('d')); assertTrue(s.add('n')); s.autoClose()
+        assertFalse(s.isOpen)
+        assertEquals("辅 dn", s.label())
+        assertTrue(s.backspace("he"))
+        assertTrue("自动收起后退格重开补码，可直接改第二码", s.isOpen)
+        assertEquals("辅 d_", s.label())
+        assertTrue(s.backspace("he"))
+        assertEquals("辅 _", s.label())
+        assertTrue(s.backspace("he"))
+        assertTrue(s.isEmpty)
+        assertFalse(s.backspace("he"))
     }
 
     @Test fun toneReplacesToneAndTwoConditionsCoexist() {

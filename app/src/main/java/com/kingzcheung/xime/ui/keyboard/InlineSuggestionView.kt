@@ -9,6 +9,7 @@ import android.view.inputmethod.InlineSuggestion
 import android.widget.inline.InlineContentView
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.annotation.RequiresApi
 import androidx.compose.runtime.Composable
@@ -59,11 +60,20 @@ fun InlineSuggestionView(
 
         val view = InlineSuggestionViews[realSuggestion]
         if (view != null) {
-            val widthLimit = if (maxWidthPx > 0) Modifier.widthIn(max = with(density) { maxWidthPx.toDp() }) else Modifier
+            val exactPx = InlineSuggestionViews.exactWidthPx(realSuggestion)
+            val cappedPx = if (exactPx != null && maxWidthPx > 0) exactPx.coerceAtMost(maxWidthPx) else exactPx
+            val widthModifier = when {
+                cappedPx != null && cappedPx > 0 -> Modifier.width(with(density) { cappedPx.toDp() })
+                maxWidthPx > 0 -> Modifier.widthIn(max = with(density) { maxWidthPx.toDp() })
+                else -> Modifier
+            }
             key(System.identityHashCode(realSuggestion)) {
                 AndroidView(
-                    factory = { view },
-                    modifier = Modifier.fillMaxHeight().then(widthLimit),
+                    factory = {
+                        (view.parent as? ViewGroup)?.removeView(view)
+                        view
+                    },
+                    modifier = Modifier.fillMaxHeight().then(widthModifier),
                     update = { it.keepSurfaceVisible() },
                 )
             }

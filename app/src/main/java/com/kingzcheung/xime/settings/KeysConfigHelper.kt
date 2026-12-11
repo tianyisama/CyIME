@@ -787,6 +787,8 @@ object KeysConfigHelper {
     internal fun clearSchemaBindingsForTest() {
         _schemaSectionBindings = emptyMap()
         hasLoadedLayoutBindings = false
+        semicolonOnShift = false
+        qwertySemicolonKey = false
     }
 
     /**
@@ -822,15 +824,27 @@ object KeysConfigHelper {
      * 开着时不补第二排的分号键，L 留在最右边，分号由打字中的 Shift 键送出（KeyboardLayout）。
      */
     @Volatile private var semicolonOnShift = false
+    @Volatile private var qwertySemicolonKey = false
 
-    /** 当前中文方案把分号当编码键（微软双拼的 ing）；键面据此把分号写成实际上屏的标点。 */
+    /** 当前中文 26 键中排带分号键（微软双拼未移到 Shift，或用户开启了「中排显示分号键」）；键面据此把分号写成实际上屏的全角/半角标点。 */
     fun semicolonIsCode(isAsciiMode: Boolean): Boolean =
-        !isAsciiMode && DoublePinyinSchemes.find(_activeSchemaId)?.usesSemicolon == true
+        !isAsciiMode && hasMiddleRowSemicolon(_activeSchemaId, semicolonOnShift, qwertySemicolonKey)
+
+    /** 当前 26 键方案是否在中排显示分号键（微软双拼等需分号打 ing 的方案默认开启，移到 Shift 时关闭；其他方案跟独立开关）。 */
+    fun hasMiddleRowSemicolon(schemaId: String, semicolonOnShiftSetting: Boolean, qwertySemicolonSetting: Boolean): Boolean =
+        if (DoublePinyinSchemes.usesSemicolon(schemaId)) !semicolonOnShiftSetting
+        else qwertySemicolonSetting
 
     /** 开关变了就重排当前键盘；没变什么都不做。 */
     fun setSemicolonOnShift(on: Boolean) {
         if (semicolonOnShift == on) return
         semicolonOnShift = on
+        applyLetterLayouts()
+    }
+
+    fun setQwertySemicolonKey(on: Boolean) {
+        if (qwertySemicolonKey == on) return
+        qwertySemicolonKey = on
         applyLetterLayouts()
     }
 
@@ -859,7 +873,8 @@ object KeysConfigHelper {
 
     private fun applyEnglishLetterLayout() {
         val english = LetterLayouts.chosen(InputLanguage.ENGLISH)
-        _enRows = english?.typingRows() ?: _enRowsBase
+        val base = english?.typingRows() ?: _enRowsBase
+        _enRows = if (qwertySemicolonKey) withSemicolonKey(base) else base
         _keyGestureConfigEn.value = english?.gestures(_keyGestureConfigEnBase) ?: _keyGestureConfigEnBase
     }
 
@@ -884,8 +899,7 @@ object KeysConfigHelper {
         val section = mergedSectionForSchema(schemaId)
         if (section != null) return arranged ?: _mergedRows[section] ?: DEFAULT_ZH_ROWS
         val rows = arranged ?: _zhRowsBase
-        return if (!semicolonOnShift && DoublePinyinSchemes.find(schemaId)?.usesSemicolon == true)
-            withSemicolonKey(rows) else rows
+        return if (hasMiddleRowSemicolon(schemaId, semicolonOnShift, qwertySemicolonKey)) withSemicolonKey(rows) else rows
     }
 
     /** Read a thumbnail without changing the active keyboard or its gesture state. */
@@ -966,8 +980,11 @@ object KeysConfigHelper {
         try {
             val customLayouts = CustomKeyboardLayouts.load(context)
             LetterLayouts.load(context)
-            semicolonOnShift = SettingsPreferences.getPrefsPublic(context).getBoolean(
+            val currentPrefs = SettingsPreferences.getPrefsPublic(context)
+            semicolonOnShift = currentPrefs.getBoolean(
                 com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.DOUBLE_PINYIN_SEMICOLON_ON_SHIFT_KEY, false)
+            qwertySemicolonKey = currentPrefs.getBoolean(
+                com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.QWERTY_SEMICOLON_KEY, false)
             val symbolCustomText = readCustomText(context)
             symbolCustomZh = symbolCustomText?.let { parseKeyboardYamlSection(it, "qwerty") } ?: emptyMap()
             symbolCustomEn = symbolCustomText?.let { parseKeyboardYamlSection(it, "qwerty_en") } ?: emptyMap()

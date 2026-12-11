@@ -109,6 +109,10 @@ internal class AuxCodeTables(
             return AuxCodeTables(emptyMap(), emptyMap(), shapes).autoTable(groups, fourteen).toByteArray()
         }
 
+        /** 读取单个形码表做候选注释提示（仅收单字，与 [directTable] 共用解析）。 */
+        fun loadShapeDict(open: (String) -> java.io.InputStream, shapeSchema: String): Map<String, List<String>> =
+            readShapes(open, shapeSchema) { it.codePointCount(0, it.length) == 1 }
+
         private fun readShapes(open: (String) -> java.io.InputStream, schema: String,
                                accept: (String) -> Boolean): Map<String, List<String>> {
             val shapes = HashMap<String, MutableList<String>>(16384)

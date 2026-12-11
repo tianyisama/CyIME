@@ -64,9 +64,6 @@ class OverlappedHandwritingRecognizer(
         val joins: Segment? = null,
         /** 合并前这一段自己的候选：队列末尾已经不是 [joins]（已上屏、已删除）时退回用它。 */
         val separate: List<HandwritingCandidate> = emptyList(),
-        /** 外部插件（[ExternalHandwriting]）认的：候选是整串，[externalInk] 是这段候选对应的全部笔迹（下一批接着合起来认）。 */
-        val external: Boolean = false,
-        val externalInk: List<List<StrokePoint>> = emptyList(),
     )
 
     /**

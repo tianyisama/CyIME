@@ -186,14 +186,29 @@ internal fun clipboardAutoImageCount(boardWidthDp: Float, list: Boolean): Int =
     if (list) 8 else clipboardColumnCount(boardWidthDp) * 2
 
 /**
- * 文字卡片最多几行。原来是 1/2/4/8 行的设置，12-07 改成按记录区高度自己定：一张卡最多占记录区一半，
- * 每列一屏至少看到两条；字放大（「文字大小」或系统字号）时每行更高，行数跟着少，卡片不会变成一整屏。
- * 常见手机键盘的记录区约 220dp，正好是原来默认的 4 行。列表一条一行（#300 要的像搜狗那样）。
+ * 列表模式下每张文字卡片最多显示几行（#940 / #941）。
+ * 默认 1 行以保留 #300 紧凑列表体验；可选 1、2、4、8（界面显示「自动」，按可用空间自适应）。
  */
-internal fun clipboardAutoCardLines(recordsHeightDp: Float, textPercent: Int, fontScale: Float, list: Boolean): Int {
-    if (list) return 1
+internal const val CLIPBOARD_LIST_PREVIEW_LINES_KEY = "list_preview_lines"
+internal val CLIPBOARD_LIST_PREVIEW_CHOICES = listOf(1, 2, 4, 8)
+internal fun clipboardListPreviewLines(raw: Int): Int =
+    if (raw in CLIPBOARD_LIST_PREVIEW_CHOICES) raw else 1
+
+/**
+ * 文字卡片最多几行。平铺按记录区高度和字号自动在 2..8 行间自适应；
+ * 列表模式按 [listPreviewLines] 限高（默认 1 行，8 = 自动按可用高度自适应到 1..8 行）。
+ */
+internal fun clipboardAutoCardLines(
+    recordsHeightDp: Float,
+    textPercent: Int,
+    fontScale: Float,
+    list: Boolean,
+    listPreviewLines: Int = 1,
+): Int {
     val line = ClipboardCardLineHeightSp * fontScale.coerceAtLeast(.5f) * textPercent / 100f
-    return (((recordsHeightDp.coerceAtLeast(0f) * .5f) - 16f) / line).toInt().coerceIn(2, 8)
+    val available = (((recordsHeightDp.coerceAtLeast(0f) * .5f) - 16f) / line).toInt()
+    return if (list) available.coerceIn(1, clipboardListPreviewLines(listPreviewLines))
+    else available.coerceIn(2, 8)
 }
 
 /** 卡片文字的行高（sp），和卡片里 Text 的 lineHeight 一致。 */
@@ -210,7 +225,6 @@ internal fun migrateClipboardDisplayPrefs(prefs: android.content.SharedPreferenc
             if (oneLine && !prefs.contains(CLIPBOARD_LIST_LAYOUT_KEY)) putBoolean(CLIPBOARD_LIST_LAYOUT_KEY, true)
             remove("card_max_lines"); remove("image_height"); remove("recent_image_count")
         }.apply()
-        if (oneLine) return true
     }
     return prefs.getBoolean(CLIPBOARD_LIST_LAYOUT_KEY, false)
 }

@@ -149,6 +149,24 @@ class StagingTest(unittest.TestCase):
         with cp.Staging(self.root, None, self.work):
             self.assertFalse(self.target.exists())
 
+    def test_rerank_stages_and_verifies_both_files(self):
+        onnx = self.root / "t9_rerank.onnx"
+        vocab = self.root / "t9_rerank.vocab"
+        onnx.write_bytes(b"onnx-int8")
+        vocab.write_bytes(b"vocab-8000")
+        with cp.RerankStaging(self.root, (onnx, vocab), self.work) as rs:
+            self.assertEqual((self.root / cp.RERANK_ONNX_TARGET).read_bytes(), b"onnx-int8")
+            self.assertEqual((self.root / cp.RERANK_VOCAB_TARGET).read_bytes(), b"vocab-8000")
+            data = PackagedInputDataTest().inspect({
+                "assets/rime_chinese/t9_rerank.onnx": b"onnx-int8",
+                "assets/rime_chinese/t9_rerank.vocab": b"vocab-8000",
+            })
+            cp.check_input_data(data, None, None, None, rs.sha256)
+            with self.assertRaises(cp.DeliveryError):
+                cp.check_input_data(data, None, None)
+        self.assertFalse((self.root / cp.RERANK_ONNX_TARGET).exists())
+        self.assertFalse((self.root / cp.RERANK_VOCAB_TARGET).exists())
+
 
 class BanksTest(unittest.TestCase):
     """Handwriting banks are pushed after install; problems never fail the install."""

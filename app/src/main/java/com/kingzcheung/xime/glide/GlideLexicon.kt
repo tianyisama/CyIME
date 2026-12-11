@@ -215,24 +215,51 @@ object GlideLexicon {
      */
     fun t9Glide(context: Context, keys: Map<Char, LetterKeyRect>, xs: FloatArray, ys: FloatArray,
         dictionary: Boolean, doublePinyin: DoublePinyinScheme?, alternatives: Int = T9_ALTERNATIVES,
-        before: String = "", left: String? = null): T9GlideResult {
+        before: String = "", left: String? = null, ts: LongArray? = null): T9GlideResult {
         if (dictionary) {
             val decoder = cachedDecoder(if (doublePinyin == null) "t9" else "t9sp", doublePinyin, T9Glide.keyboard(keys),
-                GlideScoringProfile.T9.maxEndpoint, minPath = T9Glide.MIN_PATH,
+                GlideScoringProfile.T9.maxEndpoint,
+                syllables = { T9Glide.syllables(pinyin(context), doublePinyin) },
+                minPath = T9Glide.MIN_PATH,
                 profile = GlideScoringProfile.T9) { t9Codes(context, doublePinyin).index.keys.toList() }
-            val decoded = decoder.decode(xs, ys, limit = maxOf(T9_RANK_POOL, 1 + alternatives.coerceAtLeast(0)))
+            val times = ts?.takeIf { doublePinyin == null && it.size == xs.size }
+            val decoded = decoder.decode(xs, ys, limit = maxOf(T9_RANK_POOL, 1 + alternatives.coerceAtLeast(0)), ts = times)
             if (decoded.isNotEmpty()) {
+                val hasUnlisted = decoded.any { !it.listed }
+                val lm = if (!left.isNullOrEmpty() || hasUnlisted) {
+                    runCatching { ChineseGlideContext.model(context.applicationContext.filesDir) }.getOrNull()
+                } else null
+                val fullScorer = lm?.let { GlideContextScorer(it, left) }
+                val unlistedResolved = HashMap<String, List<Pair<String, String>>>()
+                val expanded = if (!hasUnlisted) decoded else runCatching {
+                    val pieces = t9ShapePieces(context, doublePinyin)
+                    decoded.map { cand ->
+                        if (cand.listed) cand else {
+                            val shape = GlideDecoder.collapseRepeats(cand.word)
+                            val choices = unlistedResolved.getOrPut(shape) {
+                                T9Glide.resolveUnlistedShape(shape, cand.word, pieces, fullScorer)
+                            }
+                            val bestDigits = choices.firstOrNull()?.first ?: cand.word
+                            cand.copy(word = bestDigits)
+                        }
+                    }.distinctBy { it.word }
+                }.getOrElse { decoded }
+                val baseWordsOf = t9WordsOf(context, doublePinyin)
+                val unlistedTextOf = HashMap<String, String>().apply {
+                    unlistedResolved.values.flatten().forEach { (d, w) -> if (w.isNotEmpty()) put(d, w) }
+                }
+                val wordsOf: (String) -> List<String> = { code ->
+                    baseWordsOf(code).ifEmpty { listOfNotNull(unlistedTextOf[code]) }
+                }
                 val reranked = runCatching {
                     // 同一条线上的词形状一样，不一定都进了前几名：补进来一起比。
-                    val pool = (decoded + decoded.flatMap { decoder.sameShape(it) }).distinctBy { it.word }
-                    val line = GlideDecoder.collapseRepeats(decoded.first().word)
-                    val scorer = left?.takeIf { it.isNotEmpty() }?.let { text ->
-                        ChineseGlideContext.model(context.applicationContext.filesDir)?.let { GlideContextScorer(it, text) }
-                    }
+                    val pool = (expanded + expanded.filter { it.listed }.flatMap { decoder.sameShape(it) }).distinctBy { it.word }
+                    val line = GlideDecoder.collapseRepeats(expanded.first().word)
+                    val contextScorer = if (!left.isNullOrEmpty()) fullScorer else null
                     GlideRanking.rerank(pool.sortedWith(compareBy<GlideCandidate> { it.cost }.thenBy { it.word }),
-                        t9WordsOf(context, doublePinyin), scorer, T9GlideMemory.preferred(context.filesDir, line),
+                        wordsOf, contextScorer, T9GlideMemory.preferred(context.filesDir, line),
                         diffShapeMaxGap = GlideScoringProfile.T9.diffShapeMaxGap)
-                }.getOrElse { decoded }.map { it.word }
+                }.getOrElse { expanded }.map { it.word }
                 // 前面已有组合时，同一条线上挑能和它连成词的编码；连不成照旧。
                 val ranked = if (before.isEmpty()) reranked else runCatching {
                     val codes = t9Codes(context, doublePinyin)
@@ -248,17 +275,27 @@ object GlideLexicon {
                     }
                     T9Glide.preferJoint(reranked, before, { codes.shapes[it].orEmpty() }, { codes.index[it] }, syllableDigits)
                 }.getOrElse { reranked }
+                val primaryCode = ranked.first()
+                val primaryShape = GlideDecoder.collapseRepeats(primaryCode)
+                val unlistedSameLineAlts = if (before.isEmpty()) {
+                    unlistedResolved[primaryShape].orEmpty().drop(1).mapNotNull { (_, w) -> w.takeIf { it.isNotEmpty() } }
+                } else emptyList()
                 val words = if (alternatives <= 0) emptyList() else runCatching {
                     val codes = t9Codes(context, doublePinyin)
                     val syllableWords = t9SyllableWords(context, doublePinyin)
-                    T9Glide.alternativesWithSyllable(ranked, before, alternatives, { codes.lines[it].orEmpty() },
-                        { codes.shapes[it].orEmpty() }, t9WordOf(context, doublePinyin)) { syllableWords[it] }.map { it.second }
+                    val wordLookup = t9WordOf(context, doublePinyin)
+                    val combinedLookup: (String) -> String? = { code -> wordLookup(code) ?: unlistedTextOf[code] }
+                    val baseAlts = T9Glide.alternativesWithSyllable(ranked, before, alternatives, { codes.lines[it].orEmpty() },
+                        { codes.shapes[it].orEmpty() }, combinedLookup) { syllableWords[it] }.map { it.second }
+                    val firstWord = combinedLookup(before + primaryCode)
+                    (unlistedSameLineAlts.filter { it != firstWord } + baseAlts).distinct().take(alternatives + 1)
                 }.getOrElse { emptyList() }
-                // 左栏读音用的编码（#582）：和打入的划出来是同一条线的那些，按常用程度。
+                // 左栏读音用的编码（#582）：和打入的划出来是同一条线的那些，按常用程度（含词表外同折线候选如 94338462 / 9438462）。
                 val lineCodes = if (alternatives <= 0) emptyList() else runCatching {
-                    t9Codes(context, doublePinyin).lines[GlideDecoder.collapseRepeats(ranked.first())].orEmpty()
+                    val unlistedCodes = unlistedResolved[primaryShape].orEmpty().map { it.first }
+                    (unlistedCodes + t9Codes(context, doublePinyin).lines[primaryShape].orEmpty()).distinct()
                 }.getOrElse { emptyList() }
-                return T9GlideResult(ranked.first(), words, lineCodes)
+                return T9GlideResult(primaryCode, words, lineCodes, unlistedTextOf[primaryCode])
             }
         }
         return T9GlideResult(T9Glide.turnDigits(xs, ys, keys), emptyList())
@@ -333,19 +370,86 @@ object GlideLexicon {
      */
     const val T9_RANK_POOL = 3
     private const val T9_WORDS_PER_CODE = 4
+    private const val T9_HOMOPHONES_PER_SYLLABLE = 8
+    private const val T9_MAX_SINGLE_PIECES_PER_SHAPE = 12
+    private const val SINGLE_CHAR_DICT_FILE = "rime/pinyin_simp.dict.yaml"
+
+    @Volatile private var singleSyllableHomophones: Map<String, List<String>>? = null
+
+    /** 单音节常用同音字表（按词频降序）：glide_pinyin_words 每个读音只留了第一高频单字（如 ma→吗），补齐常用实词单字（码、马、法、栏等）供词表外复合词打分。 */
+    private fun syllableHomophones(context: Context): Map<String, List<String>> =
+        singleSyllableHomophones ?: synchronized(this) {
+            singleSyllableHomophones ?: runCatching {
+                val weighted = HashMap<String, ArrayList<Pair<Int, String>>>()
+                context.applicationContext.assets.open(SINGLE_CHAR_DICT_FILE).bufferedReader().useLines { lines ->
+                    for (raw in lines) {
+                        if (raw.length <= 3 || raw[1] != '\t') continue
+                        val tab2 = raw.indexOf('\t', 2)
+                        if (tab2 <= 2) continue
+                        val weight = raw.substring(tab2 + 1).trim().toIntOrNull() ?: continue
+                        if (weight < 500) continue
+                        val syl = raw.substring(2, tab2)
+                        weighted.getOrPut(syl) { ArrayList(8) }.add(weight to raw.substring(0, 1))
+                    }
+                }
+                weighted.mapValues { (_, list) ->
+                    list.sortedByDescending { it.first }.map { it.second }.distinct().take(T9_HOMOPHONES_PER_SYLLABLE)
+                }
+            }.getOrDefault(emptyMap()).also { singleSyllableHomophones = it }
+        }
+
+    private val t9ShapePiecesCache = HashMap<Any, Map<String, List<T9Glide.ShapePiece>>>()
+
+    private fun t9ShapePieces(context: Context, doublePinyin: DoublePinyinScheme?): Map<String, List<T9Glide.ShapePiece>> =
+        synchronized(this) {
+            val key: Any = doublePinyin ?: "t9"
+            t9ShapePiecesCache[key] ?: run {
+                val entries = pinyin(context); val words = pinyinWords(context)
+                val homophones = syllableHomophones(context)
+                val logMax = kotlin.math.ln(entries.size + 1.0)
+                val out = HashMap<String, MutableList<T9Glide.ShapePiece>>()
+                if (words.size == entries.size) entries.forEachIndexed { index, syllables ->
+                    val sylDigits = ArrayList<String>(syllables.size)
+                    for (syl in syllables) {
+                        val letters = if (doublePinyin == null) syl else doublePinyin.code(syl) ?: return@forEachIndexed
+                        sylDigits += T9Glide.digits(letters) ?: return@forEachIndexed
+                    }
+                    if (T9Glide.hasPhantomAbsorbedSyllable(sylDigits)) return@forEachIndexed
+                    val code = sylDigits.joinToString("")
+                    val shape = GlideDecoder.collapseRepeats(code)
+                    val list = out.getOrPut(shape) { ArrayList(6) }
+                    val word = words[index]
+                    val prior = kotlin.math.ln(index + 2.0) / logMax
+                    if (list.count { it.word.length > 1 || it.digits == code } < T9_WORDS_PER_CODE && list.none { it.word == word }) {
+                        list += T9Glide.ShapePiece(code, word, prior)
+                    }
+                    if (syllables.size == 1) {
+                        val extraChars = homophones[syllables[0]].orEmpty()
+                        for ((hIdx, ch) in extraChars.withIndex()) {
+                            if (list.size >= T9_MAX_SINGLE_PIECES_PER_SHAPE) break
+                            if (list.none { it.word == ch }) {
+                                list += T9Glide.ShapePiece(code, ch, (prior + 0.02 * (hIdx + 1)).coerceAtMost(1.0))
+                            }
+                        }
+                    }
+                }
+                out.also { t9ShapePiecesCache[key] = it }
+            }
+        }
 
     /**
-     * 九键滑行实时预览：直接按当前轨迹解出首选数字串并查内存词表出词，不占 Rime 引擎队列。
+     * 九键滑行实时预览：直接按当前轨迹解出首选数字串并查内存词表（或词表外分段结果）出词，不占 Rime 引擎队列。
      * 已有组合 [before] 时优先查「前组合 + 这一笔」整词，查不到再退回本笔词。须在后台线程调用。
      */
     fun t9PreviewWord(context: Context, keys: Map<Char, LetterKeyRect>, xs: FloatArray, ys: FloatArray,
-        dictionary: Boolean, doublePinyin: DoublePinyinScheme?, before: String = "", left: String? = null): String? {
+        dictionary: Boolean, doublePinyin: DoublePinyinScheme?, before: String = "", left: String? = null,
+        ts: LongArray? = null): String? {
         if (!dictionary) return null
-        val result = t9Glide(context, keys, xs, ys, true, doublePinyin, alternatives = 0, before = before, left = left)
+        val result = t9Glide(context, keys, xs, ys, true, doublePinyin, alternatives = 0, before = before, left = left, ts = ts)
         val digits = result.digits
         if (digits.isEmpty()) return null
         val wordOf = t9WordOf(context, doublePinyin)
-        return (if (before.isNotEmpty()) wordOf(before + digits) else null) ?: wordOf(digits)
+        return (if (before.isNotEmpty()) wordOf(before + digits) else null) ?: wordOf(digits) ?: result.unlistedPreview
     }
 
     private fun cachedDecoder(kind: String, source: Any?, keyboard: GlideKeyboard,
@@ -369,7 +473,12 @@ object GlideLexicon {
  * 九键滑行一笔的结果：打入的数字串 [digits]，同一笔其后几个编码最常用的词 [alternatives]（可为空），
  * 和划出来是同一条线的编码 [codes]（左栏读音用，见 [T9Glide.lineReadings]）。
  */
-data class T9GlideResult(val digits: String, val alternatives: List<String>, val codes: List<String> = emptyList())
+data class T9GlideResult(
+    val digits: String,
+    val alternatives: List<String>,
+    val codes: List<String> = emptyList(),
+    val unlistedPreview: String? = null,
+)
 
 /** 词的音节连成要划的字母串；同一字母串只留最常用的一次（xi an 与 xian 划法相同，交给 Rime 区分）。 */
 internal fun pinyinCodes(entries: List<List<String>>, doublePinyin: DoublePinyinScheme?): List<String> =

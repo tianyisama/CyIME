@@ -3,8 +3,6 @@
 #ifndef CYIME_T9_SENTENCE_RESCORE_H_
 #define CYIME_T9_SENTENCE_RESCORE_H_
 
-#include <unordered_map>
-
 #include <rime/common.h>
 #include <rime/gear/poet.h>
 
@@ -52,6 +50,15 @@ class Sentence;
 // `left_context` ("\x1e" + committed text, empty = unknown) and `context_weight` (t9/context_weight, 0 = off): the
 // score of a sentence moves that share of the way from its score alone to its score after the committed text.
 // T9InitialsOnly: every letter of `input` is a consonant (no key of it can be a whole syllable of pinyin letters).
+struct T9KvRescoreOptions {
+  string model;
+  double weight = 1.45;
+  double margin = 4.605170185988091;
+  int min_syllables = 5;
+  int max_candidates = 16;
+  bool use_context = false;
+};
+
 bool T9InitialsOnly(const string& input);
 
 void T9RescoreSentences(const T9ScriptQuery& q, const T9NgramModel* ngram, bool ngram_sentence_start,
@@ -65,7 +72,7 @@ void T9RescoreSentences(const T9ScriptQuery& q, const T9NgramModel* ngram, bool 
                         const deque<an<Sentence>>* built = nullptr, double built_rime_weight = 0.0,
                         bool* stray_decided = nullptr, const vector<int>* built_fuzzy = nullptr,
                         double fuzzy_penalty = 0.0, const string& left_context = string(),
-                        double context_weight = 0.0);
+                        double context_weight = 0.0, const T9KvRescoreOptions* kv_opts = nullptr);
 
 // 14-key: a whole-input word read through the initial of the final merged key (都是 for DOUA, the A key read
 // as s) normally follows the sentence of the typed letters (都啊). With the word model it goes first when its
@@ -73,21 +80,6 @@ void T9RescoreSentences(const T9ScriptQuery& q, const T9NgramModel* ngram, bool 
 // the sentence follows it. `word` is the best such whole-input word.
 void T9PreferMergedTailWord(const T9ScriptQuery& q, const T9NgramModel* ngram, double margin,
                             const an<DictEntry>& word, deque<an<Sentence>>* sentences);
-
-// Grammar rules (grammar-eval-1207, HSK 18 再 / 167 又 / 17 在): where a modal or sequence word asks for the adverb,
-// the first sentence's 在 is proposed as 再 and its 有 as 又; where a place or a frame follows, its 再 as 在. The
-// changed sentence goes first, the old one second, when its word-model score plus the rule's bonus beats the old one's
-// (t9/grammar_zai_bonus, t9/grammar_you_bonus, t9/grammar_zai_place_bonus; ln units, 0 = off). A sentence starting
-// with the word 爱/娃/瓦/阿 is likewise weighed against the interjection 哎/哇/哇/啊 (HSK 27/267 叹词;
-// t9/grammar_interjection_bonus).
-// A one-character word 那/拿/吧/爸/八 before a disposal verb (那酒店的地址给我一下吧) is weighed against 把 where the
-// typed keys also spell ba (HSK 把字句; t9/grammar_ba_bonus; 14 keys share 把 with 那 and 拿), and a sentence that
-// starts with the word 年/边/编/念 against 便 where they spell bian (HSK 395; t9/grammar_bian_bonus). `syllable_ids`
-// gives the ids of ba and bian.
-void T9PreferGrammarVariant(const T9ScriptQuery& q, const T9NgramModel* ngram, double zai_bonus, double you_bonus,
-                            double zai_place_bonus, double interjection_bonus, double ba_bonus,
-                            double bian_bonus, const std::unordered_map<string, SyllableId>* syllable_ids,
-                            deque<an<Sentence>>* sentences);
 
 }  // namespace rime
 

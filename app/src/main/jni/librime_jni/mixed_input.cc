@@ -1183,6 +1183,23 @@ class MixedOrder : public Filter {
     if (covers && learned_chinese && !explicit_english && place == 0) place = 1;
     if (!mixed->completion() && mixed->explicit_word() && genuine && genuine->type() == "sentence" &&
         first->text() != mixed->text()) place = 0;
+    if (place == 0 && covers && !corrected) {
+      const bool explicit_aux = !engine_->context()->get_property("cyime_aux").empty();
+      bool direct_aux_char = false;
+      if (!explicit_aux && !engine_->context()->get_property("cyime_aux_auto").empty() &&
+          first->end() - first->start() >= 3) {
+        const std::string_view all_input = engine_->context()->input();
+        const auto seg_raw = mixed->end() <= all_input.size()
+                                 ? all_input.substr(mixed->start(), mixed->end() - mixed->start())
+                                 : std::string_view();
+        if (seg_raw.find_first_of("ABCDEFGHIJKLMNOPQRSTUVWXYZ") == std::string_view::npos) {
+          size_t codepoints = 0;
+          for (unsigned char b : first->text()) codepoints += (b & 0xC0) != 0x80;
+          direct_aux_char = codepoints == 1;
+        }
+      }
+      if (explicit_aux || direct_aux_char) place = 1;
+    }
     if (place >= 0) head.insert(head.begin() + std::min<size_t>(place, head.size()), mixed);
     return Rejoin(head, translation);
   }

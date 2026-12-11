@@ -280,7 +280,8 @@ struct T9JointCache {
   hash_set<string> blacklist;
   using Options = std::tuple<size_t, size_t, size_t, size_t, size_t,
                             double, double, double, string, bool, bool, bool,
-                            const void*, double, bool, double, bool, double, double, double>;
+                            const void*, double, bool, double, bool, double, double, double,
+                            double, int, int, bool, bool>;
   Options options;
 };
 
@@ -329,7 +330,12 @@ bool T9DecodeJoint(const T9ScriptQuery& q, const T9ScriptOptions& o, bool (*is_n
   const string cache_context = preceding + '\x1f' + o.t9_left_context_ +
       (q.enable_correction ? '\x1f' + o.t9_neighbors_ : string());
   T9JointCache* cache = nullptr;
-  const bool kv = T9UsesKvScorer(o.t9_sentence_model_);
+  const bool kv = o.t9_joint_ && T9UsesKvScorer(o.t9_sentence_model_) &&
+                  T9SentenceModelAvailable(o.t9_sentence_model_);
+  const size_t max_kv_cands = static_cast<size_t>(std::max(2, std::min(32, o.t9_sentence_max_candidates_)));
+  const size_t effective_result_budget = (kv && !single_t9_key && total >= 8)
+      ? std::max(o.t9_result_budget_, max_kv_cands)
+      : o.t9_result_budget_;
   // Rebuild native objects with this query's syllabifier/spans. Neither Menu
   // indices nor mutable Phrase entries from a previous query are reused.
   auto restore = [&](const vector<T9Path>& paths) {
@@ -337,34 +343,52 @@ bool T9DecodeJoint(const T9ScriptQuery& q, const T9ScriptOptions& o, bool (*is_n
     vector<size_t> indices;
     if (kv) {
       if (!paths.empty() && paths.front().kv_eligible) {
-        for (size_t i = 0; i < paths.size() && indices.size() < 12; ++i) {
+        for (size_t i = 0; i < paths.size() && indices.size() < max_kv_cands; ++i) {
           if (!paths[i].kv_eligible) continue;
           indices.push_back(i);
           texts.push_back(paths[i].sentence.text());
         }
-        if (texts.size() < 2) texts.clear();
+        if (texts.size() < 2) { texts.clear(); indices.clear(); }
       }
-    } else if (!o.t9_sentence_model_.empty()) {
+    } else if (o.t9_joint_ && !o.t9_sentence_model_.empty()) {
       for (const auto& path : paths) texts.push_back(preceding + path.sentence.text());
     }
     vector<double> neural;
-    const bool ready = T9RequestSentenceScores(o.t9_sentence_model_, texts, &neural);
+    const string kv_ctx = (kv && o.t9_sentence_use_context_)
+        ? (!o.t9_left_context_.empty() ? o.t9_left_context_ : preceding)
+        : string();
+    const bool ready = o.t9_joint_ && T9RequestSentenceScores(o.t9_sentence_model_, kv_ctx, texts, &neural);
     const bool apply = T9RefiningSentences() && ready && !texts.empty() && neural.size() == texts.size() &&
-        std::all_of(neural.begin(), neural.end(), [](double n) { return std::isfinite(n); });
+        (!kv ? std::all_of(neural.begin(), neural.end(), [](double n) { return std::isfinite(n); })
+             : std::isfinite(neural[0]));
     vector<std::pair<size_t, double>> order;
     for (size_t i = 0; i < paths.size(); ++i)
       order.emplace_back(i, paths[i].sentence.entry().weight + (apply && !kv ? o.t9_sentence_weight_ * neural[i] : 0));
     if (apply && kv) {
-      // On pause, only promote a clear winner (100:1 combined odds over
-      // the current first choice). Keep the other candidates in order.
-      size_t winner = 0;
-      double margin = std::log(100.0);
+      size_t winner_j = 0;
+      double best_gain = o.t9_sentence_margin_;
       for (size_t j = 1; j < indices.size(); ++j) {
+        if (!std::isfinite(neural[j])) continue;
         const double gain = order[indices[j]].second - order[0].second +
                             o.t9_sentence_weight_ * (neural[j] - neural[0]);
-        if (gain > margin) { margin = gain; winner = indices[j]; }
+        if (gain > best_gain) { best_gain = gain; winner_j = j; }
       }
-      if (winner) order[winner].second = order[0].second + 1e-6;
+      const double top_anchor = order[0].second;
+      if (winner_j > 0) order[indices[winner_j]].second = top_anchor + 1e-3;
+      if (o.t9_sentence_reorder_all_ && indices.size() > 2) {
+        // Order remaining kv-eligible sentence candidates by combined (dec + w * kv) strictly below top_anchor
+        vector<std::pair<double, size_t>> rest;
+        for (size_t j = 0; j < indices.size(); ++j) {
+          if (j == winner_j || !std::isfinite(neural[j])) continue;
+          const double comb = paths[indices[j]].sentence.entry().weight + o.t9_sentence_weight_ * neural[j];
+          // Give incumbent #0 a slight stability tie-breaker if displaced, or keep it top if winner_j==0
+          rest.emplace_back(comb + (j == 0 ? 0.25 : 0.0), indices[j]);
+        }
+        std::stable_sort(rest.begin(), rest.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+        for (size_t r = 0; r < rest.size(); ++r) {
+          order[rest[r].second].second = top_anchor - 1e-3 * static_cast<double>(r + 1);
+        }
+      }
     }
     std::sort(order.begin(), order.end(), [&](const auto& a, const auto& b) {
       if (a.second != b.second) return a.second > b.second;
@@ -481,7 +505,8 @@ bool T9DecodeJoint(const T9ScriptQuery& q, const T9ScriptOptions& o, bool (*is_n
         q.translator->enable_word_completion(), q.translator->complete_short_prefix(),
         o.t9_ngram_.get(), o.t9_ngram_user_weight_, o.t9_ngram_sentence_start_, o.t9_ngram_eos_weight_,
         o.t9_ngram_merge_segmentations_, o.t9_ngram_dictionary_prior_, o.t9_ngram_user_input_weight_,
-        o.t9_whole_word_weight_margin_};
+        o.t9_whole_word_weight_margin_, o.t9_sentence_margin_, o.t9_sentence_min_syllables_,
+        o.t9_sentence_max_candidates_, o.t9_sentence_reorder_all_, o.t9_sentence_use_context_};
     if (cache->dict_checksum != prism->dict_file_checksum() ||
         cache->schema_checksum != prism->schema_file_checksum() ||
         cache->user_revision != revision || cache->user_tick != tick ||
@@ -1400,11 +1425,11 @@ bool T9DecodeJoint(const T9ScriptQuery& q, const T9ScriptOptions& o, bool (*is_n
     size_t typed = 0, slips = 0;
     for (auto& ranked : final) {
       auto& count = ranked.second->corrected ? slips : typed;
-      if (count < (ranked.second->corrected ? kCorrectedSentences : o.t9_result_budget_)) { ++count; kept.push_back(std::move(ranked)); }
+      if (count < (ranked.second->corrected ? kCorrectedSentences : effective_result_budget)) { ++count; kept.push_back(std::move(ranked)); }
     }
     final.swap(kept);
-  } else if (final.size() > o.t9_result_budget_) {
-    final.resize(o.t9_result_budget_);
+  } else if (final.size() > effective_result_budget) {
+    final.resize(effective_result_budget);
   }
   // CyIME (2026-11-26): a learned phrase that reads all the keys and is no word of the model (a sentence committed
   // before: 石棉肺的吗) leads by its user weight, and with one sentence shown (t9/display_sentences) the sentence the
@@ -1468,14 +1493,17 @@ bool T9DecodeJoint(const T9ScriptQuery& q, const T9ScriptOptions& o, bool (*is_n
                            (0.5 + std::atan(rank / 10.0) / 3.141592653589793));
     // The experimental KV scorer only sees complete, unlearned numeric
     // readings. Cache this with the path so an idle refresh has the same set.
+    const size_t min_kv_syl = static_cast<size_t>(std::max(4, o.t9_sentence_min_syllables_));
     const bool kv_eligible = kv && o.t9_joint_ && !displaced_line && !learned_whole.count(total) &&
         total == input.size() && is_numeric_input(input) && !line->corrected &&
-        line->matched_length + 1e-9 >= total && line->code.size() >= 10 && line->code.size() <= 24 &&
+        line->matched_length + 1e-9 >= total &&
+        line->code.size() >= min_kv_syl && line->code.size() <= 36 &&
+        (line->code.size() >= 5 || components.size() >= 2) &&
         !std::any_of(components.begin(), components.end(), [](const auto& part) {
           return part->entry->commit_count > 0 || part->entry->IsPredictiveMatch();
         });
     paths.push_back({*sentence, line->prior, coverage, line.get() == displaced_line, kv_eligible});
-    if (paths.size() >= o.t9_result_budget_) break;
+    if (paths.size() >= effective_result_budget) break;
   }
   restore(paths);
   if (cache) {
