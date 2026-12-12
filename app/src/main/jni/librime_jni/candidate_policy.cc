@@ -120,9 +120,9 @@ bool SameLastWord(const an<Phrase>& phrase, const an<Phrase>& best) {
          a->word_lengths().back() == b->word_lengths().back();
 }
 
-// Joining words saves one grammar penalty even if the replacement changes a
-// homophone outside the mistyped syllable. Neither an eager setting nor a tap
-// near the edge of one key is evidence for rewriting that other syllable.
+// Joining words saves a grammar penalty even if it changes a homophone in
+// the fully spelled prefix. A slip can legitimately change the reading of
+// following syllables (e.g. 所得 → 做的), so protect only the preceding ones.
 // The native score already charges 1:100 for one slip, so only the rest
 // of the word-boundary advantage needs to be covered.
 double RecompositionFloor(const an<Sentence>& typed, const an<Sentence>& fixed) {
@@ -131,7 +131,8 @@ double RecompositionFloor(const an<Sentence>& typed, const an<Sentence>& fixed) 
   const auto a = HanCharacters(typed->text()), b = HanCharacters(fixed->text());
   if (a.size() != typed->code().size() || b.size() != a.size()) return 0;
   for (size_t i = 0; i < a.size(); ++i) {
-    if (typed->code()[i] == fixed->code()[i] && a[i] != b[i])
+    if (typed->code()[i] != fixed->code()[i]) break;
+    if (a[i] != b[i])
       return -Grammar::Evaluate({}, {}, 0, false, nullptr) - std::log(100.0);
   }
   return 0;
