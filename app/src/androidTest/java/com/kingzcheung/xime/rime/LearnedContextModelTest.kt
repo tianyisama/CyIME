@@ -64,7 +64,8 @@ class LearnedContextModelTest {
                 """.trimIndent())
                 File(root, "$id.dict.yaml").writeText("---\nname: $id\nversion: '1'\nsort: by_weight\n...\n" +
                     "这时候\tzhe shi hou\t1000000\n早上好\tzao shang hao\t100\n" +
-                    "植物园\tzhi wu yuan\t100000\n这玩意\tzhe wan yi\t100\n")
+                    "植物园\tzhi wu yuan\t100000\n这玩意\tzhe wan yi\t100\n" +
+                    "苗\tmiao\t100000\n妙\tmiao\t90000\n秒\tmiao\t80000\n描\tmiao\t70000\n喵\tmiao\t100\n")
                 assertTrue(engine.deploySchema(id))
                 assertTrue(engine.ensureSession())
                 assertTrue(engine.switchSchema(id))
@@ -86,6 +87,16 @@ class LearnedContextModelTest {
                 }
                 assertEquals(model, "早上好", type("zshh").candidates.first().text)
                 assertEquals(model, "这玩意", type("zwy", "话说").candidates.first().text)
+                repeat(4) {
+                    val row = type("miao").candidates.indexOfFirst { it.text == "喵" }
+                    assertTrue(row >= 0 && engine.selectCandidateByGlobalIndex(row))
+                    assertEquals("喵", engine.getProcessResult(true).committedText)
+                }
+                assertEquals(model, "喵", type("miao").candidates.first().text)
+                for (code in listOf("m", "miao")) {
+                    val top = type(code, "早上好").candidates.take(3).map { it.text }
+                    assertTrue("$model $code: $top", "喵" in top)
+                }
             }
         } finally {
             engine.clearQueuedComposition()

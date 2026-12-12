@@ -30,6 +30,7 @@ struct Request {
   std::vector<std::string> words;
   std::vector<size_t> slots;
   std::vector<double> learned_bonus;
+  size_t learned_slot = std::string::npos;
   size_t head_size = 0;
 };
 struct Pending {
@@ -192,6 +193,8 @@ bool CaptureContextRanking(rime::Context* ctx, const std::string& schema) {
   request.signature = Signature(head);
   const auto correction = first ? first->correction_marks() : "";
   const auto code = pins::ActiveCode(ctx);
+  // Optional explicit continuation signal from the native menu. Absent on stock schemas.
+  const auto choices = segment.start == 0 ? ctx->get_property("cyime_context_choices") : std::string();
   for (size_t i = 0; use_model && first && i < head.size(); ++i) {
     const auto phrase = ChinesePhrase(head[i]);
     // A table's single English lookup code is not a Chinese syllable. Character-normalized
@@ -203,6 +206,15 @@ bool CaptureContextRanking(rime::Context* ctx, const std::string& schema) {
     // Without surrounding text the native first learned reading already reflects actual
     // choices and recency. Keep that slot; an available context can still change the reading.
     if (request.prefix.empty() && phrase == first && phrase->entry().commit_count > 0) continue;
+    // The native filter already found the matching reading. Keep it in its displayed slot
+    // across async scoring, including when a manual pin occupies the first position.
+    if (request.slots.empty() && !choices.empty() && !phrase->fuzzy_spelling() &&
+        correction.find('=') == std::string::npos &&
+        choices.find("\n" + head[i]->text() + "\n") != std::string::npos) continue;
+    if (!request.prefix.empty() && i < 3 && request.learned_slot == std::string::npos &&
+        phrase->entry().commit_count >= 2 && !phrase->fuzzy_spelling() &&
+        correction.find('=') == std::string::npos && phrase->is_exact_match())
+      request.learned_slot = request.slots.size();
     request.slots.push_back(i);
     request.words.push_back(head[i]->text());
     const double commits = std::max(0, phrase->entry().commit_count);
@@ -244,6 +256,14 @@ bool ApplyContextRanking(rime::Context* ctx, const std::string& schema) {
   std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) {
     return scores[a] + request.learned_bonus[a] > scores[b] + request.learned_bonus[b];
   });
+  // A familiar word may lose first place to a better contextual reading, but should not
+  // disappear several pages down. Only reserve one of the model's own movable slots.
+  if (request.learned_slot != std::string::npos) {
+    const auto found = std::find(order.begin(), order.end(), request.learned_slot);
+    const size_t keep = std::max<size_t>(1, request.learned_slot);
+    if (found != order.end() && static_cast<size_t>(found - order.begin()) > keep)
+      std::rotate(order.begin() + keep, found, found + 1);
+  }
   const auto original = head;
   for (size_t i = 0; i < supported.size(); ++i) head[request.slots[supported[i]]] = original[request.slots[order[i]]];
   const bool changed = head != original;
