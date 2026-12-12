@@ -1,12 +1,62 @@
 package com.kingzcheung.xime.rime
 
 import androidx.test.platform.app.InstrumentationRegistry
+import com.kingzcheung.xime.keyboard.LetterKeyRect
+import com.kingzcheung.xime.keyboard.encodeLetterNeighbors
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
 import java.io.File
 
 class LearnedInitialsIntegrationTest {
+    @Test fun neighborCorrectionDoesNotChargeTypedInitialsAsTypos() = runBlocking {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext
+        assertTrue(RimeConfigHelper.prepareEngine(app))
+        val engine = RimeEngine.getInstance()
+        assertTrue(engine.ensureSession())
+        val previous = engine.getCurrentSchema()
+        val ascii = engine.isAsciiMode()
+        val backup = File(app.cacheDir, "initials-before.userdb.txt")
+        val neighbors = encodeLetterNeighbors(listOf("qwertyuiop", "asdfghjkl", "zxcvbnm").flatMapIndexed { row, keys ->
+            keys.mapIndexed { col, key -> key to LetterKeyRect(col * 40f + row * 10f, row * 60f, 40f, 60f) }
+        }.toMap())
+        assertTrue(engine.switchSchema("rime_ice"))
+        var saved = false
+        try {
+            saved = engine.exportUserDict(backup.absolutePath)
+            assertTrue(saved)
+            engine.setOption("ascii_mode", false)
+            fun type(code: String, geometry: String): Array<Array<String>> {
+                engine.clearQueuedComposition()
+                engine.setNeighborMap(geometry)
+                code.forEach { engine.processQueuedLetterKeyAndGetResult(it.code, 0, "") }
+                return engine.inspectCandidates(500)
+            }
+            for ((word, full, short) in listOf(Triple("晚上好", "wanshanghao", "wsh"),
+                    Triple("早上好", "zaoshanghao", "zsh"), Triple("小时候", "xiaoshihou", "xsh"))) {
+                val index = type(full, neighbors).indexOfFirst { it[0] == word }
+                assertTrue(index >= 0 && engine.selectCandidateByGlobalIndex(index))
+                assertEquals(word, engine.getProcessResult(true).committedText)
+                for (code in listOf(short, short.dropLast(1) + "hh")) {
+                    val plain = type(code, "").first { it[0] == word }
+                    val corrected = type(code, neighbors).first { it[0] == word }
+                    assertEquals(code, "user_phrase", corrected[2])
+                    assertEquals(code, plain[8], corrected[8]) // same syllables
+                    assertEquals(code, plain[7], corrected[7]) // no extra correction penalty
+                }
+            }
+            assertTrue(type("nihso", neighbors).any { it[0] == "你好" })
+            assertFalse(type("nihso", "").any { it[0] == "你好" })
+        } finally {
+            engine.clearQueuedComposition()
+            engine.processKeyAndGetResult(0xff1b, 0)
+            engine.setNeighborMap("")
+            if (saved) assertTrue(engine.restoreUserDict(backup.absolutePath) >= 0)
+            if (previous.isNotEmpty()) engine.switchSchema(previous)
+            engine.setOption("ascii_mode", ascii)
+        }
+    }
+
     @Test fun learnedWordsAreFoundAcrossAmbiguousInitialsAndStayAheadOfAutomaticMixedInput() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         assertTrue(RimeConfigHelper.prepareEngine(context))
