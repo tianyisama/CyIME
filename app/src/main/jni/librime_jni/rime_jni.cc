@@ -1325,7 +1325,7 @@ public:
     }
 
     // Whether the current schema's translator dictionary has this text (its reverse lookup table).
-    bool inSystemDictionary(const std::string& text) {
+    bool inSystemDictionary(const std::string& text, std::string* readings = nullptr) {
         char schema_id[256] = {0};
         if (!rime || !session_id_ || !rime->get_current_schema(session_id_, schema_id, sizeof(schema_id))) return false;
         if (system_dict_schema_ != schema_id) {
@@ -1344,7 +1344,7 @@ public:
             }
         }
         std::string code;
-        return system_dict_ && system_dict_->ReverseLookup(text, &code);
+        return system_dict_ && system_dict_->ReverseLookup(text, readings ? readings : &code);
     }
     std::string system_dict_schema_;
     std::unique_ptr<rime::ReverseLookupDictionary> system_dict_;
@@ -2335,6 +2335,13 @@ public:
 
     void setContextChoices(const std::string& choices) {
         if (!rime || !session_id_) return;
+        // The bundled full-pinyin dictionary knows all the readings of a single character.
+        // No hint for other schemes, missing entries or multiple competing continuations.
+        std::string readings;
+        if (choices.size() > 2 && choices.find('\n', 1) == choices.size() - 1 &&
+            getCurrentSchema() == "rime_ice")
+            inSystemDictionary(choices.substr(1, choices.size() - 2), &readings);
+        rime->set_property(session_id_, "cyime_context_readings", readings.c_str());
         rime->set_property(session_id_, "cyime_context_choices", choices.c_str());
     }
 

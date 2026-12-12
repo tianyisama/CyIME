@@ -298,6 +298,12 @@ class PinFilter : public Filter {
         ctx->get_property("cyime_aux").empty()) {
       choices_ = ctx->get_property("cyime_context_choices");
       length_ = input.size();
+      if (!choices_.empty() && input.front() >= 'a' && input.front() <= 'z') {
+        const auto readings = ctx->get_property("cyime_context_readings");
+        if (!readings.empty() && readings.front() != input.front() &&
+            readings.find(std::string(" ") + input.front()) == std::string::npos)
+          choices_.clear();
+      }
     }
     return true;
   }

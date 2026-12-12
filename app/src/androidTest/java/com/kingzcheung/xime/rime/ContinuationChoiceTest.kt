@@ -38,6 +38,9 @@ class ContinuationChoiceTest {
             repeat(3) { AssociationManager.recordSelection("机房", "宕") }
             assertEquals("宕", menu("机房", "d").first())
             assertEquals("宕", menu("机房", "dang").first())
+            repeat(3) { AssociationManager.recordSelection("下一", "行") }
+            assertEquals("行", menu("下一", "hang").first())
+            assertEquals("行", menu("下一", "xing").first())
             assertEquals(other, menu("晚上好", "m"))
             assertEquals(wrong, menu("早上好", "ma"))
             assertFalse(menu("早上好。", "m").first() == "喵")
