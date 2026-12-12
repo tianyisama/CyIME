@@ -2,6 +2,7 @@ package com.kingzcheung.xime.association
 
 import android.content.Context
 import android.util.Log
+import com.kingzcheung.xime.settings.SettingsPreferences
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -99,6 +100,10 @@ class NgramFusionEngine(private val context: Context, private val userNgramCache
     }
 
     fun recordSelection(context: String, text: String) = userNgramCache.recordSelection(context, text)
+
+    internal fun compositionChoices(prefix: String, repeatedOnly: Boolean): List<AssociationPreference> =
+        if (SettingsPreferences.isSmartPredictionEnabled(context)) userNgramCache.compositionChoices(prefix, repeatedOnly)
+        else emptyList()
 
     private fun knownWord(word: String): Boolean = learningLexicon.knows(word)
     

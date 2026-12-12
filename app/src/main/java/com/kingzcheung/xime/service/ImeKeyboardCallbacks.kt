@@ -28,6 +28,16 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+/** First-key speculation and the actual key must use the same editor and privacy checks. */
+internal fun XimeInputMethodService.readCompositionContext(): String? {
+    if (candidateState.value.inputText.isNotEmpty() || t9PartialSegments.isNotEmpty() ||
+        isSecretEditor() || uiState.value.inputTarget.isInternal ||
+        com.kingzcheung.xime.settings.IncognitoState.active ||
+        (currentInputEditorInfo?.imeOptions ?: 0) and android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING != 0)
+        return null
+    return runCatching { currentInputConnection?.getTextBeforeCursor(24, 0)?.toString() }.getOrNull()
+}
+
 /** Keeps sub-dp motion until the next whole offset, without accumulating debt at an edge. */
 internal class FloatingDragAxis {
     private var remainder = 0f
@@ -440,12 +450,7 @@ internal fun rememberImeKeyboardCallbacks(
                 },
             ),
             t9 = T9Callbacks(
-                t9LeftContext = {
-                    if (service.candidateState.value.inputText.isNotEmpty() || service.t9PartialSegments.isNotEmpty() ||
-                        service.isSecretEditor() || (service.currentInputEditorInfo?.imeOptions ?: 0) and
-                            android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING != 0) null
-                    else runCatching { service.currentInputConnection?.getTextBeforeCursor(16, 0)?.toString() }.getOrNull()
-                },
+                t9LeftContext = service::readCompositionContext,
                 onT9ConsumeAuxDelete = service.keyRouter::consumeAuxDelete,
                 onT9UnconsumedDelete = service.keyRouter::processDeleteKey,
                 onT9CommitIdleOne = {

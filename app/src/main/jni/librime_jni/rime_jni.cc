@@ -2333,6 +2333,11 @@ public:
         if (std::string(existing) != value) rime->set_property(session_id_, "cyime_neighbors", value);
     }
 
+    void setContextChoices(const std::string& choices) {
+        if (!rime || !session_id_) return;
+        rime->set_property(session_id_, "cyime_context_choices", choices.c_str());
+    }
+
     // 组词前已上屏的文字（"\x1e" + 文字），九键词组模型用作第一个词的上文；空串表示未知。
     void setT9LeftContext(const std::string& value) {
         if (!rime || !session_id_) return;
@@ -4121,6 +4126,11 @@ Java_com_kingzcheung_xime_rime_RimeEngine_nativeSetNeighborMap(JNIEnv* env, jobj
     if (!encoded) return;
     Rime::Instance().setNeighborMap(encoded);
     env->ReleaseStringUTFChars(value, encoded);
+}
+
+JNIEXPORT void JNICALL
+Java_com_kingzcheung_xime_rime_RimeEngine_nativeSetContextChoices(JNIEnv* env, jobject, jstring choices) {
+    Rime::Instance().setContextChoices(choices ? CandidateUtf8(env, choices) : std::string());
 }
 
 // 组词前已上屏的文字；null 表示未知（不提供上文）。

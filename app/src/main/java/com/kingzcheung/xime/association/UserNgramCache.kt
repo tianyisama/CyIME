@@ -135,6 +135,9 @@ class UserNgramCache(context: Context) {
 
     fun selectedCandidates(context: String): List<AssociationPreference> = synchronized(stateLock) { selections.predict(context) }
 
+    internal fun compositionChoices(context: String, repeatedOnly: Boolean) =
+        synchronized(stateLock) { selections.forComposition(context, repeatedOnly) }
+
     /** 打字学到的、上文最后一个词后面接过的词（各自占比）和这个词后面一共接过几次，见 [TypedPhraseTable.predict]。 */
     fun phraseCandidates(context: String, topK: Int = 10): TypedPhraseTable.Prediction =
         synchronized(stateLock) { phrases.predict(context, topK) }

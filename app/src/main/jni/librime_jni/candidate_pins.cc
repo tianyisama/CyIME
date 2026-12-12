@@ -14,6 +14,8 @@
 #include <rime/context.h>
 #include <rime/engine.h>
 #include <rime/filter.h>
+#include <rime/gear/translator_commons.h>
+#include <rime/language.h>
 #include <rime/menu.h>
 #include <rime/registry.h>
 #include <rime/segmentation.h>
@@ -232,18 +234,71 @@ class EmojiLimitTranslation : public Translation {
   an<Candidate> current_;
 };
 
-// Appended by the engine after every schema's own filters (engine.cc): the emoji limit for every menu, then the pins
-// of the code when it has any.
+// Move only an existing, uncorrected reading. Keep its native object and the lazy tail so
+// selecting a promoted word still consumes the original code and updates its user dictionary.
+an<Translation> PreferContinuation(an<Translation> source, const std::string& choices, size_t length) {
+  CandidateList head;
+  size_t best = std::string::npos, chosen = 0;
+  // Single initials have hundreds of readings. Other keys keep the normal short menu budget.
+  const size_t limit = length == 1 ? 256 : length <= 6 ? 64 : 24;
+  while (!source->exhausted() && head.size() < limit) {
+    auto candidate = source->Peek();
+    source->Next();
+    if (!candidate) continue;
+    head.push_back(candidate);
+    if (candidate->start() != 0 || candidate->end() != length) continue;
+    const auto rank = choices.find("\n" + candidate->text() + "\n");
+    if (rank >= best) continue;
+    auto phrase = As<Phrase>(Candidate::GetGenuineCandidate(candidate));
+    if (!phrase || !phrase->is_exact_match() || phrase->fuzzy_spelling() ||
+        phrase->correction_marks().find('=') != std::string::npos ||
+        candidate->type() == "cyime_omission" || candidate->type() == "cyime_spelling_edit") continue;
+    best = rank;
+    chosen = head.size() - 1;
+    if (rank == 0) break;
+  }
+  if (chosen > 0) {
+    auto preferred = As<Phrase>(Candidate::GetGenuineCandidate(head[chosen]));
+    size_t slot = chosen;
+    for (size_t i = chosen; i-- > 0;) {
+      const auto& text = head[i]->text();
+      if (head[i]->start() != 0 || head[i]->end() != length || text.empty() ||
+          std::any_of(text.begin(), text.end(), [](unsigned char c) { return c < 0x80; }) ||
+          emoji_limit::IsEmoji(text)) continue;
+      auto phrase = As<Phrase>(Candidate::GetGenuineCandidate(head[i]));
+      if (!Language::intelligible(phrase, preferred) || phrase->code().size() != preferred->code().size() ||
+          phrase->fuzzy_spelling() || phrase->correction_marks().find('=') != std::string::npos) continue;
+      std::swap(head[i], head[slot]);
+      slot = i;
+    }
+  }
+  auto front = New<FifoTranslation>();
+  for (const auto& candidate : head) front->Append(candidate);
+  if (source->exhausted()) return front;
+  return front + source;
+}
+
+// Applied after schema filters. Manual pins always have the last word.
 class PinFilter : public Filter {
  public:
   explicit PinFilter(const Ticket& ticket) : Filter(ticket) {}
   // The engine applies a filter right after asking whether it applies to the segment.
   bool AppliesToSegment(Segment* segment) override {
     pinned_.clear();
+    choices_.clear();
     if (!engine_ || !segment || !engine_->context()) return false;
-    const auto& input = engine_->context()->composition().input();
+    auto* ctx = engine_->context();
+    const auto& input = ctx->composition().input();
     if (segment->end > segment->start && segment->end <= input.size())
       pinned_ = PinsOf(NormalizeCode(input.substr(segment->start, segment->end - segment->start)));
+    if (segment->start == 0 && segment->end == input.size() && segment->HasTag("abc") &&
+        !input.empty() && input.size() <= kMaxCode && ctx->caret_pos() == input.size() &&
+        input.find_first_not_of("abcdefghijklmnopqrstuvwxyz'23456789") == std::string::npos &&
+        !ctx->get_option("ascii_mode") && !ctx->get_option("_cyime_incognito") &&
+        ctx->get_property("cyime_aux").empty()) {
+      choices_ = ctx->get_property("cyime_context_choices");
+      length_ = input.size();
+    }
     return true;
   }
   an<Translation> Apply(an<Translation> translation, CandidateList*) override {
@@ -255,12 +310,15 @@ class PinFilter : public Filter {
       pinned_emoji = pinned_emoji || emoji_limit::IsEmoji(pin.text);
     }
     translation = New<EmojiLimitTranslation>(translation, std::move(texts), pinned_emoji);
+    if (!choices_.empty()) translation = PreferContinuation(translation, choices_, length_);
     if (pinned_.empty()) return translation;
     return New<PinTranslation>(translation, pinned_);
   }
 
  private:
   std::vector<detail::Placed> pinned_;
+  std::string choices_;
+  size_t length_ = 0;
 };
 
 // Adds, moves (place changed) or removes the pin of `text` for `code` and saves. `place` -1 removes.

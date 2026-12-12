@@ -73,6 +73,62 @@ class AssociationPreferenceTest {
         assertFalse(preferences.record("早上好", "？"))
     }
 
+    @Test fun compositionRequiresRepeatedPicksAndRespectsBoundariesAndNewChoices() {
+        val prefs = AssociationPreferences()
+        fun choices(prefix: String) = prefs.forComposition(prefix, true).map { it.text }
+        prefs.record("早上好", "喵")
+        assertTrue(choices("早上好").isEmpty())
+        repeat(7) { prefs.record("早上好", "喵") }
+        assertEquals(listOf("喵"), choices("大家早上好"))
+        assertEquals(listOf("喵"), choices("昨天，早上好"))
+        assertTrue(choices("早上好，").isEmpty())
+        assertTrue(choices("晚上好").isEmpty())
+        repeat(4) { prefs.record("好", "吗") }
+        assertEquals(listOf("吗"), choices("好"))
+        assertTrue(choices("晚上好").isEmpty())
+        repeat(3) { prefs.record("早上好", "呀") }
+        assertEquals("呀", choices("早上好").first())
+        repeat(3) { prefs.record("早上好", "hello") }
+        assertFalse("hello" in choices("早上好"))
+    }
+
+    @Test fun nativePicksSharePreferencesWithoutLearningDraftsOrDuplicateObservations() = runBlocking {
+        AssociationManager.release()
+        AssociationManager.importLearningData(app, PersonalLearningData(), false)
+        assertTrue(AssociationManager.initialize(app))
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val prediction = PredictionManager(app, scope, {})
+            fun type(text: String, before: String) {
+                prediction.committedToEditor(text, before + text)
+                prediction.recordInput(text)
+                prediction.recordPinyinSelection(text)
+            }
+            repeat(3) {
+                prediction.clearCommittedText()
+                type("小猫", "别的应用粘贴的")
+                type("叫", "别的应用粘贴的小猫")
+            }
+            val rows = AssociationManager.learningData(app).selections
+            assertEquals(listOf(AssociationPreference("小猫", "叫", 2.3125f)), rows)
+            assertEquals("叫", AssociationManager.compositionChoices("小猫").first().text)
+            repeat(3) {
+                prediction.clearCommittedText()
+                type("喵", "小猫")
+            }
+            assertEquals("喵", AssociationManager.compositionChoices("小猫").first().text)
+            val before = AssociationManager.learningData(app).selections
+            IncognitoState.manual = true
+            type("咪", "小猫")
+            assertTrue(AssociationManager.compositionChoices("小猫").isEmpty())
+            assertEquals(before, AssociationManager.learningData(app).selections)
+        } finally {
+            IncognitoState.manual = false
+            scope.cancel()
+            AssociationManager.release()
+        }
+    }
+
     @Test fun selectionsRoundTripAndOldFilesRemainCompatible() {
         val original = PersonalLearningData(selections = listOf(AssociationPreference("早上好", "喵", 1.75f)))
         assertEquals(original, PersonalLearningData.decode(original.encodeForEditing()))

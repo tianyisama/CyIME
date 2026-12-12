@@ -371,7 +371,7 @@ class RimeEngine {
             // 抬手时会再读一遍上文，和这里的对不上就撤掉重算，候选不会因为先算而变。
             if (nativeGetInput().isNullOrEmpty()) {
                 t9LeftContext = leftContext
-                nativeSetT9LeftContext(leftContext)
+                setCompositionContext(leftContext)
                 keySpeculation.begin(keycode, firstKeyTag(neighbors, leftContext))
             } else keySpeculation.begin(keycode, neighbors)
         }
@@ -392,7 +392,7 @@ class RimeEngine {
             if (!nativeCanSpeculatePinyinKey(keycode)) return@locked false
             if (nativeGetInput().isNullOrEmpty()) {
                 t9LeftContext = leftContext
-                nativeSetT9LeftContext(leftContext)
+                setCompositionContext(leftContext)
                 t9Speculation.begin(keycode, firstKeyTag(T9_SPECULATION_TAG, leftContext))
             } else t9Speculation.begin(keycode, T9_SPECULATION_TAG)
         }
@@ -693,7 +693,7 @@ class RimeEngine {
         if (isInitialized && nativeHasSession() && nativeGetInput().isNullOrEmpty() &&
             nativeT9GetRemainingDigits().isNullOrEmpty()) {
             t9LeftContext = leftContext
-            nativeSetT9LeftContext(leftContext)
+            setCompositionContext(leftContext)
         }
         processKeyAndGetResult(keycode, mask)
     }
@@ -1460,7 +1460,7 @@ class RimeEngine {
             // 14 键停手后拼整句会把九键最后上屏的那句当成上文。换方案就清掉，九键下次开始组词会重新设。
             if (switched && t9LeftContext != null) {
                 t9LeftContext = null
-                nativeSetT9LeftContext(null)
+                setCompositionContext(null)
             }
             if (!switched) {
                 // 常见于方案未部署（不在 schema_list，如老版本升级残留）：
@@ -1898,6 +1898,14 @@ class RimeEngine {
     private external fun nativeIsAsciiMode(): Boolean
     private external fun nativeSetOption(option: String, value: Boolean)
     private external fun nativeSetNeighborMap(encoded: String)
+    // Read the in-memory preferences once per composition, including first-key speculation.
+    private fun setCompositionContext(text: String?) {
+        val choices = if (learningOff) emptyList() else com.kingzcheung.xime.association.AssociationManager.compositionChoices(text)
+        nativeSetContextChoices(choices.takeIf { it.isNotEmpty() }
+            ?.joinToString("\n", prefix = "\n", postfix = "\n") { it.text })
+        nativeSetT9LeftContext(text?.takeLast(16))
+    }
+    private external fun nativeSetContextChoices(choices: String?)
     private external fun nativeSetT9LeftContext(text: String?)
     private external fun nativeGetOption(option: String): Boolean
     private external fun nativeSwitchSchema(schemaId: String): Boolean
@@ -2095,14 +2103,14 @@ class RimeEngine {
         if (keycode != 0xff08 && nativeGetInput().isNullOrEmpty() && nativeT9GetRemainingDigits().isNullOrEmpty()) {
             // A new composition: committed text before it is the phrase model's history.
             t9LeftContext = leftContext
-            nativeSetT9LeftContext(leftContext)
+            setCompositionContext(leftContext)
         }
         val processed = processQueuedT9Key(keycode)
         val undone = if (keycode == 0xff08) nativeT9GetAndConsumeUndoneRightCommitCount() else 0
         if (undone > 0 && t9LeftContext != null) {
             // An undone partial commit is no longer history; fall back to an unknown context.
             t9LeftContext = null
-            nativeSetT9LeftContext(null)
+            setCompositionContext(null)
         }
         T9KeyResult(withDisplayPreedit(nativeGetProcessResult(processed)), before, undone)
     }
@@ -2129,7 +2137,7 @@ class RimeEngine {
         if (!isCandidateRevisionCurrent(revision) || !isInitialized || !nativeHasSession() || nativeIsMaintaining()) return@locked null
         candidateRevision.incrementAndGet()
         // A partial choice becomes history for the remaining digits (ignored after a full commit).
-        if (text != null) t9LeftContext?.let { t9LeftContext = it + text; nativeSetT9LeftContext(it + text) }
+        if (text != null) t9LeftContext?.let { t9LeftContext = it + text; setCompositionContext(it + text) }
         val before = nativeGetInput().orEmpty()
         val caretKeys = nativePinyinEditSnapshot().getOrNull(1)?.toIntOrNull()
             ?.takeIf { it < before.length }?.let { codeKeysBefore(before, it) }

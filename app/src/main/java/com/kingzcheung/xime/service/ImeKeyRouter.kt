@@ -1623,10 +1623,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                     service.uiState.value.currentSchemaId != schemaId) return@spec
                 val code = if (group) service.rimeEngine.mergedLetterKeyCode(letter) else letter.code
                 // 首键的上文：和抬手时 routeKeyPress 读 letterContext 同一条件、同一读法（在锁外读）。
-                val context = if (service.candidateState.value.inputText.isEmpty() &&
-                    service.t9PartialSegments.isEmpty() && !service.isSecretEditor())
-                    runCatching { service.currentInputConnection?.getTextBeforeCursor(16, 0)?.toString() }.getOrNull()
-                else null
+                val context = service.readCompositionContext()
                 service.rimeEngine.speculateKey(code, schemaId, neighbors, context)
             }
         }
@@ -1650,9 +1647,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                 if (!service.inputReadiness.accepts(admission) || hasPendingCandidateCommit ||
                     service.uiState.value.currentSchemaId != schemaId) return@spec
                 // 上文：和抬手时九键 onDigitPressed 读的同一条件（ImeKeyboardCallbacks 的 t9LeftContext）。
-                val context = if (service.candidateState.value.inputText.isNotEmpty() ||
-                    service.t9PartialSegments.isNotEmpty() || service.isSecretEditor()) null
-                else runCatching { service.currentInputConnection?.getTextBeforeCursor(16, 0)?.toString() }.getOrNull()
+                val context = service.readCompositionContext()
                 service.rimeEngine.speculateT9Digit(key[0].code, schemaId, context)
             }
         }
@@ -2717,13 +2712,8 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                                 service.rimeEngine.setOption("_cyime_autocap", wordsSentenceCap)
                                 wordsAutoCapped = wordsSentenceCap
                             }
-                            // 上文（同九键 t9LeftContext）：只在屏上没有编码、要开始新一轮组词时读一次光标前 16 个字。
-                            val letterContext = if (isChinese && isLetter && !state.isAsciiMode && candState.inputText.isEmpty() &&
-                                service.t9PartialSegments.isEmpty() && !service.isSecretEditor() &&
-                                (service.currentInputEditorInfo?.imeOptions ?: 0) and
-                                    android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING == 0)
-                                runCatching { service.currentInputConnection?.getTextBeforeCursor(16, 0)?.toString() }.getOrNull()
-                            else null
+                            val letterContext = if (isChinese && isLetter && !state.isAsciiMode && candState.inputText.isEmpty())
+                                service.readCompositionContext() else null
                             val result = if (capitalsInRime || wordsSentenceCap) service.rimeEngine.processQueuedKeyAndGetResult(char.uppercase()[0].code, 0)
                                 else if (isChinese && isLetter && candState.inputText.isEmpty())
                                     service.rimeEngine.processQueuedLetterKeyAndGetResult(keyCode, mask, letterContext)
@@ -3816,7 +3806,8 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
             // 英文单词方案开着「选词后自动加空格」：点候选或按空格上屏的词后面跟一个空格，接着的键按 [EnglishAutoSpace] 处理（#311）。
             val autoSpace = !isT9 && wordsAutoSpaceAfter(fullCommitText)
             val delivered = deliverCandidateCommit(PendingCandidateCommit(
-                InputCommandOwner.requireOwner(), if (autoSpace) "$fullCommitText " else fullCommitText, isT9
+                InputCommandOwner.requireOwner(), if (autoSpace) "$fullCommitText " else fullCommitText, isT9,
+                rememberContinuation = (fromTap || index > 0) && glideInput == null && snapshot.inputText.isNotEmpty()
             ))
             if (delivered.accepted && !isT9) learnGlide(glideEntry, snapshot, glideInput ?: snapshot.inputText)
             if (delivered.accepted && pairs != null && edit != null && fullCommitText == pairs.sentence &&
@@ -3907,7 +3898,11 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                 if (pending.isPrivate) return@withEditor service.submitPrivateText(text, pending.caret)
                 // 选中的联想词和前文怎么接，submitText 学这次上屏时已经连着上文一起记了（PredictionManager.recordInput），
                 // 不再另记一遍「上文最后一个字＋联想词」（以前这样记，同一次上屏里的字被算两次）。
-                service.submitText(text, pending.caret)
+                service.submitText(text, pending.caret).also { result ->
+                    if (result == TextCommitResult.ACCEPTED_HOST && pending.rememberContinuation && pending.learnSelection &&
+                        service.isChineseMode && !service.isSecretEditor() && !service.uiState.value.inputTarget.isInternal)
+                        service.predictionManager.recordPinyinSelection(text)
+                }
             } },
             rejected = { withEditor {
                 pendingCandidateCommit = it
@@ -4343,7 +4338,8 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
             if (committedText.isNotEmpty()) {
                 val autoSpace = wordsAutoSpaceAfter(committedText)
                 val delivered = deliverCandidateCommit(PendingCandidateCommit(
-                    InputCommandOwner.requireOwner(), if (autoSpace) "$committedText " else committedText, false
+                    InputCommandOwner.requireOwner(), if (autoSpace) "$committedText " else committedText, false,
+                    rememberContinuation = snapshot.inputText.isNotEmpty()
                 ))
                 if (delivered.accepted) learnGlide(glideEntry, snapshot)
                 if (autoSpace && delivered.accepted) englishAutoSpace.arm(committedText)

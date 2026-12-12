@@ -19,10 +19,12 @@ internal class AssociationPreferences {
         return true
     }
 
-    fun predict(context: String): List<AssociationPreference> {
-        val key = contextKey(context)
+    fun predict(context: String): List<AssociationPreference> = lookup(contextKey(context))
+
+    private fun lookup(key: String, composing: Boolean = false): List<AssociationPreference> {
         var start = 0
         while (start < key.length) {
+            if (composing && start > 0 && key.codePointCount(start, key.length) == 1) break
             groups[key.substring(start)]?.let { group ->
                 return group.map { AssociationPreference(key.substring(start), it.key, it.value) }
             }
@@ -30,6 +32,15 @@ internal class AssociationPreferences {
         }
         return emptyList()
     }
+
+    /** Two consecutive picks weigh 1 + .75. A single suffix like 好 must not spread
+     * the same preference to unrelated longer contexts. */
+    fun forComposition(context: String, repeatedOnly: Boolean): List<AssociationPreference> =
+        lookup(contextKey(context), composing = true).filter {
+            (!repeatedOnly || it.weight >= 1.75f) && it.text.codePoints().allMatch { cp ->
+                Character.UnicodeScript.of(cp) == Character.UnicodeScript.HAN
+            }
+        }.sortedByDescending { it.weight }
 
     fun entries(): List<AssociationPreference> = groups.flatMap { (context, group) ->
         group.map { AssociationPreference(context, it.key, it.value) }
