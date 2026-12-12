@@ -25,6 +25,7 @@
 #include <rime/schema.h>
 #include <rime/translator.h>
 #include <rime/dict/dictionary.h>
+#include <rime/gear/grammar.h>
 #include <rime/gear/memory.h>
 #include <rime/gear/translator_commons.h>
 #include <rime/language.h>
@@ -117,6 +118,23 @@ bool SameLastWord(const an<Phrase>& phrase, const an<Phrase>& best) {
     return false;
   return a->components().back().text == b->components().back().text &&
          a->word_lengths().back() == b->word_lengths().back();
+}
+
+// Joining words saves one grammar penalty even if the replacement changes a
+// homophone outside the mistyped syllable. Neither an eager setting nor a tap
+// near the edge of one key is evidence for rewriting that other syllable.
+// The native score already charges 1:100 for one slip, so only the rest
+// of the word-boundary advantage needs to be covered.
+double RecompositionFloor(const an<Sentence>& typed, const an<Sentence>& fixed) {
+  if (typed->components().size() <= fixed->components().size() ||
+      typed->code().size() != fixed->code().size() || !typed->spelt_in_full()) return 0;
+  const auto a = HanCharacters(typed->text()), b = HanCharacters(fixed->text());
+  if (a.size() != typed->code().size() || b.size() != a.size()) return 0;
+  for (size_t i = 0; i < a.size(); ++i) {
+    if (typed->code()[i] == fixed->code()[i] && a[i] != b[i])
+      return -Grammar::Evaluate({}, {}, 0, false, nullptr) - std::log(100.0);
+  }
+  return 0;
 }
 
 // A word reached through a spelling correction (neighbour key, swapped letters…): some syllable reads "typed=correct".
@@ -398,20 +416,51 @@ bool HasLearning(const an<Phrase>& phrase) {
       [](const auto& word) { return word.commit_count > 0; });
 }
 
-// Only two native whole-sentence readings are comparable here. A complete
-// dictionary word, learned path, explicit selection or multiple edits never
-// qualify. The sentence weights already include the cost of the changed key.
+// A sentence can win by correcting two keys when a whole dictionary word
+// needs only one. Compare edit counts here, never sentence vs. word weights.
+void PreferFewerEdits(CandidateList& head, const string& input, const an<Sentence>& first) {
+  const auto marks = first->correction_marks();
+  if (std::count(marks.begin(), marks.end(), '=') < 2) return;
+  const auto limit = head.begin() + std::min<size_t>(head.size(), 5);
+  for (auto it = head.begin() + 1; it != limit; ++it) {
+    const auto p = As<Phrase>(Candidate::GetGenuineCandidate(*it));
+    if (!p || p->start() || p->end() != input.size()) return;
+    if (HasLearning(p) || p->spelt_in_full()) return;
+    if (As<Sentence>(p) || !p->is_exact_match() || p->fuzzy_spelling() ||
+        !Language::intelligible(first, p) || HanCharacters(p->text()).size() < 3) continue;
+    const auto spelling = p->correction_marks();
+    if (std::count(spelling.begin(), spelling.end(), '=') != 1 || !OneKeySubstitution(spelling)) continue;
+    // Correction marks also echo unchanged initials (n si hi=ji). Require one
+    // difference against the dictionary's full spelling, not against that echo.
+    size_t offset = 0, changes = 0;
+    for (char ch : p->comment()) {
+      if (ch < 'a' || ch > 'z') continue;
+      if (offset >= input.size()) { ++offset; break; }
+      changes += input[offset++] != ch;
+    }
+    if (offset == input.size() && changes == 1) {
+      std::rotate(head.begin(), it, it + 1);
+      return;
+    }
+  }
+}
+
+// Only two native whole-sentence readings have comparable weights. The
+// sentence weights already include the cost of the changed key.
 void PreferSingleSlip(CandidateList& head, const string& input, const PhraseContext& context) {
   if (context.slip_margin <= 0 || head.size() < 2 || input.size() < 5 || input.size() > 80) return;
   const auto typed = As<Sentence>(Candidate::GetGenuineCandidate(head[0]));
+  if (!typed || typed->start() || typed->end() != input.size() || typed->fuzzy_spelling() ||
+      HasLearning(typed)) return;
+  if (Corrected(typed)) return PreferFewerEdits(head, input, typed);
   const auto fixed = As<Sentence>(Candidate::GetGenuineCandidate(head[1]));
-  if (!typed || !fixed || typed->start() || fixed->start() || typed->end() != input.size() ||
+  if (!fixed || fixed->start() ||
       fixed->end() != input.size() || fixed->weight() - typed->weight() <= context.slip_margin ||
-      !Language::intelligible(typed, fixed) || typed->fuzzy_spelling() || fixed->fuzzy_spelling() ||
-      HasLearning(typed) || HasLearning(fixed) || Corrected(typed) ||
+      !Language::intelligible(typed, fixed) || fixed->fuzzy_spelling() || HasLearning(fixed) ||
       HanCharacters(typed->text()).size() < 3 || HanCharacters(fixed->text()).size() < 3) return;
   const auto marks = fixed->correction_marks();
   if (std::count(marks.begin(), marks.end(), '=') != 1 || !OneKeySubstitution(marks)) return;
+  if (fixed->weight() - typed->weight() <= RecompositionFloor(typed, fixed)) return;
   if (context.model) {
     vector<int32_t> history;
     if (context.left.size() > 1 && context.left.front() == '\x1e')

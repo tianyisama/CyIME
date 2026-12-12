@@ -1,6 +1,7 @@
 import java.net.HttpURLConnection
 import java.net.URI
 import java.security.MessageDigest
+import java.util.zip.GZIPInputStream
 import java.util.zip.ZipFile
 
 // Pinned upstream dictionaries; local schema/filter adaptations are recorded below.
@@ -113,7 +114,9 @@ val prepareChineseDictionaries by tasks.registering {
     inputs.property("pinyin26WordModel", 5)
     inputs.property("pinyinUAsV", 1)
     inputs.property("candidateComments", 1)
-    inputs.property("cyimeTerms", 4)
+    inputs.property("cyimeTerms", 5)
+    val chatContinuations = file("src/main/assets/association/lccc-base-v1.bin")
+    inputs.file(chatContinuations)
     inputs.property("taiwanTraditional", 1)
     inputs.property("rareCharacters", 5)
     inputs.property("datetimeHints", 2)
@@ -276,6 +279,10 @@ val prepareChineseDictionaries by tasks.registering {
         // phrases sat near 200, below 洗澡了吗 and 吃药了吗 on the same keys; each one present gets at least 1000
         // (没 500). Generating the missing ones was tried and dropped: 上传完了吗 then read 上啊换完了吗.
         val resultQuestion = Regex("(.{1,3})(完了|好了)(吗|没)")
+        // The single best sentence path can discard a topic's homophone before seeing the verb.
+        // Collect attested V完O(了) readings here, without generating a Cartesian product of nouns and verbs.
+        val completed = mutableMapOf<String, String>()
+        val predicates = mutableSetOf<String>()
         for (name in listOf("base", "ext")) {
             var body = false
             for (line in File(root, "cn_dicts/$name.dict.yaml").readLines()) {
@@ -284,6 +291,9 @@ val prepareChineseDictionaries by tasks.registering {
                 if (!body || fields.size != 3) continue
                 if (fields[2].toIntOrNull() == null) continue
                 val text = fields[0]
+                if (text.length == 2 && text[1] == '完') predicates += text
+                if ((text.length == 3 || text.length == 4 && text.last() == '了') && text[1] == '完' &&
+                    text[2] !in "了着过") completed[text.take(3)] = fields[1]
                 if (resultQuestion.matches(text)) {
                     domainFloors.merge(text + "\t" + fields[1], if (text.endsWith("吗")) 1000 else 500, ::maxOf)
                 }
@@ -312,6 +322,34 @@ val prepareChineseDictionaries by tasks.registering {
         // the particle (2026-11-15: shengxiaoma gave 生肖马, not 生效吗, on every keyboard). One whole word beat 生效 + 吗 in
         // the sentence; the list is built by tools/ime_lab/particle_homophone_words.py, which never lists a base.dict word.
         removedParticleHomophones.readLines().filter { it.isNotBlank() && !it.startsWith("#") }.mapTo(removed) { it.trim() }
+        // O + V完 + 了 requires three independent chat continuations: V → O, V完 → O and V完 → 了.
+        // Use the weakest observed support, and keep existing dictionary weights and explicit overrides.
+        val topics = mutableMapOf<String, Pair<String, Int>>()
+        val competingPrefixes = mutableMapOf<String, Int>()
+        val support = mutableMapOf<String, Int>()
+        GZIPInputStream(chatContinuations.inputStream()).bufferedReader().forEachLine { line ->
+            val end = line.indexOf('\t')
+            if (end == 1 || end == 2 && line[1] == '完') {
+                val parts = line.split('\t')
+                if (parts.size == 4 && parts[1].length == 1) support[parts[0] + parts[1]] = parts[2].toInt()
+            }
+        }
+        for ((phrase, reading) in completed) {
+            val predicate = phrase.take(2)
+            val obj = phrase.last()
+            if (predicate !in predicates || phrase in removed || phrase[0] == obj) continue
+            val verbObject = support["${phrase[0]}$obj"] ?: continue
+            val weight = minOf(verbObject, support[phrase] ?: continue, support[predicate + "了"] ?: continue)
+            val code = reading.split(' ')
+            if (code.size !in 3..4 || code[1] != "wan") continue
+            val topic = obj + predicate + "了"
+            // Bound an inferred reading by the usual spoken-phrase weight, even for frequent verbs.
+            if (topic !in removed) {
+                val prefix = "${code[2]} ${code[0]}"
+                competingPrefixes[prefix] = verbObject
+                topics[topic] = prefix to weight.coerceAtMost(500)
+            }
+        }
         // 那 before 哪 (his rule: 那个 ahead of 哪个; ime5 2026-11-11 那几家 came after 哪几家). Where 那X and 哪X are both
         // words and X starts with a measure word or 几/些/一 (那几家, 那一种, 那些人), 那X gets at least 哪X's weight + 1.
         // A 那 form under 5% of its 哪 form is a misspelling, not a word of its own (那怕, 那一), and is left alone.
@@ -353,6 +391,12 @@ val prepareChineseDictionaries by tasks.registering {
                 if (line.trim() == "...") body = true
                 val fields = line.split('\t')
                 // tencent has no code column (text, weight).
+                if (fields[0].length == 4) topics.remove(fields[0])
+                if (fields.size == 3 && fields[0].length == 2) {
+                    // A stronger literal prefix wins, e.g. 联系完了 must not turn into 脸洗完了.
+                    val count = competingPrefixes[fields[1]]
+                    if (count != null && (support[fields[0]] ?: 0) > count) competingPrefixes.remove(fields[1])
+                }
                 val key = if (fields.size == 3) fields[0] + "\t" + fields[1] else domainTexts[fields[0]]
                 val floor = if (body && fields.size in 2..3) key?.let(domainFloors::get) else null
                 if (floor != null) domainPresent += key!!
@@ -360,6 +404,9 @@ val prepareChineseDictionaries by tasks.registering {
                 if (floor == null || weight == null || weight >= floor) line
                 else fields.dropLast(1).joinToString("\t") + "\t" + floor
             })
+        }
+        for ((text, item) in topics) {
+            if (item.first in competingPrefixes) domainFloors.putIfAbsent("$text\t${item.first} wan le", item.second)
         }
         // The upstream corrector clears ordinary spelling annotations after the
         // translator has generated them. Let the host retain that real spelling

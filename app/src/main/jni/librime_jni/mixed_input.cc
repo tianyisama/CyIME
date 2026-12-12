@@ -1183,6 +1183,14 @@ class MixedOrder : public Filter {
     if (covers && learned_chinese && !explicit_english && place == 0) place = 1;
     if (!mixed->completion() && mixed->explicit_word() && genuine && genuine->type() == "sentence" &&
         first->text() != mixed->text()) place = 0;
+    // A promoted correction can hide the literal Chinese sentence in slot two.
+    // An inferred English span has no extra evidence just because that happened.
+    if (place == 0 && covers && corrected && !keys_merged_ && !mixed->explicit_word() &&
+        mixed->typed_tail() == 0 && std::any_of(head.begin() + 1, head.end(), [&](const auto& candidate) {
+          auto p = As<Phrase>(Candidate::GetGenuineCandidate(candidate));
+          return p && p->start() == mixed->start() && p->end() == mixed->end() && p->spelt_in_full() &&
+                 !p->fuzzy_spelling() && p->correction_marks().find('=') == std::string::npos;
+        })) place = 1;
     if (place == 0 && covers && !corrected) {
       const bool explicit_aux = !engine_->context()->get_property("cyime_aux").empty();
       bool direct_aux_char = false;
