@@ -86,9 +86,17 @@ class CandidatePressImeTest {
             }
             val visible = first.fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.Text].joinToString { it.text }
             first.performTouchInput { up() }
-            rule.waitUntil(5_000) { engine.getInput().isEmpty() }
+            // Native selection clears the code before InputConnection posts the commit.
+            // Await the first completed edit, then check its value independently.
             var committed = ""
-            rule.runOnUiThread { committed = editor.text.toString() }
+            rule.waitUntil(5_000) {
+                rule.runOnUiThread {
+                    val editable = editor.text
+                    if (android.view.inputmethod.BaseInputConnection.getComposingSpanStart(editable) < 0)
+                        committed = editable.toString()
+                }
+                committed.isNotEmpty() && committed != "我研" && engine.getInput().isEmpty()
+            }
             assertEquals("The word actually pressed must commit", "我研" + pressedWord, committed)
             assertTrue("The pressed row must remain visually stable: $visible", visible.contains(pressedWord))
         } finally {
