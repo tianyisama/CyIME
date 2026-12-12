@@ -190,6 +190,43 @@ fun BackupSettingsContent(onBack: () -> Unit, onOpenWebDav: () -> Unit = {}) {
         busyOp = "import"
         message = null
         scope.launch {
+            val probeBytes = withContext(Dispatchers.IO) {
+                runCatching {
+                    context.contentResolver.openInputStream(uri)?.use { input ->
+                        val head = ByteArray(64 * 1024)
+                        val n = input.read(head)
+                        if (n > 0) head.copyOf(n) else ByteArray(0)
+                    }
+                }.getOrNull()
+            }
+            if (probeBytes != null && probeBytes.size < 64 * 1024 && BackupManager.isKeySettingsBackupJson(probeBytes)) {
+                val keyResult = runCatching { withContext(Dispatchers.IO) { KeySettingsBackup.readFrom(context, uri) } }
+                busyOp = null
+                keyResult.fold(
+                    onSuccess = {
+                        pendingKeyImport = it
+                        message = "已识别为「自定义按键备份」，确认后将仅恢复按键配置"
+                    },
+                    onFailure = {
+                        message = "所选文件是「自定义按键备份」，但无法导入：${it.message ?: "请检查文件后重试"}"
+                    }
+                )
+                return@launch
+            }
+            if (probeBytes != null && probeBytes.size < 64 * 1024 && BackupManager.isPortableBackupJson(probeBytes)) {
+                val portableResult = runCatching { withContext(Dispatchers.IO) { PortableBackupIO.read(context, uri) } }
+                busyOp = null
+                portableResult.fold(
+                    onSuccess = {
+                        pendingPortable = it
+                        message = "已识别为「跨端备份（JSON）」，请选择要合并的项"
+                    },
+                    onFailure = {
+                        message = "所选文件是「跨端备份（JSON）」，但无法导入：${it.message ?: "请检查文件后重试"}"
+                    }
+                )
+                return@launch
+            }
             val result = withContext(Dispatchers.IO) { BackupManager.readBackup(context, uri) }
             busyOp = null
             result.fold(

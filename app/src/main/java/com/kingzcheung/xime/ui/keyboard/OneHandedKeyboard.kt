@@ -165,7 +165,7 @@ internal fun computeOneHandedTarget(
     val mode: OneHandedEmptySideMode
     if (usableWidth >= minW + ONE_HANDED_HOST_ZONE_MIN_DP) {
         val maxDockW = (usableWidth - ONE_HANDED_HOST_ZONE_MIN_DP).roundToInt().coerceAtLeast(minW)
-        targetW = ((usableWidth * 0.48f / 10f).roundToInt() * 10).coerceIn(minW, minOf(480, maxDockW))
+        targetW = ((usableWidth * 0.48f / 10f).roundToInt() * 10).coerceIn(minW, minOf(480, maxDockW).coerceAtLeast(minW))
         mode = OneHandedEmptySideMode.HOST_PASSTHROUGH
     } else {
         val desiredSide = (usableWidth * 0.18f).coerceIn(52f, 80f)

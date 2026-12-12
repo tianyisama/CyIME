@@ -257,7 +257,7 @@ object BackupManager {
     /** 从别处（WebDAV）下载的备份包：太大或不是 CyIME 备份时拒绝，和 [readBackup] 同一条规矩。 */
     fun checkDownloadedBackup(bytes: ByteArray): ByteArray {
         require(bytes.size <= MAX_ARCHIVE_BYTES) { "备份文件过大" }
-        require(isCyimeBackup(bytes)) { "此文件不是有效的 CyIME 备份" }
+        require(isCyimeBackup(bytes)) { unrecognizedBackupMessage(bytes, downloaded = true) }
         return bytes
     }
 
@@ -276,8 +276,38 @@ object BackupManager {
             }
             buffer.toByteArray()
         } ?: error("无法读取所选文件")
-        require(isCyimeBackup(bytes)) { "所选文件不是 CyIME 备份" }
+        require(isCyimeBackup(bytes)) { unrecognizedBackupMessage(bytes) }
         bytes
+    }
+
+    internal fun isKeySettingsBackupJson(bytes: ByteArray): Boolean =
+        detectJsonBackupKind(bytes) == KeySettingsBackup.FORMAT
+
+    internal fun isPortableBackupJson(bytes: ByteArray): Boolean =
+        detectJsonBackupKind(bytes) == "cyime-portable"
+
+    private fun detectJsonBackupKind(bytes: ByteArray): String? {
+        if (bytes.isEmpty() || bytes.size > PortableBackup.MAX_BYTES) return null
+        val firstNonWs = bytes.firstOrNull { it != ' '.code.toByte() && it != '\n'.code.toByte() &&
+            it != '\r'.code.toByte() && it != '\t'.code.toByte() && it != 0xEF.toByte() &&
+            it != 0xBB.toByte() && it != 0xBF.toByte() } ?: return null
+        if (firstNonWs != '{'.code.toByte()) return null
+        return runCatching {
+            val root = org.json.JSONObject(bytes.toString(Charsets.UTF_8))
+            when {
+                root.optString("format") == KeySettingsBackup.FORMAT -> KeySettingsBackup.FORMAT
+                root.has("schema") && root.has("phrases") -> "cyime-portable"
+                else -> null
+            }
+        }.getOrNull()
+    }
+
+    internal fun unrecognizedBackupMessage(bytes: ByteArray, downloaded: Boolean = false): String = when (detectJsonBackupKind(bytes)) {
+        KeySettingsBackup.FORMAT ->
+            "所选文件是「自定义按键备份」（.cyime-keys.json），请使用下方「自定义按键备份 → 导入按键」恢复"
+        "cyime-portable" ->
+            "所选文件是「跨端备份（JSON）」，请使用下方「跨端备份（JSON） → 导入 JSON」恢复"
+        else -> if (downloaded) "此文件不是有效的 CyIME 备份" else "所选文件不是 CyIME 备份"
     }
 
     internal fun isCyimeBackup(bytes: ByteArray): Boolean = runCatching {

@@ -597,4 +597,20 @@ class BackupManagerTest {
         assertEquals("original", original.readText())
         assertTrue(restoredPrefs.isEmpty())
     }
+
+    @Test
+    fun `json key backup and portable backup selected in zip restore report clear guidance`() {
+        val keyJson = """{"format":"cyime-key-settings","version":1,"layouts":{},"settings":{}}""".toByteArray(Charsets.UTF_8)
+        assertTrue(BackupManager.isKeySettingsBackupJson(keyJson))
+        assertTrue(!BackupManager.isPortableBackupJson(keyJson))
+        assertTrue(BackupManager.unrecognizedBackupMessage(keyJson).contains("自定义按键备份"))
+
+        val portableJson = """{"schema":1,"phrases":[]}""".toByteArray(Charsets.UTF_8)
+        assertTrue(BackupManager.isPortableBackupJson(portableJson))
+        assertTrue(!BackupManager.isKeySettingsBackupJson(portableJson))
+        assertTrue(BackupManager.unrecognizedBackupMessage(portableJson).contains("跨端备份"))
+
+        val randomBytes = "plain text".toByteArray(Charsets.UTF_8)
+        assertEquals("所选文件不是 CyIME 备份", BackupManager.unrecognizedBackupMessage(randomBytes))
+    }
 }

@@ -266,23 +266,25 @@ internal fun FloatingKeyboardContainer(
                 // 宽度按整 dp 存，屏幕宽多半不是整 dp（1080px / 2.625 = 411.43dp → 411dp = 1079px）：
                 // 差不到 1dp 时卡片居中会把多出的 1px 放在左边，透出后面的应用，看着像左边一条缝、右边没有。
                 // 差不到 1dp 就是要铺满整宽。
+                val validHost = maxWidth >= 1.dp
+                val hostWidth = maxWidth.coerceAtLeast(1.dp)
                 val targetWidth = (resolvedWidthDp.takeIf { it > 0 }
-                    ?: resolvedFixedKeyboardWidth(maxWidth.value.roundToInt(), fixedWidthDp)).dp.coerceAtMost(maxWidth)
-                    .let { if (maxWidth - it < 1.dp) maxWidth else it }
-                val travel = ((maxWidth - targetWidth) / 2f).value
+                    ?: resolvedFixedKeyboardWidth(hostWidth.value.roundToInt(), fixedWidthDp)).dp.coerceAtMost(hostWidth)
+                    .let { if (hostWidth - it < 1.dp) hostWidth else it }
+                val travel = ((hostWidth - targetWidth) / 2f).value.coerceAtLeast(0f)
                 val targetShift = fixedOffsetX.toFloat().coerceIn(-travel, travel)
                 val targetCardLeft = travel + targetShift
 
-                // 换边、恢复全宽、调节确认回弹使用平滑位移动画；切向/屏幕宽度突变时直接对齐，不做跨屏拉伸。
+                // 换边、恢复全宽、调节确认回弹使用平滑位移动画；切向/屏幕宽度突变或首帧 0 宽测量时直接对齐，不做跨屏拉伸。
                 val widthAnim = remember { Animatable(targetWidth.value) }
                 val shiftAnim = remember { Animatable(targetShift) }
                 var seeded by remember { mutableStateOf(false) }
-                var lastHostW by remember { mutableFloatStateOf(maxWidth.value) }
-                LaunchedEffect(targetWidth.value, targetShift, maxWidth.value) {
-                    val hostChanged = kotlin.math.abs(lastHostW - maxWidth.value) > 2f
-                    lastHostW = maxWidth.value
-                    if (!seeded || hostChanged) {
-                        seeded = true
+                var lastHostW by remember { mutableFloatStateOf(hostWidth.value) }
+                LaunchedEffect(targetWidth.value, targetShift, hostWidth.value, validHost) {
+                    val hostChanged = kotlin.math.abs(lastHostW - hostWidth.value) > 2f
+                    lastHostW = hostWidth.value
+                    if (!seeded || !validHost || hostChanged) {
+                        seeded = validHost
                         widthAnim.snapTo(targetWidth.value)
                         shiftAnim.snapTo(targetShift)
                     } else {
@@ -305,15 +307,14 @@ internal fun FloatingKeyboardContainer(
                     }
                 }
 
-                // IME 首次测量可能暂时为零宽，最小宽度也需受宿主约束。
-                val curWidth = widthAnim.value.dp.coerceIn(1.dp.coerceAtMost(maxWidth), maxWidth)
-                val curTravel = ((maxWidth - curWidth) / 2f).value
+                val curWidth = widthAnim.value.dp.coerceIn(1.dp, hostWidth)
+                val curTravel = ((hostWidth - curWidth) / 2f).value.coerceAtLeast(0f)
                 val curShift = shiftAnim.value.coerceIn(-curTravel, curTravel)
                 val curCardLeft = curTravel + curShift
 
-                val sideState = if (oneHandedAllowed && onOneHandedSwitchSide != null && onOneHandedExpand != null) {
+                val sideState = if (validHost && oneHandedAllowed && onOneHandedSwitchSide != null && onOneHandedExpand != null) {
                     resolveOneHandedSideState(
-                        hostWidthDp = maxWidth.value,
+                        hostWidthDp = hostWidth.value,
                         cardLeftDp = targetCardLeft,
                         cardRightDp = targetCardLeft + targetWidth.value,
                         leftCutoutDp = leftInset,
@@ -325,14 +326,14 @@ internal fun FloatingKeyboardContainer(
                 }
                 val isSideControlsTarget = sideState.mode == OneHandedEmptySideMode.SIDE_CONTROLS
                 var keepUnifiedDuringExpand by remember { mutableStateOf(false) }
-                LaunchedEffect(isSideControlsTarget, curWidth.value >= maxWidth.value - 1f, widthAnim.isRunning) {
+                LaunchedEffect(isSideControlsTarget, curWidth.value >= hostWidth.value - 1f, widthAnim.isRunning) {
                     if (isSideControlsTarget) {
                         keepUnifiedDuringExpand = true
-                    } else if (curWidth.value >= maxWidth.value - 1f || !widthAnim.isRunning) {
+                    } else if (curWidth.value >= hostWidth.value - 1f || !widthAnim.isRunning) {
                         keepUnifiedDuringExpand = false
                     }
                 }
-                val unifiedSidePanel = isSideControlsTarget || (keepUnifiedDuringExpand && curWidth.value < maxWidth.value - 1f)
+                val unifiedSidePanel = isSideControlsTarget || (keepUnifiedDuringExpand && curWidth.value < hostWidth.value - 1f)
                 val showLeftRail = isSideControlsTarget && sideState.dockedSide == OneHandedSide.RIGHT
                 val showRightRail = isSideControlsTarget && sideState.dockedSide == OneHandedSide.LEFT
                 var lastLeftRail by remember { mutableStateOf(sideState) }
@@ -504,7 +505,7 @@ internal fun FloatingKeyboardContainer(
         val dragAreaHeight = floatingDragAreaHeightDp((bottomContentPaddingDp * contentScale).roundToInt(),
             bottomKeyClearance?.value ?: 0f, cardTotalHeight.value, footerDp).dp
         val horizontalTravel = ((maxWidth.value - normalRect.width / density.density) / 2f).coerceAtLeast(0f)
-        val minimumY = minOffsetY.coerceIn(0, maxHeight.value.roundToInt()).toFloat()
+        val minimumY = minOffsetY.coerceIn(0, maxHeight.value.roundToInt().coerceAtLeast(0)).toFloat()
         val maxOffsetY = (maxHeight.value - cardTotalHeight.value).coerceAtLeast(minimumY)
         val safeOffsetY = (maxHeight.value - baseRect.bottom / density.density)
         val safeOffsetX = (baseRect.centerX / density.density - maxWidth.value / 2f)
