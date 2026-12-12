@@ -1163,7 +1163,9 @@ class PolicyTranslation : public Translation {
           !MatchesLanding(input, hints, p->correction_marks())) continue;
       // The native weight already includes the slip penalty. Use a smaller
       // margin only for the indicated neighbour, still honouring the user's bias.
-      const double margin = sentence ? 2.3 + bias : bias - std::log(100.0);
+      const double margin = sentence
+          ? std::max(2.3 + bias, RecompositionFloor(As<Sentence>(first), As<Sentence>(p)))
+          : bias - std::log(100.0);
       if (p->weight() > first->weight() + margin) {
         std::swap(head_[0], head_[i]);
         return;
