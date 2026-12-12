@@ -1,5 +1,8 @@
 package com.kingzcheung.xime.keyboard
 
+/** The neighbor map and tap must describe the same layout when queued or speculated. */
+internal data class LetterKeyContext(val neighbors: String, val touch: LetterTouch? = null)
+
 /** Only a key and a direction cross the input queue. No screen position is retained. */
 internal data class LetterTouch(val key: Char, val hint: Char) {
     companion object {

@@ -2,6 +2,7 @@ package com.kingzcheung.xime.rime
 
 import androidx.test.platform.app.InstrumentationRegistry
 import com.kingzcheung.xime.keyboard.LetterKeyRect
+import com.kingzcheung.xime.keyboard.LetterKeyContext
 import com.kingzcheung.xime.keyboard.LetterTouch
 import com.kingzcheung.xime.keyboard.encodeLetterNeighbors
 import kotlinx.coroutines.runBlocking
@@ -28,8 +29,9 @@ class LetterTouchIntegrationTest {
                 val map = if (enabled) geometry else ""
                 for (c in "nihso") {
                     val touch = LetterTouch.resolve(keys, c, if (c == 's') x else .5f, .5f)
-                    if (speculate) engine.speculateKey(c.code, "rime_ice", map, "", touch)
-                    engine.setNeighborMap(map, touch)
+                    val measured = LetterKeyContext(map, touch)
+                    if (speculate) engine.speculateKey(c.code, "rime_ice", measured, "")
+                    engine.setLetterKeyContext(measured)
                     engine.processQueuedLetterKeyAndGetResult(c.code, 0, "")
                 }
                 assertEquals("nihso", engine.getInput())

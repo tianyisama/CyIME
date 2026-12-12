@@ -2326,14 +2326,15 @@ public:
         LOGI("setOption: %s = %s", option, value ? "true" : "false");
     }
 
-    void setNeighborMap(const char* value, const std::string& hints) {
+    void setTouchHints(const std::string& hints) {
+        if (rime && session_id_) rime->set_property(session_id_, "_cyime_touch_hints", hints.c_str());
+    }
+
+    void setNeighborMap(const char* value) {
         if (!rime || !session_id_) return;
         char existing[512] = {};
         rime->get_property(session_id_, "cyime_neighbors", existing, sizeof(existing));
         if (std::string(existing) != value) rime->set_property(session_id_, "cyime_neighbors", value);
-        char previous[84] = {};
-        rime->get_property(session_id_, "_cyime_touch_hints", previous, sizeof(previous));
-        if (hints != previous) rime->set_property(session_id_, "_cyime_touch_hints", hints.c_str());
     }
 
     void setContextChoices(const std::string& choices) {
@@ -4131,10 +4132,15 @@ Java_com_kingzcheung_xime_rime_RimeEngine_nativeSetIncognito(
 
 // 读取 Rime 选项
 JNIEXPORT void JNICALL
-Java_com_kingzcheung_xime_rime_RimeEngine_nativeSetNeighborMap(JNIEnv* env, jobject, jstring value, jstring hints) {
+Java_com_kingzcheung_xime_rime_RimeEngine_nativeSetTouchHints(JNIEnv* env, jobject, jstring hints) {
+    Rime::Instance().setTouchHints(CandidateUtf8(env, hints));
+}
+
+JNIEXPORT void JNICALL
+Java_com_kingzcheung_xime_rime_RimeEngine_nativeSetNeighborMap(JNIEnv* env, jobject, jstring value) {
     const char* encoded = env->GetStringUTFChars(value, nullptr);
     if (!encoded) return;
-    Rime::Instance().setNeighborMap(encoded, CandidateUtf8(env, hints));
+    Rime::Instance().setNeighborMap(encoded);
     env->ReleaseStringUTFChars(value, encoded);
 }
 

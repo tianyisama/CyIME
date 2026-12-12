@@ -1,6 +1,7 @@
 package com.kingzcheung.xime.rime
 
 import com.kingzcheung.xime.keyboard.LetterTouch
+import com.kingzcheung.xime.keyboard.LetterKeyContext
 import com.kingzcheung.xime.keyboard.LetterTouchTrace
 import com.kingzcheung.xime.settings.EnglishWordMemory
 import com.kingzcheung.xime.util.FileLogger
@@ -365,8 +366,7 @@ class RimeEngine {
      * 把这个键先送进引擎，结果留给抬手时的 [processQueuedKeyAndGetResult]。返回有没有先算。
      */
     @androidx.annotation.WorkerThread
-    internal fun speculateKey(keycode: Int, schemaId: String, neighbors: String, leftContext: String? = null,
-                              touch: LetterTouch? = null): Boolean {
+    internal fun speculateKey(keycode: Int, schemaId: String, measured: LetterKeyContext, leftContext: String? = null): Boolean {
         if (!isInitialized) return false
         return locked {
             if (!nativeHasSession() || nativeIsMaintaining() || nativeIsAsciiMode() ||
@@ -374,7 +374,8 @@ class RimeEngine {
                 !nativeT9GetRemainingDigits().isNullOrEmpty() || nativeHasPrevPage()) return@locked false
             // 重设编码会清除候选页内的手动高亮；绑定为选词、上屏等操作的字母也只能在抬手时执行。
             if (!nativeCanSpeculatePinyinKey(keycode) || nativePinyinSyllablesChosen() != 0) return@locked false
-            applyNeighbors(neighbors, touch)
+            val neighbors = measured.neighbors
+            applyNeighbors(neighbors, measured.touch)
             // 首键（12-08）：和抬手时 processQueuedLetterKeyAndGetResult 一样先把光标前的上文交给词组模型。
             // 抬手时会再读一遍上文，和这里的对不上就撤掉重算，候选不会因为先算而变。
             if (nativeGetInput().isNullOrEmpty()) {
@@ -723,9 +724,10 @@ class RimeEngine {
     )
 
     /** Called on the serial input executor; properties affect the next native query only. */
-    internal fun setNeighborMap(encoded: String) = setNeighborMap(encoded, null)
+    internal fun setNeighborMap(encoded: String) = setLetterKeyContext(LetterKeyContext(encoded))
 
-    internal fun setNeighborMap(encoded: String, touch: LetterTouch?) = locked(keepSpeculation = true) {
+    internal fun setLetterKeyContext(measured: LetterKeyContext) = locked(keepSpeculation = true) {
+        val (encoded, touch) = measured
         val active = touch?.takeIf { encoded.isNotEmpty() && !learningOff }
         if (encoded != appliedNeighbors || active != appliedTouch) settleSpeculation()
         if (!keySpeculation.hasPending) applyNeighbors(encoded, touch)
@@ -733,7 +735,7 @@ class RimeEngine {
 
     private fun clearTouches() {
         touchTrace.clear()
-        if (appliedTouch != null && nativeHasSession()) nativeSetNeighborMap(appliedNeighbors, "")
+        if (appliedTouch != null && nativeHasSession()) nativeSetTouchHints("")
         appliedTouch = null
     }
 
@@ -744,7 +746,8 @@ class RimeEngine {
             touchTrace.clear()
             ""
         } else touchTrace.append(nativeGetInput().orEmpty(), active)
-        nativeSetNeighborMap(encoded, hints)
+        nativeSetNeighborMap(encoded)
+        if (active != null || appliedTouch != null) nativeSetTouchHints(hints)
         appliedNeighbors = encoded
         appliedTouch = active
     }
@@ -1932,7 +1935,8 @@ class RimeEngine {
     private external fun nativeToggleAsciiMode(): Boolean
     private external fun nativeIsAsciiMode(): Boolean
     private external fun nativeSetOption(option: String, value: Boolean)
-    private external fun nativeSetNeighborMap(encoded: String, hints: String)
+    private external fun nativeSetTouchHints(hints: String)
+    private external fun nativeSetNeighborMap(encoded: String)
     // Read the in-memory preferences once per composition, including first-key speculation.
     private fun setCompositionContext(text: String?) {
         val choices = if (learningOff) emptyList() else com.kingzcheung.xime.association.AssociationManager.compositionChoices(text)
