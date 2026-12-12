@@ -47,18 +47,19 @@ class LetterTouchIntegrationTest {
             assertFalse("你好" in type(.03f, enabled = false))
             // A neighbouring Y is evidence only for the G key. The common two-character
             // word formed by also replacing the preceding homophone must not take over.
-            fun sentence(hint: Char): String {
+            fun sentence(code: String, key: Char, hint: Char): String {
                 engine.clearQueuedComposition()
-                for (c in "huoganwanle") {
-                    val touch = LetterTouch(c, if (c == 'g') hint else LetterTouch.CENTER)
+                for (c in code) {
+                    val touch = LetterTouch(c, if (c == key) hint else LetterTouch.CENTER)
                     engine.setLetterKeyContext(LetterKeyContext(geometry, touch))
                     engine.processQueuedLetterKeyAndGetResult(c.code, 0, "")
                 }
                 return engine.getAllCandidates(1).first().text
             }
-            val literal = sentence(LetterTouch.CENTER)
+            val literal = sentence("huoganwanle", 'g', LetterTouch.CENTER)
             assertNotEquals("火焰完了", literal)
-            assertEquals(literal, sentence('y'))
+            assertEquals(literal, sentence("huoganwanle", 'g', 'y'))
+            assertEquals("先把能做的做了", sentence("xianbanengsuodezuole", 's', 'z'))
         } finally {
             engine.clearQueuedComposition()
             engine.setNeighborMap("")
