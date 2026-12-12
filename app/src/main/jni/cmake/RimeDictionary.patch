@@ -16,7 +16,7 @@ index 5242f6d5..b0660f19 100644
    // 疊加運算規則, 將運算規則產生的屬性應用到當前拼寫上
    void Compose(const SpellingProperties& delta);
 diff --git a/src/rime/algo/syllabifier.cc b/src/rime/algo/syllabifier.cc
-index a5751781..3fe9cbd2 100644
+index a5751781..769c4c5a 100644
 --- a/src/rime/algo/syllabifier.cc
 +++ b/src/rime/algo/syllabifier.cc
 @@ -6,6 +6,7 @@
@@ -529,7 +529,7 @@ index a5751781..3fe9cbd2 100644
        graph->vertices.erase(i);
        graph->edges.erase(i);
        continue;
-@@ -541,6 +908,90 @@ void Syllabifier::CheckOverlappedSpellings(SyllableGraph* graph,
+@@ -541,6 +908,108 @@ void Syllabifier::CheckOverlappedSpellings(SyllableGraph* graph,
    }
  }
  
@@ -586,6 +586,24 @@ index a5751781..3fe9cbd2 100644
 +    return reached.count(farthest) > 0;
 +  };
 +  if (reaches_end(false) || !reaches_end(true)) return;
++  // A run of initials is not a stray initial inside full pinyin. A possible
++  // neighbour reading must not charge every non-final initial as a typo.
++  // Keep two-key slips and partially spelt sentences on their usual path.
++  const auto last = graph->vertices.find(farthest);
++  if (farthest == input.size() && farthest >= 3 && last != graph->vertices.end() &&
++      last->second == kAbbreviation) {
++    bool has_spelled_syllable = false;
++    for (const auto& from : graph->edges) {
++      for (const auto& to : from.second) {
++        if (full(from.first, to.first, to.second, false)) {
++          has_spelled_syllable = true;
++          break;
++        }
++      }
++      if (has_spelled_syllable) break;
++    }
++    if (!has_spelled_syllable) return;
++  }
 +  for (auto& from : graph->edges)
 +    for (auto& to : from.second) {
 +      if (to.first >= farthest || IsWholeMixedSpan(input, from.first, to.first)) continue;
