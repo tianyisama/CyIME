@@ -3,6 +3,7 @@ package com.kingzcheung.xime.service
 import android.util.Log
 import android.view.KeyEvent
 import com.kingzcheung.xime.keyboard.KeyboardPage
+import com.kingzcheung.xime.keyboard.LetterTouch
 import com.kingzcheung.xime.keyboard.MainType
 import com.kingzcheung.xime.keyboard.OverlayRoute
 import com.kingzcheung.xime.rime.RimeCandidate
@@ -95,6 +96,17 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         }.getOrNull()
     }
     @Volatile internal var letterNeighbors: Pair<String, String> = "" to ""
+
+    private fun letterTouch(key: String): LetterTouch? {
+        val touch = LetterTouch.forKey(key) ?: return null
+        val state = service.uiState.value
+        return touch.takeIf {
+            !state.isAsciiMode && !state.inputTarget.isInternal && !service.isSecretEditor() &&
+                !com.kingzcheung.xime.settings.IncognitoState.active &&
+                state.inputProfile.scheme == com.kingzcheung.xime.settings.InputScheme.PINYIN &&
+                state.inputProfile.layout.kind == com.kingzcheung.xime.settings.LayoutKind.ALPHABETIC
+        }
+    }
     private val hardwareNavigation = HardwareCandidateNavigation()
     private val hardwareSelectionRevision = androidx.compose.runtime.mutableIntStateOf(0)
     internal val usesDirectFieldInput: Boolean get() = service.editorInputPolicy.directInput &&
@@ -1616,6 +1628,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         val schemaId = state.currentSchemaId
         val geometry = letterNeighbors
         val neighbors = if (geometry.first == schemaId) geometry.second else ""
+        val touch = letterTouch(key)
         commandOwner(admission).runInline {
             service.inputCommands.submit(InputCommandOwner.requireOwner().context(), kind = "key_spec") spec@{
                 InputCommandOwner.requireOwner().requireCurrent(service.inputReadiness, service.uiState.value.inputSessionId)
@@ -1624,7 +1637,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                 val code = if (group) service.rimeEngine.mergedLetterKeyCode(letter) else letter.code
                 // 首键的上文：和抬手时 routeKeyPress 读 letterContext 同一条件、同一读法（在锁外读）。
                 val context = service.readCompositionContext()
-                service.rimeEngine.speculateKey(code, schemaId, neighbors, context)
+                service.rimeEngine.speculateKey(code, schemaId, neighbors, context, touch)
             }
         }
     }
@@ -1690,6 +1703,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         val admission = service.inputReadiness.ticket() ?: return
         if (key != "delete" && service.candidateState.value.isDeletionRecovery) dismissDeletionRecovery()
         val manualSpacePick = selectedEnglishCompletion.take(key, hardwareEvent != null)
+        val touch = if (hardwareEvent == null && !isShifted && !mergedKey) letterTouch(key) else null
         // Capture what Space meant at touch time; a later Next tap must not change this queued commit.
         val spaceSnapshot = service.candidateState.value.takeIf {
             hardwareEvent == null && key == "space" &&
@@ -2113,7 +2127,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
             // 邻键纠错只对触屏有意义：物理键盘按键是精确的，不做邻键纠错。
             val geometry = letterNeighbors
             service.rimeEngine.setNeighborMap(
-                if (hardwareEvent == null && geometry.first == service.uiState.value.currentSchemaId) geometry.second else "")
+                if (hardwareEvent == null && geometry.first == service.uiState.value.currentSchemaId) geometry.second else "", touch)
             // 设置页的候选开关（中英混输、繁体输出、时间日期、表情、符号名、希腊字母、生僻字）：设置一变已由
             // XimeInputMethodService 的设置监听立刻写进引擎；Rime 选项随会话重建而清零，按键前再补一次。
             // 只在变了时写，免得每键触发选项通知。独立排队的九键数字由切方案时同步。

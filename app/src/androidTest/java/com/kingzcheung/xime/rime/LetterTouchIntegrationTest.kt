@@ -1,0 +1,53 @@
+package com.kingzcheung.xime.rime
+
+import androidx.test.platform.app.InstrumentationRegistry
+import com.kingzcheung.xime.keyboard.LetterKeyRect
+import com.kingzcheung.xime.keyboard.LetterTouch
+import com.kingzcheung.xime.keyboard.encodeLetterNeighbors
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.*
+import org.junit.Test
+
+class LetterTouchIntegrationTest {
+    @Test fun edgeEvidenceOnlySupportsTheIndicatedCorrectionAndSurvivesSpeculation() {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext
+        assertTrue(runBlocking { RimeConfigHelper.prepareEngine(app) })
+        val engine = RimeEngine.getInstance()
+        assertTrue(engine.ensureSession())
+        val schema = engine.getCurrentSchema()
+        val ascii = engine.isAsciiMode()
+        val keys = listOf("qwertyuiop", "asdfghjkl", "zxcvbnm").flatMapIndexed { row, chars ->
+            chars.mapIndexed { col, c -> c to LetterKeyRect(col * 40f + listOf(0f, 20f, 60f)[row], row * 60f, 40f, 60f) }
+        }.toMap()
+        val geometry = encodeLetterNeighbors(keys)
+        try {
+            assertTrue(engine.switchSchema("rime_ice"))
+            engine.setOption("ascii_mode", false)
+            fun type(x: Float, speculate: Boolean = false, enabled: Boolean = true): List<String> {
+                engine.clearQueuedComposition()
+                val map = if (enabled) geometry else ""
+                for (c in "nihso") {
+                    val touch = LetterTouch.resolve(keys, c, if (c == 's') x else .5f, .5f)
+                    if (speculate) engine.speculateKey(c.code, "rime_ice", map, "", touch)
+                    engine.setNeighborMap(map, touch)
+                    engine.processQueuedLetterKeyAndGetResult(c.code, 0, "")
+                }
+                assertEquals("nihso", engine.getInput())
+                return engine.getAllCandidates(10).map { it.text }
+            }
+            val center = type(.5f)
+            val left = type(.03f)
+            assertEquals("你好", left.first())
+            assertEquals(center.sorted(), left.sorted())
+            assertEquals(center, type(.97f))
+            assertEquals(left, type(.03f, speculate = true))
+            assertEquals(center, type(.5f, speculate = true))
+            assertFalse("你好" in type(.03f, enabled = false))
+        } finally {
+            engine.clearQueuedComposition()
+            engine.setNeighborMap("")
+            if (schema.isNotEmpty()) engine.switchSchema(schema)
+            engine.setOption("ascii_mode", ascii)
+        }
+    }
+}

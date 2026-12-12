@@ -142,6 +142,31 @@ bool OneKeySubstitution(const std::string& marks) {
   return corrected;
 }
 
+// A landing can support one substitution only, at the exact position in this
+// composition. A near miss elsewhere, or a swap/deletion, is not evidence.
+bool MatchesLanding(const string& input, const string& hints, const string& marks) {
+  if (hints.size() != input.size() || marks.empty()) return false;
+  std::istringstream parts(marks);
+  size_t offset = 0;
+  bool changed = false;
+  for (string part; parts >> part;) {
+    const auto eq = part.find('=');
+    const auto typed = part.substr(0, eq);
+    if (input.compare(offset, typed.size(), typed) != 0) return false;
+    if (eq != string::npos) {
+      const auto corrected = part.substr(eq + 1);
+      if (corrected.size() != typed.size()) return false;
+      for (size_t i = 0; i < typed.size(); ++i) {
+        if (typed[i] == corrected[i]) continue;
+        if (changed || hints[offset + i] != corrected[i]) return false;
+        changed = true;
+      }
+    }
+    offset += typed.size();
+  }
+  return changed && offset == input.size();
+}
+
 // A whole-input candidate that is the typed letters in other capitals (OK when ok was typed).
 bool SameWordOtherCase(const an<Candidate>& c, const std::string& input, size_t end) {
   const auto& text = c->text();
@@ -358,6 +383,7 @@ struct PhraseContext {
   double weight = 0;
   // translator/cyime_fuzzy_lead_margin (14 keys, ln units; 0 = off): see FuzzyLeads.
   double fuzzy_lead_margin = 0;
+  string touch_hints;
   // Explicit auxiliary filter (cyime_aux) or double-pinyin direct auxiliary table (cyime_aux_auto) is active.
   bool explicit_aux = false;
   bool auto_aux = false;
@@ -1029,6 +1055,7 @@ class PolicyTranslation : public Translation {
       }
     }
     K14EnglishNotFirst();
+    if (!context.touch_hints.empty()) PreferTouch(input, context.touch_hints, correction_lead_bias);
     if (particles) particles->Promote(input, particle_start, head_, hidden, seen_);
     Advance();
   }
@@ -1050,6 +1077,49 @@ class PolicyTranslation : public Translation {
   static bool Learned(const an<Candidate>& c) {
     const auto p = As<Phrase>(Candidate::GetGenuineCandidate(c));
     return p && (p->type() == "user_phrase" || p->entry().commit_count > 0);
+  }
+
+  void PreferTouch(const string& input, const string& hints, double bias) {
+    if (input.size() < 4 || head_.size() < 2 || bias >= 90 ||
+        hints.find_first_of("abcdefghijklmnopqrstuvwxyz") == string::npos) return;
+    auto eligible = [&](const an<Candidate>& c) -> an<Phrase> {
+      auto p = As<Phrase>(Candidate::GetGenuineCandidate(c));
+      if (!p || c->start() || c->end() != end_ || !p->is_exact_match() || p->fuzzy_spelling() ||
+          Learned(c) || HanCharacters(c->text()).size() < 2 || c->type() == "cyime_omission" ||
+          c->type() == "cyime_spelling_edit") return nullptr;
+      auto sentence = As<Sentence>(p);
+      if (sentence && std::any_of(sentence->components().begin(), sentence->components().end(),
+          [](const auto& part) { return part.commit_count > 0; })) return nullptr;
+      return p;
+    };
+    const auto first = eligible(head_.front());
+    if (!first || Corrected(first)) return;
+    const bool sentence = static_cast<bool>(As<Sentence>(first));
+    // A schema can mark a derived shorthand as a normal spelling. Protect the
+    // literal dictionary spelling, and abstain when there is no canonical reading.
+    if (!sentence) {
+      auto spelling = first->comment();
+      // rime_ice wraps pinyin for the later Lua corrector filter.
+      const string open = "［", close = "］";
+      if (spelling.size() >= open.size() + close.size() && spelling.compare(0, open.size(), open) == 0 &&
+          spelling.compare(spelling.size() - close.size(), close.size(), close) == 0)
+        spelling = spelling.substr(open.size(), spelling.size() - open.size() - close.size());
+      spelling.erase(std::remove(spelling.begin(), spelling.end(), ' '), spelling.end());
+      if (spelling.empty() || spelling == input || SpellingCoverage(first) < 0.5 ||
+          spelling.find_first_not_of("abcdefghijklmnopqrstuvwxyz") != string::npos) return;
+    }
+    for (size_t i = 1; i < std::min<size_t>(head_.size(), 5); ++i) {
+      const auto p = eligible(head_[i]);
+      if (!p || !Language::intelligible(p, first) || static_cast<bool>(As<Sentence>(p)) != sentence ||
+          !MatchesLanding(input, hints, p->correction_marks())) continue;
+      // The native weight already includes the slip penalty. Use a smaller
+      // margin only for the indicated neighbour, still honouring the user's bias.
+      const double margin = sentence ? 2.3 + bias : bias - std::log(100.0);
+      if (p->weight() > first->weight() + margin) {
+        std::swap(head_[0], head_[i]);
+        return;
+      }
+    }
   }
   // Direct dictionary hits bypass sentence rescoring. Only compare the same fully typed reading
   // in the existing menu, moving the native candidate so selection and learning follow it.
@@ -1428,6 +1498,11 @@ class CandidatePolicy : public Filter {
       context = {edit_model_.get(), engine_->context()->get_property("cyime_left_context"), phrase_context_weight_};
     }
     context.fuzzy_lead_margin = fuzzy_lead_margin_;
+    if (whole && full_pinyin_ && !explicit_aux && !auto_aux && !numeric && !engine_->context()->get_option("ascii_mode") &&
+        input.find_first_not_of("abcdefghijklmnopqrstuvwxyz") == string::npos &&
+        !engine_->context()->get_option("_cyime_incognito") &&
+        !engine_->context()->get_property("cyime_neighbors").empty())
+      context.touch_hints = engine_->context()->get_property("_cyime_touch_hints");
     context.explicit_aux = explicit_aux;
     context.auto_aux = auto_aux;
     if (whole && !numeric && !explicit_aux && !auto_aux && !engine_->context()->get_option("ascii_mode") &&

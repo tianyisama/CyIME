@@ -758,10 +758,10 @@ fun SwipeableKeyButton(
                     ctrlTapFraction[0] = if (size.width > 0) down.position.x / size.width else 0.5f
                 }
             } else Modifier)
-            .pointerInput(reserveDragForGlide, letterGlideOwnsDrag, letterDragClaimKeys) {
+            .pointerInput(reserveDragForGlide, letterGlideOwnsDrag, letterDragClaimKeys, letterGeometry) {
                 // 滑行没接管的拖动抬手仍算点按（用户 11-10：快打一句吞一半的键）。键盘上手写接管得更远，没到也算点按。
                 detectExclusiveKeyGestures(reserveDragForGlide, letterGlide = letterGlideOwnsDrag,
-                    claimSpanKeys = letterDragClaimKeys) { currentActions }
+                    claimSpanKeys = letterDragClaimKeys, touchGeometry = letterGeometry) { currentActions }
             }
             .padding(edgeContentPadding)
             .onGloballyPositioned { coordinates ->
