@@ -113,6 +113,25 @@ internal class AuxCodeSession {
         return true
     }
 
+    /**
+     * 键盘上划笔画、展开页笔画行（12-13 他：两套笔画筛选要统一）：给当前输入结尾那个字加一笔，不打开补码态，
+     * 后面的字母照常是拼音；和「辅」小键盘的笔画是同一条条件，整句候选都按它筛，退格一笔一笔退。
+     */
+    fun addStrokeAtEnd(input: String, stroke: Char): Boolean {
+        if (stroke !in "HSPNZ" || input.isEmpty()) return false
+        prune(input)
+        if (openOffset == input.length) return add(stroke)
+        if (openOffset != null) close()
+        autoClosedOffset = null
+        val offset = input.length
+        snapshot = input
+        put(offset, codesAt(offset) + stroke)
+        return true
+    }
+
+    /** 开着的那条还没补任何码。 */
+    fun openCodesEmpty(): Boolean = openOffset?.let { codesAt(it).isEmpty() } ?: false
+
     fun shapeCount(): Int = openOffset?.let { o -> codesAt(o).count(::isShape) } ?: 0
 
     fun shapeCountAtEnd(input: String): Int =

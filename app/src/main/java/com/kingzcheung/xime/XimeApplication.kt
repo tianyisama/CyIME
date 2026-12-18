@@ -80,8 +80,15 @@ class XimeApplication : Application(), ImageLoaderFactory {
         com.kingzcheung.xime.feedback.Feedbacks.init(this)
         // 键盘和设置页都收起后把用完的 Java 堆还给系统（见 HeapReclaim）。
         registerActivityLifecycleCallbacks(object : android.app.Application.ActivityLifecycleCallbacks {
-            override fun onActivityStarted(activity: android.app.Activity) = com.kingzcheung.xime.service.HeapReclaim.onActivityStarted()
-            override fun onActivityStopped(activity: android.app.Activity) = com.kingzcheung.xime.service.HeapReclaim.onActivityStopped()
+            override fun onActivityStarted(activity: android.app.Activity) {
+                com.kingzcheung.xime.service.HeapReclaim.onActivityStarted()
+                // 键盘收着时设置页开着：那段 CPU 记成 app-ui，不算收起后偷跑（见 CpuUsageLog）。
+                com.kingzcheung.xime.service.CpuUsageLog.onActivityStarted(activity.javaClass.name)
+            }
+            override fun onActivityStopped(activity: android.app.Activity) {
+                com.kingzcheung.xime.service.HeapReclaim.onActivityStopped()
+                com.kingzcheung.xime.service.CpuUsageLog.onActivityStopped(activity.javaClass.name)
+            }
             override fun onActivityCreated(activity: android.app.Activity, savedInstanceState: android.os.Bundle?) = Unit
             override fun onActivityResumed(activity: android.app.Activity) = Unit
             override fun onActivityPaused(activity: android.app.Activity) = Unit
@@ -147,8 +154,9 @@ class XimeApplication : Application(), ImageLoaderFactory {
             com.kingzcheung.xime.settings.XimeIndexSource.updateBundledPlugins(this@XimeApplication)
             // 字幕是插件：用过字幕的老用户升级时自动装上；每次启动按插件状态放出或收起字幕的入口。
             com.kingzcheung.xime.ui.caption.CaptionPlugin.migrateOnce(this@XimeApplication)
-            // 日语也是插件（11-11）：开着日语的老用户升级时自动装上，轻量版缺的引擎马上补下载。
-            com.kingzcheung.xime.settings.JapanesePlugin.migrateOnce(this@XimeApplication)
+            // 日语不再是插件（12-14，和别的语言一样在「语言与方案」开关）：装着的日语插件收掉一次，日语开关和词库不动。
+            com.kingzcheung.xime.settings.JapanesePlugin.retireOnce(this@XimeApplication)
+            com.kingzcheung.xime.transcribe.TranscribePlugin.sync(this@XimeApplication)
         }
         // 轻量版不带生僻字手写模板（1.16）：下过手写模型的老用户升级后马上补下。
         applicationScope.launch {

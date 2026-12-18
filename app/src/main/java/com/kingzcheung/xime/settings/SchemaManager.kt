@@ -354,7 +354,7 @@ object SchemaManager {
                 unresolved = (completion.unresolved + completion.failedToDownload + completion.stillMissingFiles).distinct()
                 dependencyIds = completion.downloaded
             } else if (!fromMarket) {
-                unresolved = targetSchemaIds.flatMap { RimeDependencyResolver.missingImportFiles(getRimeDir(context), it) }.distinct()
+                unresolved = targetSchemaIds.flatMap { RimeDependencyResolver.missingImportFiles(getRimeDir(context), getBuildDir(context), it) }.distinct()
             }
 
             SchemaManifestManager.appendDependencies(context, packageId, dependencyIds)
@@ -474,8 +474,9 @@ object SchemaManager {
         return allOk
     }
 
+    /** 正在用的编译结果，只读；要删要改用 [com.kingzcheung.xime.rime.RimePaths.candidateBuild]。 */
     internal fun getBuildDir(context: Context): File =
-        File(getRimeDir(context), "build")
+        com.kingzcheung.xime.rime.RimePaths.activeBuild(context)
 
     private fun getCustomYamlFile(context: Context): File =
         File(getRimeDir(context), CUSTOM_YAML)
@@ -811,7 +812,8 @@ object SchemaManager {
      */
     fun recognizerLeadChars(context: Context, schemaId: String): Set<Char> {
         recognizerLeads?.takeIf { it.first == schemaId }?.let { return it.second }
-        val dir = getRimeDir(context)
+        // 按键交给谁要和引擎正在用的那份方案一致，不看改了还没生效的。
+        val dir = com.kingzcheung.xime.rime.RimePaths.active(context)
         fun read(file: File) = runCatching { file.takeIf { it.isFile }?.readText() }.getOrNull().orEmpty()
         val leads = runCatching {
             parseRecognizerLeads(read(File(dir, "$schemaId.schema.yaml")), read(File(dir, "$schemaId.custom.yaml")),

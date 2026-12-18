@@ -1,5 +1,7 @@
 package com.kingzcheung.xime.model
 
+import com.kingzcheung.xime.ui.keyboard.KeySlide
+import com.kingzcheung.xime.ui.keyboard.KeySlides
 import com.kingzcheung.xime.ui.keyboard.CornerInputChoice
 import com.kingzcheung.xime.ui.keyboard.SpaceHoldAction
 import org.junit.Assert.assertEquals
@@ -52,14 +54,21 @@ class SetupMoreTest {
         assertEquals(true, now.cancelButton)
     }
 
-    @Test fun glideMakesCornersLongPress() {
+    /** 12-13 起键上滑动按键盘选：开滑行只改英文键盘、中文字母键盘，角标方式照存（别的键盘还按它输入角标）。 */
+    @Test fun glideOnlyChangesItsKeyboards() {
         val glide = now.copy(glide = GlideChoice.BOTH)
-        assertEquals(CornerInputChoice.LONG_PRESS, SetupMore.effectiveCorner(glide))
-        assertEquals(listOf("滑行输入已设为「中英文滑行」。", "已启用滑行输入，改为长按输入角标。"),
-            SetupMore.changes(now, glide))
-        // 关掉滑行回到存着的方式，不另写角标。
-        val stored = now.copy(corner = CornerInputChoice.SWIPE_BUBBLE)
-        assertEquals(CornerInputChoice.SWIPE_BUBBLE, SetupMore.effectiveCorner(stored))
+        assertEquals(listOf("滑行输入已设为「中英文滑行」，开了滑行的键盘角标改为长按输入。"), SetupMore.changes(now, glide))
+        val after = SetupMore.slidesAfter(KeySlides(), GlideChoice.BOTH, cornerSymbolInput = true)
+        assertEquals(KeySlide.GLIDE, after.chineseLetters)
+        assertEquals(KeySlide.GLIDE, after.otherLetters)
+        assertEquals(KeySlides().t9, after.t9)
+        assertEquals(KeySlides().merged, after.merged)
+        // 九键、合并键还在用角标：角标方式照常问。
+        assertTrue(MoreQuestion.CORNER in SetupMore.shown(SetupMoreFacts(now), glide))
+        // 关掉滑行：用滑行的键盘回到角标（角标符号关着就是「关」）。
+        val back = SetupMore.slidesAfter(after, GlideChoice.OFF, cornerSymbolInput = true)
+        assertEquals(KeySlide.CORNER, back.chineseLetters)
+        assertEquals(KeySlide.CORNER, back.otherLetters)
     }
 
     @Test fun reverseAndCancelButtonAreListed() {
@@ -72,5 +81,29 @@ class SetupMoreTest {
         assertEquals(GlideChoice.CHINESE, GlideChoice.of(english = false, chinese = true))
         assertTrue(GlideChoice.CHINESE !in SetupMore.glideChoices(GlideChoice.OFF))
         assertTrue(GlideChoice.CHINESE in SetupMore.glideChoices(GlideChoice.CHINESE))
+    }
+
+    /** 12-13：角标方式只在键上滑动还是「角标」的键盘上管用；没有这样的键盘或角标符号关着就不问。 */
+    @Test fun cornerQuestionOnlyWhereSomeKeyboardUsesCorners() {
+        val noCorner = KeySlides(chineseLetters = KeySlide.HANDWRITING, merged = KeySlide.STROKE,
+            t9 = KeySlide.GLIDE, otherLetters = KeySlide.CURSOR)
+        assertTrue(MoreQuestion.CORNER !in SetupMore.shown(SetupMoreFacts(now, keySlides = noCorner), now))
+        // 合并键选「滑出键上的字」时上下滑还是角标。
+        assertTrue(MoreQuestion.CORNER in SetupMore.shown(SetupMoreFacts(now, keySlides = noCorner.copy(merged = KeySlide.KEY_LETTERS)), now))
+        // 只有中文字母键盘在用角标，这页又给它开了中文滑行：不再有键盘用角标。
+        val onlyChinese = noCorner.copy(chineseLetters = KeySlide.CORNER)
+        assertTrue(MoreQuestion.CORNER in SetupMore.shown(SetupMoreFacts(now, keySlides = onlyChinese), now))
+        assertTrue(MoreQuestion.CORNER !in SetupMore.shown(SetupMoreFacts(now, keySlides = onlyChinese),
+            now.copy(glide = GlideChoice.BOTH)))
+        assertTrue(MoreQuestion.CORNER in SetupMore.shown(SetupMoreFacts(now), now))
+        assertTrue(MoreQuestion.CORNER !in SetupMore.shown(SetupMoreFacts(now, cornerSymbolInput = false), now))
+    }
+
+    /** 12-13：候选栏右侧「经典」时左边不画「‹」，不问取消键；「默认」「右侧收起」问。 */
+    @Test fun cancelQuestionFollowsRightKey() {
+        com.kingzcheung.xime.settings.CandidateRightKey.entries.forEach { mode ->
+            assertEquals(mode != com.kingzcheung.xime.settings.CandidateRightKey.CLOSE,
+                MoreQuestion.CANCEL_BUTTON in SetupMore.shown(SetupMoreFacts(now, candidateRightKey = mode), now))
+        }
     }
 }

@@ -42,6 +42,8 @@ internal object KeySettingsBackup {
     private val cursorGestureModes: Set<String> by lazy { CursorGestureMode.entries.map { it.name }.toSet() }
     private val spaceHoldActions: Set<String> by lazy { SpaceHoldAction.entries.map { it.name }.toSet() }
     private val keySlideModes: Set<String> by lazy { KeySlideMode.entries.map { it.name }.toSet() }
+    private val keySlides: Set<String> by lazy { com.kingzcheung.xime.ui.keyboard.KeySlide.entries.map { it.name }.toSet() }
+    private val keySlidePrefKeys: Set<String> by lazy { com.kingzcheung.xime.ui.keyboard.SlideKeyboard.entries.map { it.prefKey }.toSet() }
 
     private val types: Map<String, String> = buildMap {
         for (language in listOf("zh", "en")) {
@@ -63,6 +65,10 @@ internal object KeySettingsBackup {
             "cursor_gesture_mode",
             "space_hold_action",
             KeyboardInputPreferences.KEY_SLIDE_MODE_KEY,
+            // 12-13 键上滑动按键盘选，每类键盘一个（[com.kingzcheung.xime.ui.keyboard.SlideKeyboard.prefKey]）。
+            *com.kingzcheung.xime.ui.keyboard.SlideKeyboard.entries.map { it.prefKey }.toTypedArray(),
+            // 12-14 英文长按弹出哪些分类。
+            EnglishLongPress.PREF_KEY,
         ).forEach { put(it, "s") }
         listOf(
             LetterSwipeBindings.CHINESE,
@@ -244,6 +250,10 @@ internal object KeySettingsBackup {
                     "space_hold_action" -> if (strictEnumsAndRanges) require(raw in spaceHoldActions) { "长按空格动作无效：$raw" }
                     KeyboardInputPreferences.KEY_SLIDE_MODE_KEY ->
                         if (strictEnumsAndRanges) require(raw in keySlideModes) { "键盘滑动模式无效：$raw" }
+                    in keySlidePrefKeys -> if (strictEnumsAndRanges) require(raw in keySlides) { "键上滑动选择无效：$raw" }
+                    EnglishLongPress.PREF_KEY ->
+                        if (strictEnumsAndRanges) require(EnglishLongPress.isValidStored(raw)) { "英文长按分类无效：$raw" }
+                        else require(raw.length <= 256) { "按键设置内容过长：$key" }
                     else -> require(raw.length <= 16_384) { "按键设置内容过长：$key" }
                 }
             }

@@ -143,6 +143,8 @@ object XimeIndexSource {
     internal val RETIRED_PLUGIN_IDS = setOf(
         "online_asr", "typing_stats", "ai_translate", "ai_write", "kaomoji", "meme_bunny", "quick_send_demo",
         "funasr_asr", "tencent_asr", "volc_asr", "webdav_backup", "webdav_clipboard_sync", "ximed_sync",
+        // 日语是语言，不是插件（12-14）：开关只在「语言与方案」，词库在「模型 › 语言」。已装的启动时收掉（JapanesePlugin.retireOnce）。
+        "japanese",
     ).mapTo(HashSet()) { "com.kingzcheung.xime.plugin.$it" }
 
     /** 已下架的插件；老包的 manifest 里也有只写短 id（如 ai_translate）的。 */
@@ -188,6 +190,9 @@ object XimeIndexSource {
     internal fun bundledIsNewer(installed: String, bundled: String): Boolean =
         com.kingzcheung.xime.plugin.core.util.VersionUtil.compare(installed, bundled) < 0
 
+    private fun bundledPackageExists(context: Context, file: String): Boolean =
+        runCatching { context.assets.list("plugin-market/packages")?.contains(file) == true }.getOrDefault(false)
+
     internal fun bundledPlugins(context: Context): PluginsDirectIndex =
         context.assets.open("plugin-market/index.yaml").bufferedReader().use {
             XimeIndexParser.parsePluginsDirectIndex(it.readText())
@@ -216,7 +221,9 @@ object XimeIndexSource {
                     val hash = copy.sha256?.takeIf { it.isNotBlank() } ?: version.sha256
                     if (!hash.matches(Regex("[a-fA-F0-9]{64}"))) return@any false
                     try {
+                        // 安装包只带各插件当前版本（G9b）：目录里有、包里没有的旧版本照常下载。
                         val local = bundled.find { it.sha256.equals(hash, ignoreCase = true) }
+                            ?.takeIf { bundledPackageExists(context, it.url.substringAfterLast('/')) }
                         if (local != null) {
                             val file = local.url.substringAfterLast('/')
                             context.assets.open("plugin-market/packages/$file").use { copyPlugin(it, tmp, hash) }

@@ -31,7 +31,8 @@ import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 
 /**
- * 用户 11-11：滑行锁成「长按输入」后字母键下滑用来滑词。现在长按弹出上下两个角标（withGlideCornerMenu），
+ * 用户 11-11：滑行锁成「长按输入」后字母键下滑用来滑词。
+ * 12-13 起键上滑动按键盘选（KeySlides），滑行不再把角标设置整体锁成长按；这里只验开关滑行前后角标卡一样、存的下角标显示值不动。现在长按弹出上下两个角标（withGlideCornerMenu），
  * 设置页写清怎么选：长按卡不画「下滑出下角标」那一行，说明写「往右挪一格松手出下角标」，
  * 角标显示那行不再注「不显示下角标」；存的下角标显示值不动，关掉滑行全部恢复。
  * 12-04 起这些设置在「自定义按键」页（原来在「按键与手势」）。
@@ -61,14 +62,11 @@ class GlideLowerCornerSettingsTest {
             }
         }
         rule.waitForIdle()
-        count("长按", inLongPressCard = true).assertCountEquals(1)
-        count("@", inLongPressCard = true).assertCountEquals(2)
-        count("↓下滑", inLongPressCard = true).assertCountEquals(0)
-        count("1", inLongPressCard = true).assertCountEquals(0)
-        count("锁定：角标改为长按输入", substring = true).assertCountEquals(1)
-        count("右移一格出下方的", substring = true).assertCountEquals(1)
+        // 12-13 起键上滑动按键盘选：英文键盘开滑行只让那一个键盘的角标改长按，角标设置卡不再整体锁成长按。
+        count("↓下滑", inLongPressCard = true).assertCountEquals(1)
+        count("1", inLongPressCard = true).assertCountEquals(2)
+        count("锁定：角标改为长按输入", substring = true).assertCountEquals(0)
         count("不显示下角标", substring = true).assertCountEquals(0)
-        count("下角标不再显示", substring = true).assertCountEquals(0)
         rule.onNodeWithTag("corner-hints:both").assertIsSelected()
 
         rule.runOnIdle { KeyboardInputPreferences.read(rule.activity).copy(glideTyping = false).save(rule.activity) }

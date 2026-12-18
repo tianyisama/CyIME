@@ -55,8 +55,8 @@ class CornerVisibilitySettingsTest {
         rule.setContent {
             MaterialTheme(colorScheme = if (dark) darkColorScheme() else lightColorScheme()) {
                 Surface(Modifier.requiredSize(width.dp, 920.dp).testTag("settings-root")) {
-                    // 12-04 角标的输入方式和显示搬进「自定义按键」：原来两处入口换成自定义按键页本身；
-                    // 「主题与外观」那边只剩一行指路，开关不再出现第二份。
+                    // 12-04 角标的输入方式和显示放进「自定义按键」；12-14 原来的「主题与外观 › 角标与气泡」放回显示开关和不透明度，
+                    // 两处是同一个组件、同一份设置：一边改了另一边跟着变。
                     if (appearance) KeyboardAppearanceSettings()
                     else QwertySymbolEditor(onBack = {})
                 }
@@ -98,12 +98,23 @@ class CornerVisibilitySettingsTest {
             shot("corner-settings-$w-" + if (isDark) "dark" else "light")
         }
         rule.runOnIdle { appearance = true }
-        rule.onAllNodesWithTag("settings-search-anchor:键上显示的角标").assertCountEquals(0)
-        rule.onNodeWithTag("theme-key-editor-jump").assertExists()
-        rule.runOnIdle { appearance = false }
-        rule.onNodeWithTag("corner-hints:both").performScrollTo().assertIsSelected()
-        for (title in listOf("键上显示的角标", "角标不透明度", "按键角标的符号和数字", "反转上下滑方向")) {
-            assertEquals(title, SEARCH_TARGET_KEY_EDITOR, SettingsSearchIndex.single { it.title == title }.target)
+        // 主题与外观里看到的就是自定义按键里刚选的「都显示」；在这边改回「只上方」，存的值跟着变。
+        rule.onNodeWithTag("corner-hints:both").assertIsSelected()
+        rule.onNodeWithTag("corner-hint-opacity").assertExists()
+        rule.onNodeWithTag("corner-hints:up").performSemanticsAction(SemanticsActions.OnClick)
+        rule.runOnIdle {
+            assertTrue(SettingsPreferences.isSwipeUpHintsEnabled(rule.activity))
+            assertFalse(SettingsPreferences.isSwipeDownHintsEnabled(rule.activity))
         }
+        rule.runOnIdle { appearance = false }
+        rule.onNodeWithTag("corner-hints:up").performScrollTo().assertIsSelected()
+        // 搜索直达原来的菜单（不改键的人找得到）：显示类去「主题与外观」，触发方式去「按键与手势」。
+        for (title in listOf("键上显示的角标", "角标不透明度")) {
+            assertEquals(title, SettingsRoutes.Theme, SettingsSearchIndex.single { it.title == title }.target)
+        }
+        for (title in listOf("上下滑输入符号", "按键角标的符号和数字", "长按时长", "反转上下滑方向")) {
+            assertEquals(title, "${SettingsRoutes.LayoutDisplay}?page=gestures", SettingsSearchIndex.single { it.title == title }.target)
+        }
+        assertEquals(SEARCH_TARGET_KEY_EDITOR, SettingsSearchIndex.single { it.title == "怎么输入" }.target)
     }
 }

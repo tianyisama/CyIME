@@ -53,6 +53,10 @@ internal class KeyboardInk(
     /** 现在能不能起第一笔（没在打拼音）；起笔以后的笔画不再问它。 */
     val canStart: () -> Boolean,
     val inkColor: Color,
+    /** 手指在字母键上写（键上滑动选了「手写」，KeyboardLayout 接）。 */
+    val fingers: Boolean = true,
+    /** 笔在任何键盘上写（「键盘上用笔写字」，KeyboardView 键区外层接，见 penKeyboardInk）；开着时笔迹由外层画，笔不归手指那条路。 */
+    val pen: Boolean = false,
 )
 
 /** KeyboardView 开着键盘上手写时提供；KeyboardLayout 读它，在中文 26 键上接笔画。 */
@@ -111,10 +115,12 @@ internal fun Modifier.keyboardHandwriting(
 ): Modifier {
     val currentOrigin by rememberUpdatedState(rootOrigin)
     val holdMs by rememberUpdatedState(LocalKeyboardInputPreferences.current.glideHoldMs)
-    if (ink == null || letterGeometry == null) return this
+    if (ink == null || letterGeometry == null || !ink.fingers) return this
     val session = ink.session
     return pointerInput(letterGeometry, ink) { awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+        // 笔由外层的笔写字接（penKeyboardInk），这里只管手指，免得同一笔记两遍。
+        if (ink.pen && down.type.isPen()) return@awaitEachGesture
         val keys = letterGeometry.snapshot()
         if (keys.size < 26) return@awaitEachGesture
         val origin = currentOrigin()
@@ -210,6 +216,8 @@ internal fun rememberKeyboardInk(
     onKey: (String) -> Unit,
     /** 候选队列末尾还没上屏的那个字（停顿后接着写同一个字，见 HandwritingJoin）。 */
     pendingTail: () -> OverlappedHandwritingRecognizer.Segment? = { null },
+    fingers: Boolean = true,
+    pen: Boolean = false,
 ): KeyboardInk {
     val context = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
@@ -238,10 +246,11 @@ internal fun rememberKeyboardInk(
             guard = HandwritingTouchGuard { android.os.SystemClock.uptimeMillis() })
     }
     androidx.compose.runtime.DisposableEffect(session) { onDispose { session.clear() } }
-    return remember(session, inkColor) { KeyboardInk(session, { start() }, inkColor) }
+    return remember(session, inkColor, fingers, pen) { KeyboardInk(session, { start() }, inkColor, fingers, pen) }
 }
 
-private suspend fun recognizeChinese(
+/** 中文叠写识别（键盘上手写、输入框上用笔写共用；同手写板的切字、接续规则）。 */
+internal suspend fun recognizeChinese(
     context: Context, strokes: List<List<StrokePoint>>, pauseMs: Long, mutex: Mutex,
     previous: OverlappedHandwritingRecognizer.Segment? = null,
 ): List<OverlappedHandwritingRecognizer.Segment> {

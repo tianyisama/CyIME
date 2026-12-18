@@ -96,9 +96,13 @@ internal class EditorInputPreparation(private val service: XimeInputMethodServic
                 }
                 service.keyboardViewModel.applyPreparedEditorKeyboard(ascii, target, handwriting,
                     restarting && !policy.scoped, SettingsPreferences.isAutoNumberKeyboardEnabled(service).let { auto ->
-                        policy.field.wantsNumberPanel(auto) || numberEditor && auto })
+                        policy.field.wantsNumberPanel(auto) || numberEditor && auto },
+                    // 「记住上次停在的数字/符号页」：准备完复位键盘时回到这个应用上次停的那页（输入框要数字键盘时照输入框）。
+                    remembered = service.rememberedKeyboardPage())
                 service.keyboardViewModel.synchronizeInputSession(service.uiState.value.inputSessionId,
                     service.uiState.value.t9ResetSignal, ascii, target)
+                // 同一个框收起再弹出、收着时宿主重开了这个框：上面复位了键盘，收起时停的页和大写锁定再放回来（KeepStateOnHide）。
+                service.restoreKeptKeyboardAfterPreparation()
                 policy.completePreparation(ascii, target)
                 if (refreshName) service.sessionController.updateSchemaName()
                 else service.sessionController.refreshSchemaSwitches()

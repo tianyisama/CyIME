@@ -3,12 +3,6 @@ package com.kingzcheung.xime.ui.settings
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
-import androidx.compose.material.icons.twotone.Draw
-import androidx.compose.material.icons.twotone.FilterAlt
-import androidx.compose.material.icons.twotone.Gesture
-import androidx.compose.material.icons.twotone.OpenWith
-import androidx.compose.material.icons.twotone.SwapHoriz
-import androidx.compose.material.icons.twotone.SwipeVertical
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import com.kingzcheung.xime.ui.i18n.Text
@@ -30,6 +24,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.semantics.Role
 import com.kingzcheung.xime.ui.keyboard.CursorGestureMode
+import com.kingzcheung.xime.ui.keyboard.withKeySlide
 import com.kingzcheung.xime.ui.keyboard.cursorDistanceMillimeters
 import com.kingzcheung.xime.ui.keyboard.normalizeCursorSwipeLines
 import com.kingzcheung.xime.ui.keyboard.rememberKeyboardInputPreferences
@@ -42,7 +37,9 @@ import com.kingzcheung.xime.settings.SettingsPreferences
 // Groups of [InputExperienceSettings]; the 布局与显示 sub-pages each show some of them.
 /**
  * [SYMBOLS]：角标怎么输入（上下滑输入符号、三选一、长按时长、反转方向）；[CORNER_HINTS]：键上画不画上下角标。
- * 12-04 两样都搬进「自定义按键」页（用户：自定义按键相关的设置都放到一起），分成「怎么输入」「键上显示」两组。
+ * 12-04 两样都放进「自定义按键」页（用户：自定义按键相关的设置都放到一起），分成「怎么输入」「键上显示」两组。
+ * 12-14 用户：只想换触发方式、不改键的人在「自定义按键」里找不到 → 原来的「按键与手势 › 角标与长按」放回 [SYMBOLS]，
+ * 「主题与外观 › 角标与气泡」放回显示和不透明度。两处是同一个组件、读写同一份 KeyboardInputPreferences，不另存。
  */
 internal enum class InputExperiencePart { SYMBOLS, CORNER_HINTS, DELETE, FLICK_DISC, KANA, CURSOR, EDGE, TIMING, HANDWRITING, KEY_TEXT }
 
@@ -58,6 +55,8 @@ internal fun InputExperienceSettings(
     collapsedSummary: String? = null,
     /** 角标三选一卡片里画哪个键和它的两个角标；自定义按键页传这一套里 A 键的真实符号，和上面的键盘图对得上。 */
     cornerSample: Triple<String, String, String>? = null,
+    /** 组尾附加的一行（在内容的 16dp 边距外，整行可点），比如指去别的页。 */
+    trailing: (@Composable () -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val saved = rememberKeyboardInputPreferences()
@@ -163,7 +162,7 @@ internal fun InputExperienceSettings(
                         settings = settings.copy(reverseSymbolSwipe = it); settings.save(context)
                     })
             }
-            Text("角标与动作滑动距离、选字母与拂动距离在「按键与手势 › 键盘滑动」统一调整。",
+            Text("角标与动作滑动距离、选字母与拂动距离在「按键与手势 › 键上滑动」统一调整。",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             }
@@ -389,7 +388,7 @@ internal fun InputExperienceSettings(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text("键盘面板滑动光标", style = MaterialTheme.typography.titleSmall)
-                            Text("在键盘上（含空格）左右滑动移动光标，按住 Shift 滑动是选中文字", style = MaterialTheme.typography.bodySmall)
+                            Text("所有键盘的「键上滑动」都选「移动光标」：在键盘上左右滑移光标，按住 Shift 滑是选中；关掉时这些键盘回到角标。只想某个键盘移光标，在上面那一行单独选", style = MaterialTheme.typography.bodySmall)
                             if (lock != null) SettingsLockNote(lock)
                         }
                         Switch(checked = on, enabled = lock == null, colors = settingsSwitchColors(),
@@ -508,6 +507,23 @@ internal fun InputExperienceSettings(
                         settings = settings.copy(handwritingRecognizeWhileWriting = it); settings.save(context)
                     })
             }
+            // 用笔（12-13 他：「S Pen 拔出来没有自动切换手写，也没有能直接在输入框写字」）：三项默认都开，关掉就是以前的样子。
+            PenSwitchRow("拔出笔自动手写",
+                "拔出 S Pen、或用笔点输入框时打开手写板；插回笔、或用手指点输入框时回到原来的键盘（小鹤、九键、14 键、自建布局照原样）。" +
+                    "号码、密码框不切",
+                settings.penAutoHandwriting, "pen-auto-handwriting") {
+                settings = settings.copy(penAutoHandwriting = it); settings.save(context)
+            }
+            PenSwitchRow("输入框上直接用笔写",
+                "不弹键盘，用笔在输入框上写字，停笔后直接上屏。" + stylusFieldStatus(context),
+                settings.stylusFieldHandwriting, "stylus-field-handwriting") {
+                settings = settings.copy(stylusFieldHandwriting = it); settings.save(context)
+            }
+            PenSwitchRow("键盘上用笔写字",
+                "任何中文键盘上，笔划过就是写字，笔点键照常打字；手指照常打字和滑动，笔不会滑行。笔在屏幕上时手掌碰到键不算",
+                settings.penKeyboardInk, "pen-keyboard-ink") {
+                settings = settings.copy(penKeyboardInk = it); settings.save(context)
+            }
             Column(Modifier.settingsSearchAnchor("手写公式两边的标记", bleed = 16.dp, bleedVertical = 6.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("手写公式两边的标记", style = MaterialTheme.typography.titleSmall)
                 Text("公式上屏时两边加的标记", style = MaterialTheme.typography.bodySmall)
@@ -570,6 +586,11 @@ internal fun InputExperienceSettings(
             }
             }
         }
+        // 组尾附一行（如「按键与手势 › 角标与长按」末尾指去「自定义按键」改每个键）；收起时不画。
+        if (expanded && trailing != null) {
+            HorizontalDivider(Modifier.padding(horizontal = 16.dp))
+            trailing()
+        }
     })
 }
 
@@ -595,8 +616,8 @@ internal fun symbolLongPressLabel(seconds: Float): String =
     String.format(java.util.Locale.ROOT, "%.2f", normalizeSymbolLongPressSeconds(seconds)).trimEnd('0').trimEnd('.')
 
 /**
- * 「按键与手势」页顶部的「键盘滑动」快捷分组（12-10 解除五选一强制互斥）：
- * 各滑动手势按所属布局与打字状态独立开关、自由并存，不再互相清零；遵循整行开关规范（标题 + 一行说明 + 右侧 Switch）。
+ * 「按键与手势」页顶部的「键上滑动」：每类键盘一个单选（他 12-08「我的键盘滑动只能有一种功能」；12-13「不同语言、不同键盘被一起锁住是 bug」）。
+ * 一个键盘只做选中的那一种，空闲和打拼音时一样；选这一行不改别的键盘，也没有任何锁。键盘怎么归类见 [com.kingzcheung.xime.ui.keyboard.SlideKeyboard.of]。
  */
 @Composable
 internal fun KeySlideModeSection() {
@@ -604,8 +625,12 @@ internal fun KeySlideModeSection() {
     var settings by remember { mutableStateOf(KeyboardInputPreferences.read(context)) }
     val currentPrefs = rememberKeyboardInputPreferences()
     LaunchedEffect(currentPrefs) { settings = currentPrefs }
-    SettingsSection(title = "键盘滑动") {
-        KeySlideModeToggles(settings, edgePadding = true) {
+    SettingsSection(title = "键上滑动") {
+        Text("每个键盘只做一种滑动，选哪种这个键盘就只做哪种；没选角标的键盘，角标改为长按弹出。各键盘分开选，互不影响。",
+            Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        HorizontalDivider()
+        KeySlideModeToggles(settings) {
             settings = it
             it.save(context)
         }
@@ -632,60 +657,59 @@ internal fun KeySlideModeSection() {
     }
 }
 
+/** 四类键盘各一行；新手页等别处也可以直接放这一组。 */
 @Composable
 internal fun KeySlideModeToggles(
     settings: KeyboardInputPreferences,
-    edgePadding: Boolean = true,
     onChange: (KeyboardInputPreferences) -> Unit,
 ) {
-    val cursorLock = com.kingzcheung.xime.ui.keyboard.KeySlideMode.lockFor(settings, com.kingzcheung.xime.ui.keyboard.KeySlideMode.GLIDE)?.message
-    val t9FlickLock = com.kingzcheung.xime.ui.keyboard.InputGestureLocks.lockFor(
-        settings, com.kingzcheung.xime.ui.keyboard.InputGestureLock.Option.T9_FLICK_LETTERS, true,
-    )?.message ?: com.kingzcheung.xime.ui.keyboard.InputGestureLocks.lockFor(
-        settings, com.kingzcheung.xime.ui.keyboard.InputGestureLock.Option.T9_FLICK_LETTERS, false,
-    )?.takeIf { settings.t9FlickLetters }?.message
-    val anyGlideOn = settings.englishGlideActive || settings.chineseGlideActive || settings.t9GlideActive
-    fun flip(mode: com.kingzcheung.xime.ui.keyboard.KeySlideMode, on: Boolean) {
-        onChange(com.kingzcheung.xime.ui.keyboard.KeySlideMode.toggle(settings, mode, on))
-    }
-    Column(
-        Modifier.settingsSearchAnchor("键盘滑动")
-            .then(if (edgePadding) Modifier else Modifier.requiredWidthIn(min = 0.dp))
-            .testTag("key-slide-mode")
-    ) {
-        SettingsToggleItem(Icons.TwoTone.SwipeVertical, "角标符号",
-            "上下滑动按键输入角标里的符号和数字；开启滑行或手写的按键自动改为长按弹出角标",
-            checked = settings.cornerSymbolInput,
-            onCheckedChange = { flip(com.kingzcheung.xime.ui.keyboard.KeySlideMode.CORNER_SYMBOL, it) })
+    Column(Modifier.testTag("key-slide-mode")) {
+        KeySlideKeyboardRow("中文字母键盘滑动", com.kingzcheung.xime.ui.keyboard.SlideKeyboard.CHINESE_LETTERS, settings, onChange)
         HorizontalDivider()
-        SettingsToggleItem(Icons.TwoTone.SwapHoriz, "双字母键左右滑",
-            "14 键与合并键左滑输入左边的字母、右滑输入右边的，与角标上下滑同时生效",
-            checked = settings.fourteenLetterSwipeActive,
-            lockMessage = cursorLock?.takeIf { !settings.fourteenLetterSwipe },
-            onCheckedChange = { onChange(settings.copy(fourteenLetterSwipe = it, keySlideMode = null)) })
+        KeySlideKeyboardRow("合并键键盘滑动", com.kingzcheung.xime.ui.keyboard.SlideKeyboard.MERGED, settings, onChange)
         HorizontalDivider()
-        SettingsToggleItem(Icons.TwoTone.OpenWith, "拂动输入",
-            "九键上下左右滑选字母，数字改为长按",
-            checked = settings.t9FlickLettersActive && !settings.t9GlideActive,
-            lockMessage = cursorLock?.takeIf { !settings.t9FlickLetters } ?: t9FlickLock,
-            onCheckedChange = { flip(com.kingzcheung.xime.ui.keyboard.KeySlideMode.FLICK, it) })
+        KeySlideKeyboardRow("九键滑动", com.kingzcheung.xime.ui.keyboard.SlideKeyboard.T9, settings, onChange)
         HorizontalDivider()
-        SettingsToggleItem(Icons.TwoTone.Gesture, "滑行输入",
-            "一笔划过多个按键输入整词；英文、中文 26 键与九键可在「键盘布局 › 滑行输入」分别开关",
-            checked = anyGlideOn,
-            lockMessage = cursorLock?.takeIf { !anyGlideOn },
-            onCheckedChange = { flip(com.kingzcheung.xime.ui.keyboard.KeySlideMode.GLIDE, it) })
-        HorizontalDivider()
-        SettingsToggleItem(Icons.TwoTone.FilterAlt, "笔画辅助",
-            "打拼音时在键盘上划横竖撇点折筛候选字，未打拼音时不影响角标滑动与键盘手写",
-            checked = settings.strokeAssistSlideActive,
-            lockMessage = cursorLock?.takeIf { !settings.strokeAssistSlide },
-            onCheckedChange = { flip(com.kingzcheung.xime.ui.keyboard.KeySlideMode.STROKE_ASSIST, it) })
-        HorizontalDivider()
-        SettingsToggleItem(Icons.TwoTone.Draw, "键盘手写",
-            "中文 26 键未打拼音时直接在字母区手写认字，点按照常打字母，可与英文滑行和笔画辅助并存",
-            checked = settings.keyboardHandwritingActive,
-            lockMessage = cursorLock?.takeIf { !settings.keyboardHandwriting },
-            onCheckedChange = { flip(com.kingzcheung.xime.ui.keyboard.KeySlideMode.HANDWRITING, it) })
+        KeySlideKeyboardRow("英文及其他语言键盘滑动", com.kingzcheung.xime.ui.keyboard.SlideKeyboard.OTHER_LETTERS, settings, onChange)
     }
 }
+
+/** 一类键盘的单选：标题下一行说清选中这一项后滑动做什么（[com.kingzcheung.xime.ui.keyboard.SlideKeyboard.describe]）。 */
+@Composable
+private fun KeySlideKeyboardRow(
+    title: String,
+    keyboard: com.kingzcheung.xime.ui.keyboard.SlideKeyboard,
+    settings: KeyboardInputPreferences,
+    onChange: (KeyboardInputPreferences) -> Unit,
+) {
+    val selected = settings.keySlides[keyboard]
+    SettingsChoiceRow(title, keyboard.title + "：" + keyboard.describe(selected)) {
+        SettingsSegmented(keyboard.options, selected, { it.short }, "key-slide-${keyboard.name.lowercase()}",
+            key = { it.name.lowercase() }) { onChange(settings.withKeySlide(keyboard, it)) }
+    }
+}
+
+/** 用笔的三个开关一行一个（同「手写边写边识别」的排法）。 */
+@Composable
+private fun PenSwitchRow(title: String, summary: String, checked: Boolean, tag: String, onChange: (Boolean) -> Unit) {
+    Row(Modifier.settingsSearchAnchor(title, bleed = 16.dp, bleedVertical = 6.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleSmall)
+            Text(summary, style = MaterialTheme.typography.bodySmall)
+        }
+        Switch(checked = checked, colors = settingsSwitchColors(), modifier = Modifier.testTag(tag), onCheckedChange = onChange)
+    }
+}
+
+/**
+ * 「输入框上直接用笔写」能不能用：系统要 Android 14 起，且系统设置里「在文本框中书写」开着（stylus_handwriting_enabled，
+ * 系统设置项，输入法只能读）。读不到这项按开算（系统默认开）。
+ */
+private fun stylusFieldStatus(context: android.content.Context): String {
+    if (!com.kingzcheung.xime.platform.AndroidPlatform.editorToolType) return "（需要 Android 14 及以上，这台手机用不了）"
+    val on = runCatching {
+        android.provider.Settings.Secure.getInt(context.contentResolver, "stylus_handwriting_enabled", 1)
+    }.getOrDefault(1) != 0
+    return if (on) "" else "（系统设置里「在文本框中书写」现在是关的，要在系统里打开）"
+}
+

@@ -47,6 +47,25 @@ class EditorCursorTest {
         }
     }
 
+    // #1058：应用多行框里一整段没换行的长文字，上下键要逐个视觉行走（宿主折行），不能跳到全文首尾。
+    @Test fun `physical up and down in a multi-line host field go to the host except at the document edges`() {
+        val text = "a long paragraph that the host wraps over several visual lines"
+        val middle = editor(20, text = text)
+        doReturn(true).whenever(middle).sendKeyEvent(any())
+        val cursor = EditorCursor()
+        assertEquals(true, cursor.movePhysical(middle, KeyEvent.KEYCODE_DPAD_UP, multiLine = true))
+        assertEquals(true, cursor.movePhysical(middle, KeyEvent.KEYCODE_DPAD_DOWN, multiLine = true))
+        verify(middle, times(4)).sendKeyEvent(any())
+        verify(middle, never()).setSelection(0, 0)
+        verify(middle, never()).setSelection(text.length, text.length)
+        val start = editor(0, text = text)
+        val end = editor(text.length, text = text)
+        assertEquals(false, cursor.movePhysical(start, KeyEvent.KEYCODE_DPAD_UP, multiLine = true))
+        assertEquals(false, cursor.movePhysical(end, KeyEvent.KEYCODE_DPAD_DOWN, multiLine = true))
+        verify(start, never()).sendKeyEvent(any())
+        verify(end, never()).sendKeyEvent(any())
+    }
+
     @Test fun `physical arrows stay inside the editor at a known edge even when the selection is refused`() {
         val start = editor(0)
         val end = editor(4)

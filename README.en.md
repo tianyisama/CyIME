@@ -163,6 +163,7 @@ CyIME builds on the projects, data and models below. Thanks to all their authors
 | [opus-mt-zh-en](https://huggingface.co/Helsinki-NLP/opus-mt-zh-en) | Helsinki-NLP | Reference translations of common phrases in the gloss (generated offline on a PC) | CC BY 4.0 |
 | [FrequencyWords](https://github.com/hermitdave/FrequencyWords) | Hermit Dave | Spanish word list | Code MIT; lists CC BY-SA 4.0 |
 | [ChaiPUA font](https://github.com/tansongchen/input) | Tan Songchen (tansongchen) | Shows Wubi radicals and other extension characters | Not stated in the font |
+| [Plangothic](https://github.com/Fitzgerald-Porthmouth-Koenigsegg/Plangothic-Project) | Plangothic Project | Fallback glyphs (renamed CyIME Han Ext) so extension characters the phone font lacks (𰻝 biang…) show in candidates | SIL OFL 1.1 |
 
 ### Corpora (for CyIME's own models)
 
@@ -170,8 +171,8 @@ CyIME builds on the projects, data and models below. Thanks to all their authors
 | --- | --- | --- | --- |
 | [LCCC](https://github.com/thu-coai/CDial-GPT) (Large-scale Cleaned Chinese Conversation) | Tsinghua University CoAI group | 9-key phrase model, base prediction table, 26-key word frequencies | MIT |
 | [OpenSubtitles](https://opus.nlpl.eu/OpenSubtitles/corpus/version/OpenSubtitles) (OPUS) | opensubtitles.org; OPUS | Spoken part of the 9-key phrase model | Not stated |
-| [Natural Language Corpus Data](https://github.com/norvig/pytudes) | Peter Norvig | English glide word and word-pair frequencies | MIT |
-| [Cornell Movie-Dialogs Corpus](https://www.cs.cornell.edu/~cristian/Cornell_Movie-Dialogs_Corpus.html) | Cristian Danescu-Niculescu-Mizil, Lillian Lee | Spoken word pairs for English glide | Public research data |
+| [Tatoeba](https://tatoeba.org/) | Tatoeba contributors | English glide and next-word frequencies and word pairs (counts only) | CC BY 2.0 FR |
+| [Taskmaster-1](https://github.com/google-research-datasets/Taskmaster) | Google | Spoken word pairs for English glide and next word (counts only) | CC BY 4.0 |
 | [MathWriting](https://github.com/google-research/google-research/tree/master/mathwriting) | Google | Training the formula handwriting model | CC BY-NC-SA 4.0 |
 
 ### Speech, recognition and inference

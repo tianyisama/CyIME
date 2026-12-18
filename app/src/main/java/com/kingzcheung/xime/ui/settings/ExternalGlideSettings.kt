@@ -11,7 +11,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.twotone.Gesture
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -66,7 +65,7 @@ internal fun ExternalGlideSchemeItems(settings: KeyboardInputPreferences, onChan
         HorizontalDivider()
         val current = settings.externalGlideEncodings[id]
         val label = current?.let { encoding -> choices.encodings.firstOrNull { it.first == encoding }?.second } ?: "不滑行"
-        SettingsItem(Icons.TwoTone.Gesture, "$name 滑行",
+        SettingsItem(com.kingzcheung.xime.keyboard.GlideTypingIcon, "$name 滑行",
             if (settings.chineseGlideTyping) "导入的方案，选它用的拼音规则" else "导入方案，需先打开「中文滑行」",
             onClick = { editing = id to name }, showArrow = true, status = label, searchKey = "导入方案滑行 $id")
     }

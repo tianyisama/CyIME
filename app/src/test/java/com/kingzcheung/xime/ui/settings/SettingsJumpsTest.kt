@@ -50,7 +50,10 @@ class SettingsJumpsTest {
             KeyboardInputPreferences(t9SpaceSwipeUpZero = true),
             KeyboardInputPreferences(spaceHold = com.kingzcheung.xime.ui.keyboard.SpaceHoldAction.VOICE_TOGGLE, voiceSwipeCancel = true),
         ).flatMap { InputGestureLocks.of(it) }.map { it.message }.distinct()
-        assertTrue(all.size >= 7)
+        // 12-13 起滑行、拂动、笔画、手写、键盘移光标、角标之间没有锁了（每个键盘各选一种），剩 Shift 两把、空格上滑两把。
+        assertTrue(all.size >= 4)
+        // 说明里指到「键上滑动」这一组。
+        assertNotNull(settingsJumpEntry("按键与手势 › 键上滑动"))
         for (message in all) {
             val names = bracketed.findAll(message).map { it.groupValues[1] }.toList()
             assertEquals(message, 1, names.size)

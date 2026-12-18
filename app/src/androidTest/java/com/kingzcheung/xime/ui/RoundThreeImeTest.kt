@@ -33,7 +33,7 @@ class RoundThreeImeTest {
         val context = instrumentation.targetContext
         val prefs = SettingsPreferences.getPrefsPublic(context)
         val keys = listOf(SettingsPreferences.KEY_SHOW_CANDIDATE_CANCEL_BUTTON, "floating_mode", "floating_offset_x", "floating_offset_y",
-            "keyboard_height_dp", "keyboard_bottom_padding_dp", "keyboard_opacity",
+            "keyboard_height_dp", "keyboard_bottom_padding_dp", "keyboard_opacity", "floating_keyboard_opacity",
             "current_schema", "current_schema_dual", "mode_change_target", "input_mode_order", "toolbar_buttons")
         val saved = (keys + bottomCalibrationFixtureKeys).associateWith { prefs.all[it] }
         val previousIme = Settings.Secure.getString(context.contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD)
@@ -45,6 +45,8 @@ class RoundThreeImeTest {
         var previousSavedAscii = false
         lateinit var editor: EditText
         try {
+            // Written for a portrait phone (portrait settings, 九键末行 gap): turn a landscape tablet portrait.
+            instrumentation.freezeOrientation(landscape = false)
             SettingsPreferences.setShowCandidateCancelButton(context, true)
             val (userDir, sharedDir) = RimeConfigHelper.initializeRimeDataAsync(context)
             engine.initialize(userDir, sharedDir)
@@ -55,13 +57,14 @@ class RoundThreeImeTest {
             previousSavedAscii = engine.getUserConfigBool("var/option/ascii_mode")
             SettingsPreferences.setKeyboardHeightDp(context, 300)
             SettingsPreferences.setKeyboardBottomPaddingDp(context, 80)
-            SettingsPreferences.setKeyboardOpacity(context, 1f)
             SettingsPreferences.setFloatingMode(context, true)
+            // 固定、悬浮各存一份透明度：先切到悬浮再设，设的是悬浮那份。
+            SettingsPreferences.setKeyboardOpacity(context, 1f)
             SettingsPreferences.setFloatingOffsetY(context, 120)
             shell("ime enable $ime")
             shell("ime set $ime")
             rule.setContent {
-                AndroidView(factory = { EditText(it).also { view -> editor = view; view.hint = "真实输入法回归输入框" } },
+                AndroidView(factory = { EditText(it).withoutAutofill().also { view -> editor = view; view.hint = "真实输入法回归输入框" } },
                     modifier = Modifier.fillMaxWidth().height(80.dp))
             }
             val density = context.resources.displayMetrics.density
@@ -84,8 +87,9 @@ class RoundThreeImeTest {
                 rule.chooseModeThroughLanguageAndPanel(schemaId)
             }
             showSchema("t9_pinyin")
-            rule.waitUntil(30_000) { rule.onAllNodesWithText("符号").fetchSemanticsNodes().isNotEmpty() }
-            val symbol = rule.onNodeWithText("符号").fetchSemanticsNode()
+            // 九键末行的模式键（!@#）。9-24 起键上写的是「!@#」不是「符号」，按标记找，不按字。
+            rule.waitUntil(30_000) { rule.onAllNodesWithTag("mode-slot-1", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+            val symbol = rule.onNodeWithTag("mode-slot-1", useUnmergedTree = true).fetchSemanticsNode()
             val bar = rule.onNodeWithTag("floating-drag-bar").fetchSemanticsNode()
             assertTrue("九键末行与拖条之间不能残留80dp留白",
                 bar.positionOnScreen.y - (symbol.positionOnScreen.y + symbol.size.height) < 55f * density)
@@ -485,6 +489,7 @@ class RoundThreeImeTest {
             screenshot("failure")
             throw failure
         } finally {
+            instrumentation.unfreezeOrientation()
             if (previousSchema.isNotEmpty()) {
                 engine.switchSchema(previousSchema)
                 engine.setOption("ascii_mode", previousAscii)

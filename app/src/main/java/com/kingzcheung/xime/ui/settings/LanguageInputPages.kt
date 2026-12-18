@@ -161,12 +161,12 @@ internal fun EnglishSuggestionToggles() {
     EnglishNextWordToggle()
 }
 
-/** #101 英文下一词（默认关）；输入法每次按空格时读这个开关，改了马上生效。 */
+/** #101 英文下一词（12-14 起默认开，同中文上屏联想）；输入法每次按空格时读这个开关，改了马上生效。 */
 @Composable
 private fun EnglishNextWordToggle() {
     val context = LocalContext.current
     val prefs = remember { com.kingzcheung.xime.settings.SettingsPreferences.getPrefsPublic(context) }
-    var on by remember { mutableStateOf(prefs.getBoolean(com.kingzcheung.xime.service.EnglishNextWords.PREF_KEY, false)) }
+    var on by remember { mutableStateOf(com.kingzcheung.xime.service.EnglishNextWords.isEnabled(context)) }
     SettingsToggleItem(Icons.TwoTone.Translate, "英文下一词",
         "按空格后提示下一个英文单词",
         checked = on, onCheckedChange = {
@@ -213,7 +213,7 @@ private fun EnglishInputSection() {
         AutoSpaceLegend("english-punctuation-space-legend", "打 ,", "Hello,", "|", input.englishPunctuationSpace)
         HorizontalDivider()
         SettingsToggleItem(Icons.TwoTone.Spellcheck, "拼错时给正确的词",
-            "打错时给出常用词，如 teh → the",
+            "按键盘上的键距给改对的词，如 fime → fine、thankyou → thank you；只进候选栏，空格照旧",
             checked = input.englishTypoCorrection, onCheckedChange = { input.copy(englishTypoCorrection = it).save(context) })
         HorizontalDivider()
         SettingsToggleItem(Icons.TwoTone.FontDownload, "单独的 i 改成 I",

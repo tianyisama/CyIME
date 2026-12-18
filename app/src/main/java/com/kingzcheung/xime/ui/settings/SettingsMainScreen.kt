@@ -114,7 +114,9 @@ fun SettingsMainContent(
     val skippedUpdate by com.kingzcheung.xime.update.AppUpdater.skipped.collectAsState()
     val updatePrompt = rememberAppUpdatePrompt()
     AppUpdatePromptDialogs(updatePrompt)
-    SentenceModelPromptDialog()
+    // 轻量版没装好整句模型时首页顶上一行进度（12-14 他：必定装上，不再问「以后再说」）。
+    val sentenceModel by com.kingzcheung.xime.model.SentenceModelGuarantee.status.collectAsState()
+    LaunchedEffect(Unit) { com.kingzcheung.xime.model.SentenceModelGuarantee.ensure(context) }
     var showReleaseNotesNotice by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         showReleaseNotesNotice = withContext(Dispatchers.IO) { com.kingzcheung.xime.update.ReleaseNotes.shouldPromptNow(context) }
@@ -159,6 +161,21 @@ fun SettingsMainContent(
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             item { SettingsSearchField(searchQuery, { searchQuery = it }) }
+            com.kingzcheung.xime.model.SentenceModelGuarantee.noticeText(sentenceModel)?.let { notice ->
+                item {
+                    SettingsSection(title = stringResource(R.string.section_model_download), searchKey = "模型下载", content = {
+                        SettingsItem(
+                            icon = Icons.TwoTone.CloudDownload,
+                            title = "整句模型还没装好", searchKey = "整句模型还没装好",
+                            subtitle = notice,
+                            status = if (sentenceModel is com.kingzcheung.xime.model.SentenceModelGuarantee.Status.Downloading) "下载中" else "自动重试",
+                            statusTone = SettingsStatusTone.WARNING,
+                            // 点进模型管理看进度，也可以在那里改下完整或精简（下好替换小模型）。
+                            onClick = { onNavigateToRoute(SettingsRoutes.ModelLocal) }
+                        )
+                    })
+                }
+            }
             if (waitingModelBytes > 0) item {
                 SettingsSection(title = stringResource(R.string.section_model_download), searchKey = "模型下载", content = {
                     SettingsItem(

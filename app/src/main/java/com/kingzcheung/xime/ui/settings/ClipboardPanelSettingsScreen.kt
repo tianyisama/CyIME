@@ -53,6 +53,8 @@ import com.kingzcheung.xime.ui.menubar.CLIPBOARD_CARD_TEXT_SIZE_CHOICES
 import com.kingzcheung.xime.ui.menubar.CLIPBOARD_CARD_TEXT_SIZE_KEY
 import com.kingzcheung.xime.ui.menubar.CLIPBOARD_CLOSE_AFTER_PASTE_KEY
 import com.kingzcheung.xime.ui.menubar.CLIPBOARD_PASTE_TO_TOP_KEY
+import com.kingzcheung.xime.ui.menubar.CLIPBOARD_SNIPPETS_KEY
+import com.kingzcheung.xime.ui.menubar.clipboardShowsSnippets
 import com.kingzcheung.xime.ui.menubar.clipboardCardTextPercent
 import com.kingzcheung.xime.ui.menubar.clipboardClosesAfterPaste
 
@@ -229,6 +231,7 @@ private fun ClipboardPasteSettings() {
     var keepBarOnDelete by remember { mutableStateOf(prefs.getBoolean(CLIPBOARD_BAR_KEEP_ON_DELETE_KEY, false)) }
     var showInBar by remember { mutableStateOf(clipboardShowsInCandidateBar(context)) }
     var pasteToTop by remember { mutableStateOf(prefs.getBoolean(CLIPBOARD_PASTE_TO_TOP_KEY, false)) }
+    var snippets by remember { mutableStateOf(clipboardShowsSnippets(prefs)) }
     SettingsSection(title = "粘贴", content = {
         // #929：默认关＝和以前一样（退格先收起建议条）；打开后才是「只删字、同音字优先、框空才收、验证码 10 秒」。
         SettingsToggleItem(
@@ -271,6 +274,17 @@ private fun ClipboardPasteSettings() {
             onCheckedChange = {
                 pasteToTop = it
                 prefs.edit().putBoolean(CLIPBOARD_PASTE_TO_TOP_KEY, it).apply()
+            },
+        )
+        // 他 12-13（参照微信输入法）：复制一大段后直接点出里面的一小段。默认开。
+        SettingsToggleItem(
+            icon = Icons.TwoTone.ContentPaste,
+            title = "记录下显示可点的片段",
+            subtitle = "网址、号码、邮箱、短语、英文词组拆成小块，点一下只上屏那一段",
+            checked = snippets,
+            onCheckedChange = {
+                snippets = it
+                prefs.edit().putBoolean(CLIPBOARD_SNIPPETS_KEY, it).apply()
             },
         )
     })

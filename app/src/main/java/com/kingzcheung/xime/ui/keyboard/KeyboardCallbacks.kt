@@ -50,6 +50,10 @@ data class KeyboardCallbacks(
     val onToggleSchemaSwitch: ((SchemaSwitchUiState) -> Unit)? = null,
     val onHideKeyboard: (() -> Unit)? = null,
     val onSwitchKeyboard: (() -> Unit)? = null,
+    /** 引擎起不来时的基础键盘：文字直接上屏、删除回车发系统按键、「重试」马上再准备一次（12-13 P0 排查 R02）。 */
+    val onBasicText: ((String) -> Unit)? = null,
+    val onBasicKeyCode: ((Int) -> Unit)? = null,
+    val onRetryEngine: (() -> Unit)? = null,
     /** 「正在准备」时点「先不换」：不等了，留在现在的键盘。 */
     val onCancelSchemePreparing: (() -> Unit)? = null,
     val onToolbarEditingAction: ((String) -> Unit)? = null,
@@ -96,6 +100,8 @@ data class KeyboardCallbacks(
     // UndoCallbacks
     val startDeleteHold: (() -> DeleteHoldSession)? get() = undo.startDeleteHold
     val onUndoForget: (() -> Unit)? get() = undo.onUndoForget
+    /** 左右滑走「已忘记…」那一行（12-11）：只收起提示，刚删的词库结果不动。 */
+    val onDismissForgetUndo: (() -> Unit)? get() = undo.onDismissForgetUndo
     // GlideCallbacks
     val onGlideWord: ((List<com.kingzcheung.xime.glide.GlideCandidate>, (String) -> String) -> Unit)? get() = glide.onGlideWord
     val onGlideCode: ((String, List<String>, Long?) -> Unit)? get() = glide.onGlideCode
@@ -160,6 +166,10 @@ data class KeyboardCallbacks(
     var onConsumeStrokeDelete: (() -> Boolean)?
         get() = preeditEdit.onConsumeStrokeDelete
         set(value) { preeditEdit.onConsumeStrokeDelete = value }
+    /** 笔画筛选开着时空格上屏筛出来的首选（#991）；返回 true 表示已处理。 */
+    var onStrokeFilterSpace: (() -> Boolean)?
+        get() = preeditEdit.onStrokeFilterSpace
+        set(value) { preeditEdit.onStrokeFilterSpace = value }
     var onSentenceHorizontalDelete: (() -> Unit)?
         get() = preeditEdit.onSentenceHorizontalDelete
         set(value) { preeditEdit.onSentenceHorizontalDelete = value }
@@ -222,12 +232,14 @@ data class KeyboardCallbacks(
     val onQuickSendEditItem: ((Long, String, String) -> Unit)? get() = toolPanel.onQuickSendEditItem
     val onQuickSendFormFocusChange: ((Boolean) -> Unit)? get() = toolPanel.onQuickSendFormFocusChange
     val onQuickSendCodeFocusChange: ((Boolean) -> Unit)? get() = toolPanel.onQuickSendCodeFocusChange
+    val onAddPersonalKaomoji: (() -> Unit)? get() = toolPanel.onAddPersonalKaomoji
     // FloatingCallbacks
     val onFloatingModeChange: ((Boolean) -> Unit)? get() = floating.onFloatingModeChange
     val onFloatingKeyboardDrag: ((dx: Float, dy: Float) -> Unit)? get() = floating.onFloatingKeyboardDrag
     val onFloatingKeyboardDragEnd: (() -> Unit)? get() = floating.onFloatingKeyboardDragEnd
     val onFloatingKeyboardRotate: ((degrees: Float) -> Unit)? get() = floating.onFloatingKeyboardRotate
     val onFloatingKeyboardResize: ((widthDp: Int, heightDp: Int, offsetXDp: Int, bottomOffsetDp: Int) -> Unit)? get() = floating.onFloatingKeyboardResize
+    val onOneHandedToggle: (() -> Unit)? get() = floating.onOneHandedToggle
     val onOneHandedSwitchSide: (() -> Unit)? get() = floating.onOneHandedSwitchSide
     val onOneHandedExpand: (() -> Unit)? get() = floating.onOneHandedExpand
 }
@@ -337,6 +349,7 @@ data class PreeditEditCallbacks(
     var onExitPreeditEditor: (() -> Unit)? = null,
     var onPreeditKeyInput: ((String) -> Boolean)? = null,
     var onConsumeStrokeDelete: (() -> Boolean)? = null,
+    var onStrokeFilterSpace: (() -> Boolean)? = null,
     var onSentenceHorizontalDelete: (() -> Unit)? = null,
     /** Touch cursor gestures can enter preedit editing; physical arrows never call this. */
     var onPreeditCursorMove: ((String) -> Boolean)? = null,
@@ -355,6 +368,8 @@ data class UndoCallbacks(
     val startDeleteHold: (() -> DeleteHoldSession)? = null,
     /** 长按删除候选后键盘顶上的「撤销」：把刚删的放回。 */
     val onUndoForget: (() -> Unit)? = null,
+    /** 左右滑走「已忘记…」那一行：只收起提示（和 3 秒到时、按键收起同一条路），词库结果不动。 */
+    val onDismissForgetUndo: (() -> Unit)? = null,
 )
 
 /** 候选长按卡片（删除、固定、拆词重选）和候选展开页。见 [KeyboardCallbacks]。 */
@@ -473,6 +488,8 @@ data class ToolPanelCallbacks(
     val onQuickSendFormFocusChange: ((Boolean) -> Unit)? = null,
     /** 快捷发送表单"触发编码"输入框焦点变化（决定按键输入路由到编码框）。 */
     val onQuickSendCodeFocusChange: ((Boolean) -> Unit)? = null,
+    /** 打开「添加颜文字」键盘输入框，保存或取消后回到「颜文字 › 我的」。 */
+    val onAddPersonalKaomoji: (() -> Unit)? = null,
 )
 
 /** 悬浮键盘：切换、拖动、旋转、改大小。见 [KeyboardCallbacks]。 */
@@ -484,6 +501,7 @@ data class FloatingCallbacks(
     val onFloatingKeyboardRotate: ((degrees: Float) -> Unit)? = null,
     /** 普通悬浮态拖四角角标松手：保存新的悬浮宽高与位置（不经过调节界面）。 */
     val onFloatingKeyboardResize: ((widthDp: Int, heightDp: Int, offsetXDp: Int, bottomOffsetDp: Int) -> Unit)? = null,
+    val onOneHandedToggle: (() -> Unit)? = null,
     val onOneHandedSwitchSide: (() -> Unit)? = null,
     val onOneHandedExpand: (() -> Unit)? = null,
 )

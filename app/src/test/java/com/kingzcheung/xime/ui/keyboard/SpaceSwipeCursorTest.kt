@@ -77,11 +77,12 @@ class SpaceSwipeCursorTest {
         assertEquals("横滑不该开语音", 0, voiceStarts)
     }
 
-    @Test fun `swipe on space does nothing when keyboard swipe is off`() {
+    /** 12-13：空格是功能键，不归各键盘「键上滑动」管；没有键盘选「移动光标」时横滑空格照样移光标。 */
+    @Test fun `swipe on space moves the cursor even when no keyboard chose cursor`() {
         setKey(CursorGestureMode.NONE)
         rule.mainClock.autoAdvance = false
         swipeRight()
-        assertEquals(0, moved)
+        assertTrue("没移光标：$moved", moved > 0)
         assertEquals(0, spaces)
         assertEquals(0, voiceStarts)
     }

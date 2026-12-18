@@ -28,7 +28,6 @@ import com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences
 import com.kingzcheung.xime.ui.keyboard.SymbolInputMode
 
 private val keyLabels = listOf("分词", "ABC", "DEF", "GHI", "JKL", "MNO", "PQRS", "TUV", "WXYZ")
-private val keyRows = LetterSwipeBindings.t9Digits.chunked(3)
 
 private val KeyboardInputPreferences.glideOwnsLetters: Boolean
     get() = t9GlideTyping && cursorGesture != CursorGestureMode.KEYBOARD
@@ -48,39 +47,6 @@ internal fun KeyboardInputPreferences.t9SwipeEditorHint(): String {
         !cornerSymbolInput -> "点按键设置${direction}动作"
         symbolInputMode == SymbolInputMode.LONG_PRESS -> "点按键设置${direction}动作，长按输入数字"
         else -> "点按键设置${direction}动作，${if (reverseSymbolSwipe) "上滑" else "下滑"}输入数字"
-    }
-}
-
-@Composable
-internal fun T9SwipeActionEditor(settings: KeyboardInputPreferences) {
-    val context = LocalContext.current
-    var editing by rememberSaveable { mutableStateOf<String?>(null) }
-    val hint = settings.t9SwipeEditorHint()
-    Column(Modifier.settingsSearchAnchor("九键滑动动作").padding(horizontal = 16.dp, vertical = 14.dp)) {
-        Text("九键滑动动作", style = MaterialTheme.typography.titleMedium)
-        Text(hint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(top = 3.dp, bottom = 12.dp))
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            for (row in keyRows) {
-                Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    for (digit in row) {
-                        val action = settings.t9Swipes["$digit.lower"]
-                        T9SwipeKey(digit, settings.t9ActionDirection(digit), action, Modifier.weight(1f).fillMaxHeight()) {
-                            editing = digit
-                        }
-                    }
-                }
-            }
-        }
-    }
-    editing?.let { digit ->
-        val slot = "$digit.lower"
-        T9SwipeActionPicker(digit, settings.t9ActionDirection(digit), settings.t9Swipes[slot],
-            onDismiss = { editing = null }) { action ->
-            val current = LetterSwipeBindings.loadT9(context)
-            LetterSwipeBindings.saveT9(context, if (action == null) current - slot else current + (slot to action))
-            editing = null
-        }
     }
 }
 

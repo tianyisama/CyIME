@@ -62,9 +62,9 @@ object RimeConfigHelper {
 
     /** 这次要准备的是哪些语言：只看还没编译出来的启用方案，中文早已编译好时不再说「准备中文」。 */
     private fun preparingNotice(context: Context): String {
-        val build = File(context.filesDir, "rime/build")
+        val build = RimePaths.activeBuild(context)
         val missing = runCatching {
-            SchemaManager.getEnabledSchemas(context).filter { missingBuildArtifact(build, it) != null }
+            SchemaManager.getEnabledSchemas(context).filter { missingBuildArtifact(build, it, RimePaths.edit(context)) != null }
                 .map { com.kingzcheung.xime.settings.InputLanguage.forSchema(it) }
         }.getOrDefault(listOf(com.kingzcheung.xime.settings.InputLanguage.CHINESE))
         return preparingMessage(missing, firstTime = build.listFiles().isNullOrEmpty())
@@ -159,11 +159,11 @@ object RimeConfigHelper {
      * 提示里照旧写着它没编译出来。已经有能用的方案、内置拼音本身就在列表里时不动。
      */
     private fun addBuiltinWhenNothingCompiles(context: Context): Boolean {
-        val build = File(context.filesDir, "rime/build")
+        val build = RimePaths.activeBuild(context)
         val enabled = SchemaManager.getEnabledSchemas(context)
         val inputs = enabled.filter { it !in com.kingzcheung.xime.settings.CyimeInputDefaults.dependencies &&
             it != com.kingzcheung.xime.settings.InputModes.ENGLISH }
-        if (inputs.any { missingBuildArtifact(build, it) == null }) return false
+        if (inputs.any { missingBuildArtifact(build, it, RimePaths.edit(context)) == null }) return false
         val available = File(context.filesDir, "rime").listFiles().orEmpty()
             .filter { it.name.endsWith(".schema.yaml") }.map { it.name.removeSuffix(".schema.yaml") }.toSet()
         val native = SchemaManager.fallbackNativeSchema(available).firstOrNull()?.takeIf { it !in enabled } ?: return false
@@ -233,9 +233,9 @@ object RimeConfigHelper {
         if (!RimeEngine.isInitialized() || !engine.ensureSession(10_000L) || engine.getCurrentSchema().isBlank())
             return recordProblem(context, "部署失败：输入引擎没有建好会话" + storageHint(context), usable = false)
         val available = engine.getAvailableSchemas().toSet()
-        val build = File(context.filesDir, "rime/build")
+        val build = RimePaths.activeBuild(context)
         val broken = enabled.mapNotNull { id ->
-            (missingBuildArtifact(build, id) ?: if (id !in available) NOT_IN_LIST else null)?.let { id to it }
+            (missingBuildArtifact(build, id, RimePaths.edit(context)) ?: if (id !in available) NOT_IN_LIST else null)?.let { id to it }
         }.toMap()
         recordSchemaProblems(context, broken)
         if (broken.isEmpty()) return recordProblem(context, "", usable = true)
@@ -424,7 +424,8 @@ object RimeConfigHelper {
         }
         // 内置资源替换后部署哈希变了，由 ensureDeployment 增量维护：librime 按源文件校验和只重编变了的词库。
 
-        Pair(rimeDir.absolutePath, rimeDir.absolutePath)
+        // 引擎的用户目录放学习记录和源文件，共享目录是正在用的成品（脚本、opencc、词表只从这里读）。
+        Pair(RimePaths.user(context).absolutePath, RimePaths.active(context).absolutePath)
     }
 
     /**
@@ -443,7 +444,7 @@ object RimeConfigHelper {
                 SettingsPreferences.setDeploymentDone(context, false)
                 return recordProblem(context, "部署失败：输入引擎未初始化" + storageHint(context), usable = false)
             }
-            val buildDir = File(context.filesDir, "rime/build")
+            val buildDir = RimePaths.candidateBuild(context)
             val damaged = removeBrokenBuildArtifacts(buildDir)
             if (damaged.isNotEmpty()) {
                 SettingsPreferences.setDeploymentHash(context, "")
@@ -476,7 +477,7 @@ object RimeConfigHelper {
             val quick = if (buildExists && damaged.isEmpty()) quickSchemaListChange(context, parts) else null
             val quickStartedAt = android.os.SystemClock.elapsedRealtime()
             val quickDone = quick != null && engine.deploySchemaListChange(quick.added + quick.changed) &&
-                (quick.added + quick.changed).all { missingBuildArtifact(buildDir, it) == null }
+                (quick.added + quick.changed).all { missingBuildArtifact(buildDir, it, RimePaths.edit(context)) == null }
             if (quick != null) FileLogger.w(TAG, "Quick schema list update +${quick.added} -${quick.removed} ~${quick.changed} " +
                 "${if (quickDone) "done" else "failed, falling back"} in ${android.os.SystemClock.elapsedRealtime() - quickStartedAt} ms")
             // 编译出的方案列表少了启用的方案：librime 按秒级修改时间判断 default.yaml 要不要重编，
@@ -540,8 +541,9 @@ object RimeConfigHelper {
             .mapNotNull { item.find(it)?.groupValues?.get(1) }
     }
 
-    fun compiledSchemaList(context: Context): List<String>? =
-        File(context.filesDir, "rime/build/default.yaml").takeIf { it.isFile }
+    /** 编译出的方案列表，默认看正在用的那份（键盘里有哪些）。 */
+    fun compiledSchemaList(context: Context, build: File = RimePaths.activeBuild(context)): List<String>? =
+        File(build, "default.yaml").takeIf { it.isFile }
             ?.let { runCatching { compiledSchemaList(it.readText()) }.getOrNull() }
 
     /**
@@ -552,15 +554,15 @@ object RimeConfigHelper {
         if (compiled == null) emptyList() else enabled.filter { it !in compiled && built(it) }
 
     private fun dropStaleSchemaList(context: Context): Boolean {
-        val build = File(context.filesDir, "rime/build")
-        val missing = missingFromCompiledList(SchemaManager.getEnabledSchemas(context), compiledSchemaList(context)) {
+        val build = RimePaths.candidateBuild(context)
+        val missing = missingFromCompiledList(SchemaManager.getEnabledSchemas(context), compiledSchemaList(context, build)) {
             File(build, "$it.schema.yaml").isFile
         }
         return missing.isNotEmpty() && dropCompiledSchemaList(context, "missing $missing")
     }
 
     private fun dropCompiledSchemaList(context: Context, why: String): Boolean {
-        val compiled = File(context.filesDir, "rime/build/default.yaml")
+        val compiled = File(RimePaths.candidateBuild(context), "default.yaml")
         if (!compiled.isFile) return false
         FileLogger.w(TAG, "Recompiling the schema list ($why)")
         return compiled.delete()
@@ -583,12 +585,13 @@ object RimeConfigHelper {
      */
     private fun logSchemaListDiagnostics(context: Context, enabled: List<String>, available: Set<String>) {
         val rime = File(context.filesDir, "rime")
-        fun time(name: String) = File(rime, name).takeIf { it.isFile }?.lastModified()?.div(1000) ?: 0
-        val stamps = File(rime, "build/default.yaml").takeIf { it.isFile }?.readLines().orEmpty()
+        val compiled = File(RimePaths.candidateBuild(context), "default.yaml")
+        fun time(file: File) = file.takeIf { it.isFile }?.lastModified()?.div(1000) ?: 0
+        val stamps = compiled.takeIf { it.isFile }?.readLines().orEmpty()
             .dropWhile { it.trim() != "timestamps:" }.drop(1).takeWhile { it.startsWith("    ") }.joinToString(",") { it.trim() }
-        FileLogger.w(TAG, "Schema list mismatch: enabled=$enabled compiledFile=${compiledSchemaList(context)} " +
-            "engine=${available.sorted()} mtime default.yaml=${time("default.yaml")} " +
-            "default.custom.yaml=${time("default.custom.yaml")} build/default.yaml=${time("build/default.yaml")} recorded=[$stamps]")
+        FileLogger.w(TAG, "Schema list mismatch: enabled=$enabled compiledFile=${compiledSchemaList(context, RimePaths.candidateBuild(context))} " +
+            "engine=${available.sorted()} mtime default.yaml=${time(File(rime, "default.yaml"))} " +
+            "default.custom.yaml=${time(File(rime, "default.custom.yaml"))} build/default.yaml=${time(compiled)} recorded=[$stamps]")
     }
     
     fun initializeRimeData(context: Context): Pair<String, String> = runBlocking {
@@ -657,8 +660,7 @@ object RimeConfigHelper {
     }
 
     fun isDeploymentComplete(context: Context): Boolean = synchronized(deploymentLock) {
-        val rimeDir = File(context.filesDir, "rime")
-        val buildDir = File(rimeDir, "build")
+        val buildDir = RimePaths.candidateBuild(context)
         if (!buildDir.exists()) return false
 
         val enabledSchemas = SchemaManager.getEnabledSchemas(context)
@@ -700,16 +702,16 @@ object RimeConfigHelper {
 
     /** A compiled YAML alone is not a usable dictionary. Never cache that as ready. */
     internal fun hasRequiredBuildArtifacts(context: Context): Boolean {
-        val build = File(context.filesDir, "rime/build")
+        val build = RimePaths.candidateBuild(context)
         val enabled = SchemaManager.getEnabledSchemas(context)
-        return enabled.isNotEmpty() && enabled.all { missingBuildArtifact(build, it) == null }
+        return enabled.isNotEmpty() && enabled.all { missingBuildArtifact(build, it, RimePaths.edit(context)) == null }
     }
 
-    /** 方案没编译出来时返回缺的是什么（给用户看的一句），齐全时返回 null。 */
-    internal fun missingBuildArtifact(build: File, id: String): String? {
+    /** 方案没编译出来时返回缺的是什么（给用户看的一句），齐全时返回 null。[build] 是编译结果，[sources] 是放方案文件的编辑区。 */
+    internal fun missingBuildArtifact(build: File, id: String, sources: File): String? {
         val schema = File(build, "$id.schema.yaml")
         // 方案文件本身就不在（从备份恢复了导入方案的启用记录，文件没跟过来）：说清要重新导入，不是编译出错。
-        if (!schema.isFile) return if (build.parentFile?.let { File(it, "$id.schema.yaml").isFile } == false)
+        if (!schema.isFile) return if (!File(sources, "$id.schema.yaml").isFile)
             "这台设备上没有 $id.schema.yaml，请重新导入这个方案" else "没有编译出 $id.schema.yaml"
         val chinese = id in com.kingzcheung.xime.settings.ChineseSchemas.ids
         val translator = Regex("""(?ms)^translator:\s*\n(.*?)(?=^\S|\z)""")
@@ -792,12 +794,12 @@ object RimeConfigHelper {
     private fun quickSchemaListChange(context: Context, now: Map<String, String>): SchemaListChange? {
         val stored = storedDeploymentParts(context) ?: return null
         val rimeDir = File(context.filesDir, "rime")
-        val build = File(rimeDir, "build")
+        val build = RimePaths.candidateBuild(context)
         // 依赖的方案（如英文混输、反查）不在启用列表里也行，只要已经编译过、源文件没比编译结果新。
         fun compiled(id: String): Boolean {
             val output = File(build, "$id.schema.yaml")
             val newestSource = listOf("$id.schema.yaml", "$id.custom.yaml").maxOf { File(rimeDir, it).lastModified() }
-            return output.isFile && output.lastModified() >= newestSource && missingBuildArtifact(build, id) == null
+            return output.isFile && output.lastModified() >= newestSource && missingBuildArtifact(build, id, rimeDir) == null
         }
         // 别的方案用 __include/__patch 引了这个方案的内容（xxx.schema:/…）时，改它要连引它的一起重编：交给原来的部署。
         val texts = (now.keys - SHARED_PART).associateWith { id ->
@@ -1131,7 +1133,7 @@ object RimeConfigHelper {
             }
         }
         sync("", targetDir)
-        if (repairWubi86SortOrder(targetDir)) updated++
+        if (repairWubi86SortOrder(targetDir, RimePaths.candidateBuild(context))) updated++
         if (updated > 0) {
             if (registry != null) registryFile.writeText(registry.toString(2))
             if (manifest != null) manifestFile.writeText(manifest.toString(2))
@@ -1143,7 +1145,7 @@ object RimeConfigHelper {
      * 修复已落盘五笔 86 主码表（含旧内置及市场下载副本）声明 `sort: by_weight` 却无权重列，
      * 导致导入 `wubi86_extra` 时带权重的英文/扩展词（如 `bb -> BlackBerry`、`it -> IT`、`fm -> FM`）抢占二级简码首选的问题。
      */
-    internal fun repairWubi86SortOrder(targetDir: File): Boolean {
+    internal fun repairWubi86SortOrder(targetDir: File, buildDir: File): Boolean {
         val dictFile = File(targetDir, "wubi86.dict.yaml")
         if (!dictFile.isFile) return false
         val header = java.io.FileInputStream(dictFile).use { input ->
@@ -1163,7 +1165,6 @@ object RimeConfigHelper {
             .replaceFirst("version: \"4.3\"", "version: \"4.4\"")
         if (patchedHead == yamlHead) return false
         dictFile.writeText(patchedHead + full.substring(dotEnd), Charsets.UTF_8)
-        val buildDir = File(targetDir, "build")
         File(buildDir, "wubi86.table.bin").delete()
         File(buildDir, "wubi86.prism.bin").delete()
         File(buildDir, "wubi86.reverse.bin").delete()

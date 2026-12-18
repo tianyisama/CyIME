@@ -96,10 +96,6 @@ data class KeyGestureConfig(
     val longPress: LongPressConfig? = null,
 )
 
-data class KeyboardConfig(
-    val keys: Map<String, KeyGestureConfig> = emptyMap(),
-)
-
 /**
  * 键盘阴影配置，从 xime.yaml keyboard.shadow 加载。
  */
@@ -835,6 +831,23 @@ object KeysConfigHelper {
         if (DoublePinyinSchemes.usesSemicolon(schemaId)) !semicolonOnShiftSetting
         else qwertySemicolonSetting
 
+    /**
+     * 英文键盘长按字母弹出哪些分类（[EnglishLongPress]，他 12-14 要按分类自己选）。只由输入法自己的键盘交进来
+     * （KeyboardView，同分号键开关），启动时 [loadXimeConfig] 先从设置读一次。
+     */
+    @Volatile private var englishLongPressGroups: Set<EnglishLongPressGroup> = EnglishLongPress.DEFAULT
+    /** 英文键长按列表按分类排好的结果；分类或配置变了清掉。值是（排之前的列表, 排好的列表）。 */
+    private val englishLongPressCache =
+        java.util.concurrent.ConcurrentHashMap<String, Pair<LongPressConfig?, LongPressConfig?>>()
+
+    /** 分类变了就让键盘重画；没变什么都不做。 */
+    fun setEnglishLongPress(groups: Set<EnglishLongPressGroup>) {
+        if (englishLongPressGroups == groups) return
+        englishLongPressGroups = groups
+        englishLongPressCache.clear()
+        _configVersion.value++
+    }
+
     /** 开关变了就重排当前键盘；没变什么都不做。 */
     fun setSemicolonOnShift(on: Boolean) {
         if (semicolonOnShift == on) return
@@ -985,6 +998,8 @@ object KeysConfigHelper {
                 com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.DOUBLE_PINYIN_SEMICOLON_ON_SHIFT_KEY, false)
             qwertySemicolonKey = currentPrefs.getBoolean(
                 com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.QWERTY_SEMICOLON_KEY, false)
+            englishLongPressGroups = EnglishLongPress.decode(currentPrefs.getString(EnglishLongPress.PREF_KEY, null))
+            englishLongPressCache.clear()
             val symbolCustomText = readCustomText(context)
             symbolCustomZh = symbolCustomText?.let { parseKeyboardYamlSection(it, "qwerty") } ?: emptyMap()
             symbolCustomEn = symbolCustomText?.let { parseKeyboardYamlSection(it, "qwerty_en") } ?: emptyMap()
@@ -2001,8 +2016,42 @@ object KeysConfigHelper {
             swipeDown = if (digit(config.swipeDown)) empty else config.swipeDown)
     }
 
-    /** 根据输入模式获取某个按键的手势配置。 */
+    /**
+     * 根据输入模式获取某个按键的手势配置。英文键盘的字母键长按列表按「英文长按弹出」勾的分类排（[EnglishLongPress]）；
+     * 勾的是默认（只有西欧字母）时原样，和 xime.yaml 的表一样。
+     */
     fun getKeyGesture(key: String, isAsciiMode: Boolean): KeyGestureConfig? {
+        val gesture = keyGestureBeforeEnglishLongPress(key, isAsciiMode)
+        val groups = englishLongPressGroups
+        if (groups == EnglishLongPress.DEFAULT || gesture == null) return gesture
+        val normalized = key.lowercase()
+        if (normalized.isEmpty() || !normalized.all { it in 'a'..'z' }) return gesture
+        val cacheKey = "$_activeSchemaId|$isAsciiMode|$normalized|${_configVersion.value}"
+        englishLongPressCache[cacheKey]?.let { (before, after) ->
+            if (before == gesture.longPress) return if (after === before) gesture else gesture.copy(longPress = after)
+        }
+        val profile = InputProfiles.current(_activeSchemaId, isAsciiMode)
+        val after = when {
+            // 只管英文键盘；中文 26 键、西班牙/德/法等语言键盘的长按各有定论（12-01），不套。
+            !(isAsciiMode || profile.language == InputLanguage.ENGLISH) -> gesture.longPress
+            !LayoutFeatures.supports(LayoutFeature.ENGLISH_LONG_PRESS_CHOICES, profile) -> gesture.longPress
+            // xime.custom.yaml 里给这个键自己写了 long_press：照自己写的。
+            normalized.any { symbolCustomEn[it.toString()]?.longPress != null } -> gesture.longPress
+            else -> {
+                // 数字跟着位置走，和角标同一格：换了排列（AZERTY、自建）时取这个键占的 26 键那一格。
+                val arranged = letterLayout(_activeSchemaId, isAsciiMode)
+                EnglishLongPress.apply(gesture.longPress, normalized, groups) { c ->
+                    arranged?.positionLetter(c.toString())?.singleOrNull() ?: c
+                }
+            }
+        }
+        // 键 id 里带着配置版本，旧版本的项用不上了：攒多了整个清掉（一套键盘几十个键）。
+        if (englishLongPressCache.size > 512) englishLongPressCache.clear()
+        englishLongPressCache[cacheKey] = gesture.longPress to after
+        return if (after === gesture.longPress) gesture else gesture.copy(longPress = after)
+    }
+
+    private fun keyGestureBeforeEnglishLongPress(key: String, isAsciiMode: Boolean): KeyGestureConfig? {
         val normalized = key.lowercase()
         val profile = InputProfiles.current(_activeSchemaId, isAsciiMode)
         // 英文单词方案（cyime_english）不开 ascii 也是英文键盘：用英文的按键和角标，不套中文符号（11-12 反馈）。

@@ -116,9 +116,10 @@ class KeyboardBottomEdgeRenderTest {
             val buttons = listOf("delete", "emoji", "kaomoji", "enter").map { bounds("expression-$it") }
             assertTrue(buttons.all { it.left >= grid.right && it.left >= bar.right && it.width > 0 })
             assertTrue(buttons.zipWithNext().all { (a, b) -> a.bottom <= b.top && a.left == b.left })
-            assertEquals(grid.top, buttons.first().top, 1f)
-            assertEquals(grid.bottom, bar.top, 1f)
-            assertEquals(bar.bottom, buttons.last().bottom, 1f)
+            // 表情从上面工具栏打开：分类栏在上面，和右列第一个键齐顶；内容在下面，和回车齐底（他 12-13）。
+            assertEquals(bar.top, buttons.first().top, 1f)
+            assertEquals(bar.bottom, grid.top, 1f)
+            assertEquals(grid.bottom, buttons.last().bottom, 1f)
         }
         checkLayout("emoji-pages")
         rule.onNodeWithTag("expression-enter").performTouchInput { click() }

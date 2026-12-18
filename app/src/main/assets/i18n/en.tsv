@@ -1624,6 +1624,12 @@ CyIME 自己的格式，拼音按字用空格隔开：	CyIME's own format, with 
 保留时间	Keep for
 删掉 {0} 条记录？	Delete {0} records?
 按新设置，较早的 {0} 条历史记录会被删掉，固定和分组的保留。	With the new setting, the oldest {0} history records will be deleted; pinned and grouped ones are kept.
+按类型清空	Clear by type
+只删这一类里没固定、没分组的；键盘上剪贴板在这一类时，⋯ 菜单里也能清空	Deletes only that type's unpinned, ungrouped records; on the keyboard, that tab's ⋯ menu can clear it too
+删除「{0}」里 {1} 条记录？	Delete {1} records in “{0}”?
+固定的和分组里的保留，其余删除后无法恢复。	Pinned and grouped records are kept; the rest can't be recovered.
+记录下显示可点的片段	Tappable snippets under records
+网址、号码、邮箱、短语、英文词组拆成小块，点一下只上屏那一段	Links, numbers, emails, short phrases and English phrases become chips; tap one to enter just that part
 显示	Display
 {0} 个	{0}
 卡片显示行数	Card lines
@@ -1639,12 +1645,20 @@ CyIME 自己的格式，拼音按字用空格隔开：	CyIME's own format, with 
 未分类	Ungrouped
 更多操作	More actions
 我的	Mine
-从剪贴板添加	Add from clipboard
+添加颜文字	Add kaomoji
 暂无自定义颜文字	No personal kaomoji yet
-请先复制一枚单行颜文字	Copy a single-line kaomoji first
+直接输入颜文字，如 ( ᗜ ˬ ᗜ )	Type a kaomoji directly, e.g. ( ᗜ ˬ ᗜ )
+请输入颜文字	Enter a kaomoji
+颜文字不能包含换行	Kaomoji cannot contain line breaks
+颜文字过长（最多 48 个字符）	Kaomoji is too long (up to 48 characters)
+请输入颜文字，不能添加普通文字或链接	Enter a kaomoji; plain text and links aren’t allowed
+已移除 {0}	Removed {0}
 无痕输入时不能添加颜文字	You can’t add kaomoji during private input
 已添加过这枚颜文字	This kaomoji is already saved
 移除颜文字	Remove kaomoji
+极简	Minimal
+无语	Blank
+委屈	Pouty
 粘贴后移到最前	Move to top after pasting
 点一条记录上屏后，这条排到最前面	A record you tap to paste moves to the top
 同步	Sync
@@ -2100,8 +2114,8 @@ a b c  A B C  拼音	=
 按键只亮灭，关闭液态玻璃	Highlight only, with liquid glass off
 关闭按键亮灭、动效和气泡	Key highlights, animations and popups off
 语音空闲 1 分钟后全部释放	Unload all speech models after 1 minute idle
-语音空闲 30 分钟后全部释放	Unload all speech models after 30 minutes idle
-语音空闲 5 分钟释放校正模型，30 分钟全部释放	Unload speech correction after 5 minutes idle and all speech models after 30 minutes
+语音空闲 10 分钟后全部释放	Unload all speech models after 10 minutes idle
+语音空闲 5 分钟释放校正模型，10 分钟全部释放	Unload speech correction after 5 minutes idle and all speech models after 10 minutes
 语音主模型常驻，空闲 30 分钟释放校正模型	Keep the main speech model loaded and unload correction after 30 minutes idle
 语音主模型常驻	Keep the main speech model loaded
 总开销（含语音常驻估算）：{0}	Total cost (including estimated resident speech memory): {0}
@@ -2169,6 +2183,10 @@ Ctrl(左下角 !@# 键)	Ctrl (the !@# key at bottom left)
 其他按键	Other keys
 {0}字母键	{0} a letter key
 输入键上方的角标；{0}输入下方的角标。	types the top hint; {0} types the bottom hint.
+长按数字键	Hold a digit key
+原地松手输入上标（¹～⁹、⁰），左右滑动输入对应分数。	Release in place for superscripts (¹–⁹, ⁰), or slide left/right for fractions.
+长按逗号 / 句号键	Hold comma / period key
+弹出常用标点快捷条，左右滑动松手直接上屏。	Opens quick punctuation; slide left/right and release to insert.
 长按空格左右拖	Hold space and drag left/right
 移动光标。	Moves the cursor.
 删除键{0}	Delete key {0}
@@ -2511,6 +2529,29 @@ APP 版本要求	Required app version
 说完后：不再校正	After speaking: no correction
 {0}没有二次校正	{0} has no second-pass correction
 说完后	After speaking
+精修	Refinement
+录音转文字先出初稿，下载后再整段听一遍、改掉错字。不影响平时语音输入	Transcription shows a first draft; once this is downloaded it listens to the whole recording again and fixes wrong words. Everyday voice input is not affected
+已下载：录音转文字和实时字幕都会再听一遍、改掉错字	Downloaded: transcription and live captions listen again and fix wrong words
+已下载：录音转文字会整段再听一遍、改掉错字。这台手机算不过来实时字幕，字幕不用它	Downloaded: transcription listens to the whole recording again and fixes wrong words. This phone is not fast enough to do it for live captions, so captions do not use it
+录音转文字精修 · 838 MB	Transcription refinement · 838 MB
+按已下载的语音包和实测效果自动安排，下次说话时生效。	Arranged automatically from the downloaded voice packs and measured accuracy. Takes effect the next time you speak.
+还没有可用的语音包	No voice pack available yet
+停顿后出字	Text after each pause
+边说边出字，每次停顿后再认一遍	Text as you speak, recognized again at each pause
+边说边出字，每次停顿后再认一遍，逐字对照着改	Text as you speak, recognized again at each pause and corrected word by word
+边说边出字，每次停顿和说完后整句再认一遍	Text as you speak, recognized again at each pause and once more when you finish
+停顿后出字，每次停顿后再认一遍，逐字对照着改	Text after each pause, recognized again and corrected word by word
+停顿后出字，每次停顿和说完后整句再认一遍	Text after each pause, recognized again when you finish
+说话中先出预览，停顿后定稿	A preview while you speak, final text at each pause
+按意思自动加标点	Adds punctuation by meaning
+停顿后校正（中英日粤韩）	Correction after pauses (Chinese, English, Japanese, Cantonese, Korean)
+中文定稿更准	More accurate Chinese final text
+日语识别	Japanese recognition
+边说边出字（旧版）	Text as you speak (old)
+语音包	Voice pack
+下载「{0}」语音包 ({1})	Download the “{0}” voice pack ({1})
+「{0}」语音包下载中 {1}%	“{0}” voice pack downloading {1}%
+重试下载「{0}」语音包	Retry downloading the “{0}” voice pack
 不校正	No correction
 直接用说话时出的字	Use the text from while speaking as is
 SenseVoice 校正	SenseVoice correction
@@ -2701,6 +2742,8 @@ Z X C V {0}改为撤销、剪切、复制、粘贴	Z X C V {0} changed to Undo, 
 每个键的符号和滑动动作、角标怎么输入和显示、侧栏和数字行	Symbols and swipe actions for each key, how hints are typed and shown, side bars and the number row
 输入方式、反转方向、键上显示，都在「{0}」里	Input method, reversed direction and what keys show are all in “{0}”
 上下角标的显示和不透明度	Showing top and bottom hints, and their opacity
+改每个键的符号和滑动动作	Change each key's symbols and swipe actions
+哪个键出什么、26 键与九键滑动动作，在「{0}」里	What each key types and 26-key / 9-key swipe actions are in “{0}”
 在「{0} › 键上显示」	In “{0} › Shown on keys”
 怎么输入	How to type
 键上显示	Shown on keys
@@ -3805,7 +3848,7 @@ Shift、Ctrl、空格、删除键的小技巧	Tips for Shift, Ctrl, Space and De
 发送消息，同 Ctrl+回车。	Sends the message, same as Ctrl+Enter.
 只删除键位，不删词库。正在用的话会换回小鹤双拼。	Only the key map is deleted, not dictionaries. If it's in use, Xiaohe is used instead.
 只反转删除键的上下滑，角标方向不变	Reverse only the Delete key's swipes; hint direction stays
-只在本机计数，不记录输入内容，不联网。密码框和无痕模式不计数。	Counted on this device only; what you type isn't recorded and nothing goes online. Password fields and incognito aren't counted.
+只在本机计数，不记录输入内容，不联网。密码框和无痕模式不计数。卸载重装前在「备份与恢复」导出备份，统计会一起带走，恢复时合并。	Counted on this device only; what you type isn't recorded and nothing goes online. Password fields and incognito aren't counted. Before reinstalling, export a backup in Backup & restore: the stats go with it and are merged back on restore.
 只导出两个字以上、带拼音的词。	Only words of two or more characters with Pinyin are exported.
 只打声母也出词，如 wxzf 出“微信支付”	Type just the initials, e.g. wxzf for 微信支付
 只把这一个字母打成大写。	Types just this letter in uppercase.
@@ -3853,7 +3896,7 @@ Shift、Ctrl、空格、删除键的小技巧	Tips for Shift, Ctrl, Space and De
 在键盘上左右滑动移动光标	Slide across the keyboard to move the cursor
 在「键盘尺寸与位置」里拖出底部留白后，在留白处左右滑动移动光标	After dragging out a bottom margin in “Keyboard size & position”, slide in that space to move the cursor
 备份只存到你选的位置，不会上传。	Backups are saved only where you choose and never uploaded.
-备份里的设置和词库会覆盖现在的，剪贴板记录会合并。	Settings and dictionaries in the backup replace the current ones; clipboard items are merged.
+备份里的设置和词库会覆盖现在的，剪贴板记录和打字统计会合并。	Settings and dictionaries in the backup replace the current ones; clipboard items and typing stats are merged.
 复制的密码也记下来，显示成圆点，1 小时后自动删除	Keep copied passwords too, shown as dots and deleted after 1 hour
 多按了一个键也能出想打的词，如 woomen 出“我们”	Get the intended word with an extra key, e.g. woomen → 我们
 字号、注释、按钮、编码显示	Font size, annotations, buttons, input display
@@ -4899,7 +4942,7 @@ CyIME 默认使用本地输入与识别。主动启用在线语音或其他联�
 
 # 跨端备份
 包含词库和学习记录	Include dictionaries and learning history
-手机 ZIP 备份总会包含设置、主题、布局和固定的剪贴板记录。不含插件、模型、图片和密码。	Phone ZIP backups include settings, themes, layouts and pinned clipboard items. Plugins, models, images and passwords are excluded.
+手机 ZIP 备份总会包含设置、主题、布局、打字统计和固定的剪贴板记录。不含插件、模型、图片和密码。	Phone ZIP backups include settings, themes, layouts, typing stats and pinned clipboard items. Plugins, models, images and passwords are excluded.
 手机备份（ZIP）	Phone backup (ZIP)
 跨端备份（JSON）	Cross-device backup (JSON)
 与其他设备共享输入偏好、配色和候选显示。开启「包含词库和学习记录」后，还会导出拼音词库、短语、联想和兼容的 Rime 选词记录。导入时可分项选择，保留本机布局。	Share typing preferences, colors and candidate display settings. Enable “Include dictionaries and learning history” to add pinyin dictionaries, phrases, predictions and compatible Rime selections. Choose what to import and keep this device’s layout.
@@ -4972,6 +5015,9 @@ CyIME 默认使用本地输入与识别。主动启用在线语音或其他联�
 {0}\n\n照这样保存，下次部署可能失败。	{0}\n\nSaving it like this may make the next deploy fail.
 回去改	Go back and edit
 仍然保存	Save anyway
+安装包自带的文件：改了会一直保留，只有新版本改了这份文件时才换成新版，你改的那份先备份。	This file ships with the app. Your edits stay; only when a new version changes this file is it replaced, and your copy is backed up first.
+长期改法：写进 {0}（patch:），版本更新也不受影响。	For lasting changes, put them in {0} (patch:); updates won't touch it.
+要回原版：删掉这份文件，再点「重新部署(修复)」。	To get the original back, delete this file and tap “Redeploy (repair)”.
 第 {0} 行的「{1}」重复了：第 {2} 行已经有一个。Rime 只会认其中一块，或者整份读不了。	Line {0}: “{1}” is repeated; line {2} already has one. Rime will use only one of them, or can't read the file at all.
 第 {0} 行附近格式不对：{1}	Format error near line {0}: {1}
 超出时删最早的，固定和分组的不算	Oldest go first; fixed and grouped don't count
@@ -5138,7 +5184,7 @@ TLS 握手失败	TLS handshake failed
 提示设置	Notification settings
 公开问题追踪	Public issue tracker
 查看已知问题与修复进度，或直接在 GitHub 提交反馈	Browse known issues and fix progress, or open a new issue on GitHub
-1. 点击「开始记录」\n2. 重现问题\n3. 返回此页，点击「结束，填写问题」。填写说明后，点击「提 GitHub Issue」或「分享」。	1. Tap "Start recording"\n2. Reproduce the issue\n3. Return here and tap "Finish and describe". Fill in the details, then tap "Open GitHub Issue" or "Share".
+1. 点击「开始记录」\n2. 重现问题\n3. 返回此页，点击「结束，填写问题」。填写说明后，点击「提 GitHub Issue」或「分享」。	1. Tap “Start logging”\n2. Reproduce the problem\n3. Return and tap “Stop and describe the problem”. Write what happened, then tap “Open GitHub Issue” or “Share”.
 提 GitHub Issue	Open GitHub Issue
 完整诊断日志已复制到剪贴板，可在 GitHub Issue 中粘贴	Full diagnostic log copied to clipboard; paste it into the GitHub Issue
 本地存储	Local storage
@@ -5270,7 +5316,7 @@ CyIME 隐私策略	CyIME Privacy Policy
 「滑动移动光标」已选为键盘滑动，需在「按键与手势」改回长按空格或关闭后才能用键盘滑动筛笔画	"Slide to move cursor" is set to keyboard slide; switch it back to long-press Space or off in "Keys & gestures" first
 未生效 · 「滑动移动光标」已选为键盘滑动，需在「按键与手势」改回长按空格或关闭后才能用键盘滑动筛笔画	Inactive · "Slide to move cursor" is set to keyboard slide; switch it back to long-press Space or off in "Keys & gestures" first
 配合分号键、「辅」键或实体键盘 ` 引导输入 1–5（或右手对称 6–9、0）按声调筛字	Filter characters by tone 1–5 (or symmetric right-hand 6–9, 0) after pressing ;, "Aux", or hardware `
-全布局通用：打拼音后输入左手 1–5 或右手对称 6–9、0 直接给当前音节标 1–5 声（含九键长按数字、角标数字、数字行与物理键盘），无需引导键	Works on all layouts: enter left-hand 1–5 or symmetric right-hand 6–9, 0 while composing Pinyin to mark tones 1–5 directly (including 9-key long-press digits, corner digits, number row, and hardware keyboard) without a guide key
+触屏布局通用：打拼音后输入左手 1–5 或右手对称 6–9、0 直接给当前音节标 1–5 声（含九键长按数字、角标数字与数字行）；物理键盘保持数字选词，用 ; 或 ` 引导声调	Works across touch layouts: enter left-hand 1–5 or symmetric right-hand 6–9, 0 while composing Pinyin to mark tones 1–5 directly (including 9-key long-press digits, corner digits, and number row); physical keyboards keep number keys for candidate selection and use ; or ` for guided tones
 当前双拼方案已将 ; 用作 ing 韵母，打字中分号优先输入韵母；全拼与其他双拼可按 ; 引导已开启的形码、笔画或声调	Current double-pinyin scheme uses ; for the ing final while composing; full Pinyin and other double-pinyin schemes can press ; to enter enabled shape, stroke, or tone codes
 打拼音时按 ; 引导已开启的形码、五笔画 hspnz 或声调（如 xiao;ld），空闲按 ; 正常输入分号，不显示「辅」键	Press ; while composing Pinyin to enter enabled shape codes, 5-stroke keys (hspnz), or tones (e.g. xiao;ld); idle ; types a normal semicolon, hides "Aux" button
 请先选择形码表，或开启笔画筛选、声调筛选	Select a shape table, or enable stroke filter or tone filter first
@@ -5297,3 +5343,159 @@ CyIME 隐私策略	CyIME Privacy Policy
 已识别为「跨端备份（JSON）」，请选择要合并的项	Recognized as "Cross-device backup (JSON)"; choose items to merge
 所选文件是「自定义按键备份」（.cyime-keys.json），请使用下方「自定义按键备份 → 导入按键」恢复	Selected file is a "Custom key backup" (.cyime-keys.json); use "Custom key backup → Import keys" below
 所选文件是「跨端备份（JSON）」，请使用下方「跨端备份（JSON） → 导入 JSON」恢复	Selected file is a "Cross-device backup (JSON)"; use "Cross-device backup (JSON) → Import JSON" below
+候选窗口	Candidate window
+候选窗口位置	Candidate window position
+跟随光标	Follow cursor
+固定底部	Fixed bottom
+自由浮窗	Free floating
+固定顶部	Fixed top
+显示在当前输入位置附近；光标信息缺失时回到候选窗记忆位置，也可直接拖动调节	Show near the active typing cursor; falls back to the remembered floating position when cursor info is unavailable, and can be dragged directly
+始终显示在屏幕底部，不受工具栏位置影响	Always show at the bottom of the screen, independent of toolbar position
+自由拖动候选窗口并独立记忆位置，不受工具栏位置影响	Drag the candidate window freely and remember its position independently of the toolbar
+始终显示在屏幕顶部，不受工具栏位置影响	Always show at the top of the screen, independent of toolbar position
+固定在屏幕底部时，候选栏与屏幕等宽	Span the full screen width when fixed to the bottom
+组词候选、联想词和英文补全统一在同一候选窗显示；关闭后联想词在工具栏显示	Show composing candidates, associations, and English completions in the same candidate window; when off, associations appear in the toolbar
+已开启显示屏幕键盘，不显示独立候选窗与悬浮工具栏	Show on-screen keyboard is on; standalone candidate window and floating toolbar are hidden
+组词时按 Shift + Delete 或 Shift + Backspace 可删除或降权高亮候选（3 秒内可撤销）；触屏长按或鼠标右键点击候选可打开固定、拆词与忘记菜单。	Press Shift + Delete or Shift + Backspace while composing to delete or demote the highlighted candidate (undoable for 3s); touch long-press or right-click a candidate to open the pin, split, and forget menu.
+
+首右辅助码 2.0	Shouyou 2.0 shape codes
+首右 Plus 辅助码	Shouyou Plus shape codes
+“你”是 rp，“好”是 nv	你 uses rp and 好 uses nv
+“你”是 rg，“好”是 nz	你 uses rg and 好 uses nz
+悬浮和通话字幕显示几行	Lines in the floating and call captions
+离开字幕页后的浮窗和通话字幕条只显示最新的一行或两行	The floating and call caption bars show only the newest one or two lines
+悬浮和通话时显示	Show when floating or in calls
+一行	One line
+两行	Two lines
+✓ 一行	✓ One line
+✓ 两行	✓ Two lines
+
+# 轻量版必定装上整句模型（12-14）
+整句模型还没装好	Sentence model not installed yet
+自动重试	Retrying automatically
+正在下载整句模型{0}（{1}）。下完长句才打得准，不用管它，下完自动生效。	Downloading the sentence model{0} ({1}). Long sentences become accurate once it finishes; nothing to do, it applies automatically.
+用移动数据下载，共 {0}	on mobile data, {0} in total
+共 {0}	{0} in total
+整句模型还没装好{0}：联网后自动下载。没装好前长句不准。	Sentence model not installed yet{0}: it downloads automatically once online. Long sentences are less accurate until then.
+整句模型还没下完{0}：会自动接着下。没装好前长句不准。	Sentence model not finished yet{0}: the download resumes automatically. Long sentences are less accurate until then.
+必须留一档，可下载别的档替换	One tier must stay; download another tier to replace it
+整句模型必须留一档：可以下载别的档，下好自动替换这一档，不能删除。	One sentence model tier must stay: download another tier and it replaces this one automatically. It cannot be deleted.
+当前使用移动数据：整句小模型现在就下载（{0}）。	On mobile data: the small sentence model downloads now ({0}).
+当前使用移动数据：整句小模型现在就下载（{0}），其余 {1} 连接 Wi-Fi 后自动下载。	On mobile data: the small sentence model downloads now ({0}); the remaining {1} downloads on Wi-Fi.
+整句模型用移动数据没下成{0}：连上 Wi-Fi 后自动接着下。没装好前长句不准。	Sentence model did not finish on mobile data{0}: it continues automatically on Wi-Fi. Long sentences are less accurate until then.
+升级前的接口设置	API settings from before the update
+翻译、AI 改写、AI 回复现在共用一份接口设置。下面这几份和现在用的不一样，原样留着、不会用到；换上哪份，换下来的那份也留在这里。	Translate, AI Rewrite and AI Reply now share one set of API settings. The sets below differ from the one in use and are kept as they were, unused. Switch to any of them and the one it replaces stays here too.
+升级前「AI 改写」里填的	Entered in AI Rewrite before the update
+升级前「翻译」里填的	Entered in Translate before the update
+升级前「AI 回复」里填的	Entered in AI Reply before the update
+恢复备份前用的	In use before restoring a backup
+之前填的	Entered earlier
+换上这一份	Use this one
+已换上，原来用的留在这里	Switched. The previous one is kept here
+删掉这份接口设置？	Delete these API settings?
+删掉后找不回来。现在用的那份不受影响。	This can't be undone. The settings in use are not affected.
+（这会儿读不出）	(can't be read right now)
+录音转文字	Audio transcription
+录音转文字记录	Transcription history
+无效文件路径	Invalid file path
+所选文件中未找到可识别的音轨	No audio track found in this file
+录音转文字插件尚未启用，请先在插件页或语音设置中开启	Audio transcription is off. Turn it on in Speech to text settings first
+导入音频	Imported audio
+导入音视频	Import audio or video
+音视频转写 {0}	Imported file {0}
+现场录音 {0}	Recording {0}
+音视频转写	Imported file
+正在录音，录完再导入文件	Recording now. Import the file after it finishes
+现场录音	Recording
+已经在录音了	Already recording
+麦克风初始化失败，请检查录音权限	Couldn't start the microphone. Check the microphone permission
+转写失败	Transcription failed
+录音和转写进行中时显示，完成后自动消失	Shown while recording or transcribing; goes away when done
+正在录音 {0}	Recording {0}
+已转写 {0} 段，锁屏也会继续录	{0} segments so far. Keeps recording with the screen locked
+正在读取音频	Reading audio
+正在读取音频…	Reading audio…
+正在生成初稿	Writing the draft
+{0}/{1} 段 · {2}	{0}/{1} segments · {2}
+正在深度精修	Refining
+精修暂停	Refining paused
+键盘语音输入优先，用完自动继续	Voice typing comes first; continues when you finish
+读取音频时被打断，请重新导入这个文件	Interrupted while reading the audio. Import the file again
+等待精修	Waiting to refine
+请先在「语音转文本」中下载 SenseVoice 或 Qwen3-ASR 0.6B 模型	Download SenseVoice or Qwen3-ASR 0.6B in Speech to text first
+未在音轨中检测到有效人声	No speech found in the audio
+请先下载本地语音模型（Paraformer / SenseVoice / Qwen3-ASR）	Download an offline speech model first (Paraformer, SenseVoice or Qwen3-ASR)
+录音文件未创建，请检查麦克风权限	Couldn't create the recording. Check the microphone permission
+需要麦克风权限才能开始现场录音	Recording needs the microphone permission
+导出成功	Exported
+导出失败	Export failed
+请先下载至少一个本地语音模型	Download at least one offline speech model first
+请先下载 SenseVoice 或 Qwen3-ASR 0.6B 模型	Download SenseVoice or Qwen3-ASR 0.6B first
+先出初稿，再用 Qwen3-ASR 0.6B 精修	Draft first, then refined with Qwen3-ASR 0.6B
+SenseVoice 初稿（下载 Qwen3-ASR 0.6B 后错字更少）	SenseVoice draft (fewer mistakes with Qwen3-ASR 0.6B)
+复制全文	Copy all
+编辑段落 [{0}]	Edit segment [{0}]
+手动修改后的段落会锁定为「已编辑」，后台 Qwen3-ASR 精修不会覆盖你的修改。	Segments you edit are kept as they are; refining never overwrites them.
+删除转写记录？	Delete this transcription?
+将从本机删除「{0}」的转写文字与缓存音频。	Deletes the text and audio of “{0}” from this device.
+开始录音	Record
+边录边转写，停顿自动修正	Text appears as you record
+音频、视频文件转成文字	Turn an audio or video file into text
+SenseVoice · 可加装 Qwen3	SenseVoice · Qwen3 optional
+最近转写	Recent
+全程本机离线处理 · 不上传录音	Processed on this device · Nothing is uploaded
+还没有转写记录	No transcriptions yet
+点击上方「开始录音」记录课堂/会议，或「导入音视频」转写本地 MP3、M4A、WAV、MP4 文件。	Tap Record for a class or meeting, or import an MP3, M4A, WAV or MP4 file.
+初稿模型还没下载	Draft model not downloaded
+SenseVoice · 中英日粤韩 · 228 MB	SenseVoice · Chinese, English, Japanese, Cantonese, Korean · 228 MB
+精修模型（推荐）	Refining model (recommended)
+Qwen3-ASR 0.6B · 再听一遍改错字 · 838 MB	Qwen3-ASR 0.6B · Listens again and fixes mistakes · 838 MB
+时长 {0} · 共 {1} 段	{0} long · {1} segments
+时长 {0} · 共 {1} 段 · Qwen3-ASR 精修 {2} 段	{0} long · {1} segments · {2} refined
+初稿 {0}/{1}	Draft {0}/{1}
+精修 {0}/{1}	Refining {0}/{1}
+边录边转写 · 时长 {0}	Recording · {0}
+正在出初稿	Writing the draft
+正在精修，文字已经可以看、可以复制	Refining. The text is ready to read and copy
+正在用键盘语音输入，精修先停一下	Voice typing in use; refining is paused
+转写中断	Transcription interrupted
+完成录音	Finish
+播放录音	Play recording
+导出 TXT	Export TXT
+导出 SRT 字幕	Export SRT
+Qwen3 下载 {0}%	Qwen3 downloading {0}%
+下载 Qwen3-ASR 精修	Get Qwen3-ASR
+编辑此段	Edit this segment
+（无语音文本）	(no speech)
+初稿（SenseVoice）：{0}	Draft (SenseVoice): {0}
+已复制全文到剪贴板	Copied
+实时预览	Live
+初稿	Draft
+深度精修	Refined
+已编辑	Edited
+正在解析音轨	Reading audio
+键盘听写优先，精修暂停中	Paused for voice typing
+打开录音转文字	Open audio transcription
+录音或导入音频、视频，整段转成文字	Record, or import audio or video, and get the text
+桌面显示“录音转文字”图标	Show “Audio transcription” on the home screen
+在桌面添加录音转文字快捷方式	Adds a home screen shortcut
+录音和音视频	Recordings and media
+会议、课堂边录边转，也能导入音频、视频文件，全部在本机完成	Transcribe meetings and classes as you record, or import a file. All on this device
+会议、课堂边录边转，也能导入音频、视频文件。点一下启用，不用联网	Transcribe meetings and classes as you record, or import a file. Tap to turn on, no internet needed
+字幕二次校正	Second pass for captions
+每句先出字，几秒后用 Qwen3-ASR 再听一遍改错字（中文、英文）。更耗电，手机跟不上时只显示原来的字。	Text appears right away; a few seconds later Qwen3-ASR listens again and fixes mistakes (Chinese, English). Uses more battery; if the phone can't keep up the first text stays.
+每句先出字，几秒后用 Qwen3-ASR 再听一遍改错字（中文、英文）。更耗电，手机跟不上时只显示原来的字。正在下载模型 {0}%。	Text appears right away; a few seconds later Qwen3-ASR listens again and fixes mistakes (Chinese, English). Uses more battery; if the phone can't keep up the first text stays. Downloading the model: {0}%.
+每句先出字，几秒后用 Qwen3-ASR 再听一遍改错字（中文、英文）。更耗电，手机跟不上时只显示原来的字。打开后会下载模型（838 MB）。	Text appears right away; a few seconds later Qwen3-ASR listens again and fixes mistakes (Chinese, English). Uses more battery; if the phone can't keep up the first text stays. Turning it on downloads the model (838 MB).
+录音转文字和字幕二次校正	Transcription and caption second pass
+把录音和字幕再听一遍、改掉错字。不影响平时语音输入	Listens to recordings and captions again and fixes mistakes. Doesn't affect voice typing
+未下载 · 838 MB	Not downloaded · 838 MB
+下载 Qwen3-ASR 0.6B	Download Qwen3-ASR 0.6B
+录音转文字和字幕二次校正 · 838 MB	Transcription and caption second pass · 838 MB
+装好后在键盘菜单和「设置 › 语音转文本」里，用手机上的语音模型，不用联网。	Once installed it's in the keyboard menu and Settings › Speech to text. Uses the speech models on this device, no internet needed.
+正在下载 Qwen3-ASR（{0}%），下完自动开始校正	Downloading Qwen3-ASR ({0}%); starts when done
+要先下载 Qwen3-ASR（约 840 MB）	Needs Qwen3-ASR first (about 840 MB)
+每句先出字，几秒后用 Qwen3-ASR 大模型再听一遍，改一次错字。手机跟不上时只显示原来的字；更耗电、发热	Text appears right away; a few seconds later Qwen3-ASR listens again and fixes mistakes once. If the phone can't keep up the first text stays. Uses more battery and runs warmer
+二次校正	Second pass
+Qwen3-ASR 0.6B · 录音和字幕精修	Qwen3-ASR 0.6B · Refines recordings and captions
+把录音转文字和字幕再听一遍、改掉错字，中英文和专有名词更准。比较慢，平时语音输入不用它。	Listens to recordings and captions again and fixes mistakes, better with mixed Chinese-English and names. Too slow for voice typing, which doesn't use it.
+本机保存的长录音与音视频转写文本及缓存音轨	Text and audio of your transcriptions on this device

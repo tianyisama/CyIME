@@ -119,3 +119,28 @@ internal fun CandidateState.stillOffers(current: CandidateState, index: Int, exp
         candidateComments.getOrNull(index) == current.candidateComments.getOrNull(index) &&
         candidateActions.getOrNull(index) == current.candidateActions.getOrNull(index)
 }
+
+/**
+ * 组合普通编码与当前生效的辅助码/声调状态（如 `辅 ˉ`、`辅 ld`）：
+ * 即使「编码位置」设为「显示在输入框」（[showCodeInBar] = false），由于辅助码状态不写入宿主内联组合文本，
+ * 只要 [auxLabel] 非空就必须在预编辑区展示，绝不隐藏已生效的声调或形码筛选条件。
+ */
+internal fun composePreeditWithAuxLabel(
+    baseCode: String,
+    auxLabel: String,
+    showCodeInBar: Boolean,
+): String {
+    val visibleBase = if (showCodeInBar) baseCode else ""
+    return when {
+        auxLabel.isBlank() -> visibleBase
+        visibleBase.isBlank() -> auxLabel
+        else -> "$visibleBase $auxLabel"
+    }
+}
+
+/** 从已拼好 `辅 ...` 尾缀的 [preeditText] 中提取辅助码状态标签（供「显示在输入框」模式下保留状态展示）。 */
+internal fun extractTrailingAuxCodeLabel(preeditText: String): String {
+    if (preeditText.startsWith("辅 ")) return preeditText
+    val idx = preeditText.lastIndexOf(" 辅 ")
+    return if (idx >= 0) preeditText.substring(idx + 1) else ""
+}

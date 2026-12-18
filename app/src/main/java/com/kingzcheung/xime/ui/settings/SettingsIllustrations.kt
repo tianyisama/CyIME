@@ -233,46 +233,6 @@ internal fun CandidateCommentIllustration(mode: CandidateCommentMode) {
     }
 }
 
-/**
- * 候选栏取消按钮：打字时候选栏最左边的「<」，点它取消当前输入；关掉后候选从最左边开始。
- * 两端圆底按钮和真实候选栏一样（左取消、右展开），随开关实时变化。
- */
-@Composable
-internal fun CandidateCancelIllustration(show: Boolean) = LegendKeyboardColors { CandidateCancelContent(show) }
-
-@Composable
-private fun CandidateCancelContent(show: Boolean) {
-    val onSurface = MaterialTheme.colorScheme.onSurface
-    val primary = MaterialTheme.colorScheme.primary
-    val muted = onSurface.copy(alpha = 0.6f)
-    @Composable
-    fun EdgeButton(icon: ImageVector, highlight: Boolean) {
-        Box(Modifier.size(26.dp).clip(CircleShape)
-            .background(if (highlight) primary.copy(alpha = 0.3f) else onSurface.copy(alpha = 0.08f)),
-            contentAlignment = Alignment.Center) {
-            Icon(icon, contentDescription = null, tint = if (highlight) primary else muted, modifier = Modifier.size(20.dp))
-        }
-    }
-    Column(Modifier.fillMaxWidth().testTag("candidate-cancel-illustration").clip(RoundedCornerShape(6.dp))
-        .background(MaterialTheme.colorScheme.surfaceVariant).padding(8.dp)) {
-        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(4.dp)).background(MaterialTheme.colorScheme.surface)
-            .padding(horizontal = 4.dp, vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (show) EdgeButton(Icons.AutoMirrored.Filled.KeyboardArrowLeft, highlight = true)
-            Spacer(Modifier.width(if (show) 8.dp else 4.dp))
-            Text("你好", fontSize = 13.sp, color = primary, fontWeight = FontWeight.Medium, maxLines = 1)
-            Spacer(Modifier.width(12.dp))
-            Text("拟好", fontSize = 13.sp, color = onSurface, maxLines = 1)
-            Spacer(Modifier.width(12.dp))
-            Text("你", fontSize = 13.sp, color = onSurface, maxLines = 1)
-            Spacer(Modifier.weight(1f))
-            EdgeButton(Icons.Filled.KeyboardArrowUp, highlight = false)
-        }
-        Spacer(Modifier.height(4.dp))
-        // 开着时「↑」对着左箭头（按钮中心离边 4 + 13 = 17dp）。
-        Text(if (show) "↑ 点它取消当前输入" else "候选词从最左边开始", fontSize = 12.sp, maxLines = 1,
-            color = if (show) primary else muted, modifier = Modifier.padding(start = if (show) 13.dp else 4.dp))
-    }
-}
 
 /** 候选注释内容：拼音／编码、中英释义，或辅助码（#910）。 */
 @Composable
@@ -374,7 +334,7 @@ private fun SpacePunctuationContent(comma: Boolean, period: Boolean) {
 }
 
 /**
- * 开关下面的图例框（11-01 合并设置时加）：只看不点，随开关实时变化；和 [CandidateCancelIllustration] 同一底色。
+ * 开关下面的图例框（11-01 合并设置时加）：只看不点，随开关实时变化；和其他设置图例同一底色（LegendKeyboardColors）。
  * 放在没有图标的设置行下面，左右和文字对齐。最宽 [SETTINGS_LEGEND_MAX_WIDTH]：平板上是一张限宽卡片，不撑满整行（11-02）。
  */
 @Composable

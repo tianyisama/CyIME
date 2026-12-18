@@ -108,13 +108,19 @@ class CallCaptionService : AccessibilityService(), LifecycleOwner, SavedStateReg
             stopCaptions()
             floatController?.let { f ->
                 addFloatOverlay(f)
-                if (floatResumeAfterCall) { f.resumeOnForeground = false; f.start() }
+                if (floatResumeAfterCall) CaptionFloat.startUnlessScreenOff(this, f)
                 floatResumeAfterCall = false
             }
         }
     }
 
     override fun canFloat(): Boolean = true
+
+    /** A call is on: the floating captions wait for hang-up (see [CaptionFloat] screen handling). */
+    internal val busyWithCall: Boolean get() = inCall
+
+    /** The screen came on during a call while the floating captions were stopped for screen-off: go on after hang-up. */
+    internal fun resumeFloatAfterCall() { main.post { floatResumeAfterCall = true } }
 
     /** The caption page left with 「后台浮窗」 on (or listening to the phone's sound): its captions go on in a bar here. */
     override fun showFloat(c: CaptionController) {

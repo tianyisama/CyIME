@@ -113,7 +113,9 @@ class KeyboardSurfaceConsistencyTest {
                 // 滑行实时预览（#235）：独立会话的结果，编码已按它的首选算好，首选就是高亮的那个。
                 "inputText = liveGlide.inputText, preeditText = liveGlide.preeditText"),
             // CandidateBarState 里的 preeditText 已经是 shownPreedit 的结果。
-            "CandidateBar.kt" to listOf("it.preeditText.ifEmpty { it.inputText }"),
+            "CandidateBar.kt" to listOf("it.preeditText.ifEmpty { it.inputText }",
+                // 编码不显示在候选栏时只留辅助码状态（辅 …）。
+                "extractTrailingAuxCodeLabel(it.preeditText)"),
             // 按住 !@# 点删除：只判断是不是还在打字，不是显示。
             "T9KeyboardLayout.kt" to listOf("it.isComposing || it.inputText.isNotEmpty() || it.preeditText.isNotEmpty()"),
         )

@@ -17,7 +17,7 @@ import java.io.FileNotFoundException
 /**
  * 日语词库（azooKey 词典）和日语转换引擎（libCyAzooKey.so）在哪：
  * - 带模型的安装包（完整版、离线包、朋友包）：都在安装包里（assets/azookey、lib/<abi>），和以前一样；
- * - 轻量版（11-11 起）：不带（安装包小约 24 MB），装「日语」插件（[JapanesePlugin]）时从模型目录下载
+ * - 轻量版（11-11 起）：不带（安装包小约 24 MB），在「语言与方案」打开日语时从模型目录下载
  *   （[BuiltinModelCatalog.JAPANESE_DICTIONARY]、[BuiltinModelCatalog.JAPANESE_ENGINE]，Release `models` + 魔搭）。
  * 词库照旧解到 rime/azookey/dictionary（[JapaneseSchemas.installAzooKeyDictionary]，按内容哈希核对）。以前从安装包
  * 解出来的那份版本相同就直接用：用过日语的老用户升级后只差引擎，只下约 5 MB。
@@ -138,16 +138,5 @@ object JapanesePack {
             }
             BuiltinModelCatalog.JAPANESE_ENGINE -> runCatching { downloadedLibrary(app).setWritable(false, false) }
         }
-    }
-
-    /**
-     * 卸载「日语」插件时：删掉下载的词库、引擎、手写模板和解开的词库，学习记录（rime/azookey/memory）留着。
-     * 先关掉日语再调用（日语方案不在用，翻译器不会再读词库）。安装包里带的不动。
-     */
-    internal fun removeDownloads(context: Context) {
-        if (dictionaryBundled(context)) return
-        for (id in listOf(BuiltinModelCatalog.JAPANESE_DICTIONARY, BuiltinModelCatalog.JAPANESE_ENGINE, BuiltinModelCatalog.JAPANESE_HANDWRITING))
-            if (ModelManager.getModel(id) != null) ModelManager.deleteModel(context, id)
-        File(rimeDir(context), "azookey/dictionary").deleteRecursively()
     }
 }

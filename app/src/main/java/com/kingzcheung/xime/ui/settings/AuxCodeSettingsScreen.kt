@@ -27,7 +27,7 @@ import com.kingzcheung.xime.service.AuxCodeController
 import com.kingzcheung.xime.settings.DoublePinyinSchemes
 import com.kingzcheung.xime.settings.SettingsPreferences
 import com.kingzcheung.xime.ui.i18n.Text
-import com.kingzcheung.xime.ui.keyboard.CursorGestureMode
+import com.kingzcheung.xime.ui.keyboard.toggleKeySlide
 import com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences
 
 /**
@@ -51,6 +51,9 @@ internal fun AuxCodeSettingsContent(back: () -> Unit) {
     var direct by remember(keyboardPrefs.auxCodeDirect, keyboardPrefs.doublePinyinAuxCode) {
         mutableStateOf(AuxCodeController.directEnabled(prefs))
     }
+    var fullPinyinDirect by remember(keyboardPrefs.auxCodeFullPinyinDirect, keyboardPrefs.doublePinyinAuxCode) {
+        mutableStateOf(prefs.getBoolean(AuxCodeController.FULL_PINYIN_AUTO_KEY, false))
+    }
     var uppercaseAux by remember(keyboardPrefs.auxCodeUppercase) {
         mutableStateOf(prefs.getBoolean(AuxCodeController.UPPERCASE_KEY, false))
     }
@@ -67,9 +70,9 @@ internal fun AuxCodeSettingsContent(back: () -> Unit) {
     val hasShapeTable = keyboardPrefs.doublePinyinAuxCode
     val hasDirectSource = hasShapeTable || stroke
     val hasGuidedSource = hasShapeTable || stroke || tone
-    val cursorSlideLock = if (keyboardPrefs.cursorGesture == CursorGestureMode.KEYBOARD && !keyboardPrefs.strokeAssistSlide) {
-        "「滑动移动光标」已选为键盘滑动，需在「按键与手势」改回长按空格或关闭后才能用键盘滑动筛笔画"
-    } else null
+    // 12-13：键盘滑动筛笔画是各中文键盘「键上滑动」里的一项；这里列出哪些键盘选了它，开关一次改三个中文键盘。
+    val strokeKeyboards = listOf(com.kingzcheung.xime.ui.keyboard.SlideKeyboard.CHINESE_LETTERS, com.kingzcheung.xime.ui.keyboard.SlideKeyboard.MERGED, com.kingzcheung.xime.ui.keyboard.SlideKeyboard.T9)
+    val strokeOn = strokeKeyboards.filter { keyboardPrefs.keySlides[it] == com.kingzcheung.xime.ui.keyboard.KeySlide.STROKE }
 
     KeyboardSettingsScaffold("辅助码", back, preview = true, modifier = Modifier.testTag("aux-code-settings")) { modifier ->
         Column(modifier.settingsVerticalScroll().padding(horizontal = 16.dp).padding(bottom = 88.dp),
@@ -94,6 +97,18 @@ internal fun AuxCodeSettingsContent(back: () -> Unit) {
                             direct = on
                         })
                     HorizontalDivider()
+                    // 12-13：全拼直接辅助默认关。全拼两码会撞简拼（xiaold 也是「小老弟」），只认拼音里不会出现的两码。
+                    SettingsToggleItem(Icons.TwoTone.AutoAwesome, "全拼直接辅助",
+                        if (!fullPinyinDirect || !hasShapeTable) "关闭 · 全拼用分号（xiao;ld）或大写（xiaoLD）补形码"
+                        else "全拼打完拼音直接接两码形码（如 xiaold → 小），只认拼音里不会出现的两码（ld、nz 可以，zh、an 会当拼音）；" +
+                            "完整拼音照常，和简拼撞码时常用词仍排前（xiaold 也是「小老弟」），不显示「辅」键",
+                        checked = fullPinyinDirect && hasShapeTable,
+                        lockMessage = if (!hasShapeTable) "请先选择形码表" else null,
+                        onCheckedChange = { on ->
+                            prefs.edit().putBoolean(AuxCodeController.FULL_PINYIN_AUTO_KEY, on).apply()
+                            fullPinyinDirect = on
+                        })
+                    HorizontalDivider()
                     SettingsToggleItem(Icons.TwoTone.Abc, "大写字母输入形码",
                         "全拼与双拼打拼音时用 Shift 或长按输入大写字母筛形码（如 xiaoLD、xnLD；开启后组词中按 Shift 不再直接切英文首字母），空闲与大写锁定仍正常输入英文",
                         checked = uppercaseAux && hasShapeTable,
@@ -116,11 +131,12 @@ internal fun AuxCodeSettingsContent(back: () -> Unit) {
                 }
                 HorizontalDivider()
                 SettingsToggleItem(Icons.TwoTone.Gesture, "键盘滑动筛笔画",
-                    "打拼音时在键盘上划横、竖、撇、点、折直接筛当前候选字（与「按键与手势 › 键盘滑动」同步）",
-                    checked = keyboardPrefs.strokeAssistSlideActive,
-                    lockMessage = cursorSlideLock,
+                    "打拼音时在键盘上划横、竖、撇、点、折筛字。" + (if (strokeOn.isEmpty()) "现在没有键盘选它"
+                        else "现在用它的：" + strokeOn.joinToString("、") { it.title.substringBefore('（') }) +
+                        "；开它会让中文字母键盘、合并键、九键的滑动都换成笔画，单独某个键盘在「按键与手势 › 键上滑动」选",
+                    checked = strokeOn.isNotEmpty(),
                     onCheckedChange = { on ->
-                        keyboardPrefs.copy(strokeAssistSlide = on, keySlideMode = null).save(context)
+                        strokeKeyboards.fold(keyboardPrefs) { acc, kb -> acc.toggleKeySlide(kb, com.kingzcheung.xime.ui.keyboard.KeySlide.STROKE, on) }.save(context)
                     })
             }
 
@@ -136,7 +152,7 @@ internal fun AuxCodeSettingsContent(back: () -> Unit) {
                 HorizontalDivider()
                 Column(Modifier.settingsSearchAnchor("数字键直接打声调")) {
                     SettingsToggleItem(Icons.TwoTone.Dialpad, "数字键直接打声调",
-                        "全布局通用：打拼音后输入左手 1–5 或右手对称 6–9、0 直接给当前音节标 1–5 声（含九键长按数字、角标数字、数字行与物理键盘），无需引导键",
+                        "触屏布局通用：打拼音后输入左手 1–5 或右手对称 6–9、0 直接给当前音节标 1–5 声（含九键长按数字、角标数字与数字行）；物理键盘保持数字选词，用 ; 或 ` 引导声调",
                         checked = toneDigits, onCheckedChange = { on ->
                             prefs.edit().putBoolean(AuxCodeController.TONE_DIGITS_KEY, on).apply()
                             toneDigits = on

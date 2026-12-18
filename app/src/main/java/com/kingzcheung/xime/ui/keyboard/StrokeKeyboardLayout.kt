@@ -394,8 +394,9 @@ private fun StrokeKeyboardContent(
     val inputActions = LocalKeyboardInputActions.current
     val commitSymbol = (if (customSymbols != null) inputActions.onCommitExactText else null)
         ?: inputActions.onCommitText ?: onKeyPress
+    val fullWidth = LocalKeyboardPunctuation.current?.full ?: true
     val strokeSideSymbols = customSymbols
-        ?: remember(configVersion) { KeysConfigHelper.getStrokeSideSymbols() }
+        ?: remember(configVersion, fullWidth) { SideSymbolTarget.STROKE.defaults(fullWidth) }
 
     // 符号面板统一阴影（与九键左栏候选面板同款样式）
     val density = LocalDensity.current

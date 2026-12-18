@@ -1,5 +1,7 @@
 #include "candidate_pins.h"
 #include "emoji_limit.h"
+#include "sentence_block.h"
+#include <pinyin_syllable_selection.h>
 #include <algorithm>
 #include <ctime>
 #include <filesystem>
@@ -7,6 +9,7 @@
 #include <map>
 #include <mutex>
 #include <set>
+#include <sstream>
 #include <utility>
 #include <rime/candidate.h>
 #include <rime/component.h>
@@ -234,9 +237,76 @@ class EmojiLimitTranslation : public Translation {
   an<Candidate> current_;
 };
 
+// 删掉的现算整句（sentence_block.h）：cyime_sentence_block.txt 只由安卓端写，按修改时间和大小缓存，变了才重读。
+// Initialize 用和 cyime_pins.txt 同一个用户目录打开它；没打开时什么都不挪。
+sentence_block::BlockFile block_file;
+
+// A sentence the engine composed (two words or more), not a dictionary or user word.
+bool ComposedSentence(const an<Candidate>& candidate) {
+  const auto sentence = As<Sentence>(Candidate::GetGenuineCandidate(candidate));
+  return sentence && sentence->components().size() >= 2;
+}
+
+// The menu of a code with blocked sentences: candidates are read until sentence_block::kKeep others are found (or the
+// menu ends); a blocked sentence among them goes after those, the rest follow as they come.
+class SentenceBlockTranslation : public Translation {
+ public:
+  // `blocked`: the sentences blocked for `code`, the code of the segment; only a candidate spanning that same code
+  // (a sentence of the whole segment, as SentenceBlockList.kt records it) is moved.
+  SentenceBlockTranslation(an<Translation> source, const std::string& input, const std::string& code,
+                           const std::set<std::string>& blocked)
+      : source_(std::move(source)) {
+    CandidateList scanned;
+    std::vector<bool> flags;
+    size_t others = 0;
+    while (others < sentence_block::kKeep && scanned.size() < kScan && !source_->exhausted()) {
+      auto candidate = source_->Peek();
+      source_->Next();
+      if (!candidate) continue;
+      const bool hit = blocked.count(candidate->text()) && candidate->end() > candidate->start() &&
+          candidate->end() <= input.size() && ComposedSentence(candidate) &&
+          sentence_block::NormalizeCode(input.substr(candidate->start(), candidate->end() - candidate->start())) == code;
+      if (!hit) ++others;
+      scanned.push_back(candidate);
+      flags.push_back(hit);
+    }
+    for (const auto index : sentence_block::Demote(flags)) buffered_.push_back(scanned[index]);
+    Advance();
+  }
+  bool Next() override {
+    if (exhausted()) return false;
+    Advance();
+    return !exhausted();
+  }
+  an<Candidate> Peek() override { return current_; }
+
+ private:
+  void Advance() {
+    current_.reset();
+    if (position_ < buffered_.size()) {
+      current_ = buffered_[position_++];
+      return;
+    }
+    while (!source_->exhausted()) {
+      auto candidate = source_->Peek();
+      source_->Next();
+      if (!candidate) continue;
+      current_ = candidate;
+      return;
+    }
+    set_exhausted(true);
+  }
+  an<Translation> source_;
+  CandidateList buffered_;
+  size_t position_ = 0;
+  an<Candidate> current_;
+};
+
 // Move only an existing, uncorrected reading. Keep its native object and the lazy tail so
 // selecting a promoted word still consumes the original code and updates its user dictionary.
-an<Translation> PreferContinuation(an<Translation> source, const std::string& choices, size_t length) {
+an<Translation> PreferContinuation(an<Translation> source, const std::string& choices, size_t start, size_t end) {
+  if (!source || end <= start) return source;
+  const size_t length = end - start;
   CandidateList head;
   size_t best = std::string::npos, chosen = 0;
   // Single initials have hundreds of readings. Other keys keep the normal short menu budget.
@@ -246,7 +316,7 @@ an<Translation> PreferContinuation(an<Translation> source, const std::string& ch
     source->Next();
     if (!candidate) continue;
     head.push_back(candidate);
-    if (candidate->start() != 0 || candidate->end() != length) continue;
+    if (candidate->start() != start || candidate->end() != end) continue;
     const auto rank = choices.find("\n" + candidate->text() + "\n");
     if (rank >= best) continue;
     auto phrase = As<Phrase>(Candidate::GetGenuineCandidate(candidate));
@@ -259,14 +329,14 @@ an<Translation> PreferContinuation(an<Translation> source, const std::string& ch
   }
   if (chosen > 0) {
     auto preferred = As<Phrase>(Candidate::GetGenuineCandidate(head[chosen]));
-    size_t slot = chosen;
-    for (size_t i = chosen; i-- > 0;) {
+    size_t slot = preferred ? chosen : 0;
+    for (size_t i = slot; i-- > 0;) {
       const auto& text = head[i]->text();
-      if (head[i]->start() != 0 || head[i]->end() != length || text.empty() ||
+      if (head[i]->start() != start || head[i]->end() != end || text.empty() ||
           std::any_of(text.begin(), text.end(), [](unsigned char c) { return c < 0x80; }) ||
           emoji_limit::IsEmoji(text)) continue;
       auto phrase = As<Phrase>(Candidate::GetGenuineCandidate(head[i]));
-      if (!Language::intelligible(phrase, preferred) || phrase->code().size() != preferred->code().size() ||
+      if (!phrase || !Language::intelligible(phrase, preferred) || phrase->code().size() != preferred->code().size() ||
           phrase->fuzzy_spelling() || phrase->correction_marks().find('=') != std::string::npos) continue;
       std::swap(head[i], head[slot]);
       slot = i;
@@ -278,7 +348,7 @@ an<Translation> PreferContinuation(an<Translation> source, const std::string& ch
   return front + source;
 }
 
-// Applied after schema filters. Manual pins always have the last word.
+// Apply the continuation preference before demoting blocked sentences. Manual pins take precedence over both.
 class PinFilter : public Filter {
  public:
   explicit PinFilter(const Ticket& ticket) : Filter(ticket) {}
@@ -286,18 +356,34 @@ class PinFilter : public Filter {
   bool AppliesToSegment(Segment* segment) override {
     pinned_.clear();
     choices_.clear();
+    blocked_.clear();
+    input_.clear();
+    code_.clear();
     if (!engine_ || !segment || !engine_->context()) return false;
     auto* ctx = engine_->context();
     const auto& input = ctx->composition().input();
-    if (segment->end > segment->start && segment->end <= input.size())
-      pinned_ = PinsOf(NormalizeCode(input.substr(segment->start, segment->end - segment->start)));
-    if (segment->start == 0 && segment->end == input.size() && segment->HasTag("abc") &&
-        !input.empty() && input.size() <= kMaxCode && ctx->caret_pos() == input.size() &&
+    if (segment->end > segment->start && segment->end <= input.size()) {
+      const auto code = NormalizeCode(input.substr(segment->start, segment->end - segment->start));
+      pinned_ = PinsOf(code);
+      blocked_ = block_file.For(code);
+      if (!blocked_.empty()) { input_ = input; code_ = code; }
+    }
+    if (segment->start < segment->end && segment->end == input.size() && segment->HasTag("abc") &&
+        segment->end - segment->start <= kMaxCode && ctx->caret_pos() == input.size() &&
         input.find_first_not_of("abcdefghijklmnopqrstuvwxyz'23456789") == std::string::npos &&
         !ctx->get_option("ascii_mode") && !ctx->get_option("_cyime_incognito") &&
         ctx->get_property("cyime_aux").empty()) {
+      start_ = segment->start;
+      end_ = segment->end;
+      if (start_ != 0) {
+        // Undo or caret edits can change the confirmed prefix without a new first key.
+        choices_ = ctx->get_property("cyime_segment_choices");
+        if (!choices_.empty() && (ctx->composition().GetConfirmedPosition() != start_ ||
+            ctx->get_property("cyime_segment_text") != cyime::pinyin_selection::ConfirmedText(*ctx)))
+          choices_.clear();
+        return true;
+      }
       choices_ = ctx->get_property("cyime_context_choices");
-      length_ = input.size();
       if (!choices_.empty() && input.front() >= 'a' && input.front() <= 'z') {
         const auto readings = ctx->get_property("cyime_context_readings");
         if (!readings.empty() && readings.front() != input.front() &&
@@ -316,7 +402,8 @@ class PinFilter : public Filter {
       pinned_emoji = pinned_emoji || emoji_limit::IsEmoji(pin.text);
     }
     translation = New<EmojiLimitTranslation>(translation, std::move(texts), pinned_emoji);
-    if (!choices_.empty()) translation = PreferContinuation(translation, choices_, length_);
+    if (!choices_.empty()) translation = PreferContinuation(translation, choices_, start_, end_);
+    if (!blocked_.empty()) translation = New<SentenceBlockTranslation>(translation, input_, code_, blocked_);
     if (pinned_.empty()) return translation;
     return New<PinTranslation>(translation, pinned_);
   }
@@ -324,7 +411,10 @@ class PinFilter : public Filter {
  private:
   std::vector<detail::Placed> pinned_;
   std::string choices_;
-  size_t length_ = 0;
+  size_t start_ = 0, end_ = 0;
+  std::set<std::string> blocked_;
+  std::string input_;
+  std::string code_;
 };
 
 // Adds, moves (place changed) or removes the pin of `text` for `code` and saves. `place` -1 removes.
@@ -377,6 +467,7 @@ void Initialize(const std::string& user_dir) {
     file = std::filesystem::u8path(user_dir) / "cyime_pins.txt";
     Load();
   }
+  block_file.Open(user_dir);
   Registry::instance().Register("cyime_pins", new Component<PinFilter>());
 }
 

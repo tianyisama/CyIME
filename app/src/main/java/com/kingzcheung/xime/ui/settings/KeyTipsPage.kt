@@ -78,6 +78,8 @@ internal fun keyTipGroups(settings: KeyboardInputPreferences): List<KeyTipGroup>
         }),
         KeyTipGroup("其他按键", listOf(
             KeyTip("${upper}字母键", "输入键上方的角标；${lower}输入下方的角标。"),
+            KeyTip("长按数字键", "原地松手输入上标（¹～⁹、⁰），左右滑动输入对应分数。"),
+            KeyTip("长按逗号 / 句号键", "弹出常用标点快捷条，左右滑动松手直接上屏。"),
             KeyTip("长按空格左右拖", "移动光标。"),
             KeyTip("删除键${clearSwipe}", "清空输入框，${restoreSwipe}可撤回。"),
             KeyTip("长按语言键", "弹出语言列表。"),

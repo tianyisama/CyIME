@@ -152,6 +152,8 @@ fun HandwritingKeyboardLayout(
 ) {
     val sideSymbols = LocalKeyboardInputPreferences.current.symbolsFor(SideSymbolTarget.HANDWRITING)
     val rowSymbols = LocalKeyboardInputPreferences.current.symbolsFor(SideSymbolTarget.HANDWRITING_ROW)
+    // 没自己设置时默认标点跟着全角/半角（SideSymbolTarget.defaults）。
+    val fullWidth = LocalKeyboardPunctuation.current?.full ?: true
     // 假名、英文字母：有公式模型包时走“边用边学”的模板比对（HandwritingTemplates），日语手写也因此可用
     val templateScript = HandwritingTemplates.Script.forLanguage(language)
         ?.takeIf { it.available(LocalContext.current) }
@@ -432,7 +434,7 @@ fun HandwritingKeyboardLayout(
                 }
                 if (!expanded) Column(Modifier.width(functionKeyWidth).fillMaxHeight().testTag("handwriting-side-keys")) {
                     // 「按键符号」的手写侧栏，三格。
-                    (listOf("delete") + SideSymbolTarget.HANDWRITING.resolve(sideSymbols)).forEach { action ->
+                    (listOf("delete") + SideSymbolTarget.HANDWRITING.resolve(sideSymbols, fullWidth)).forEach { action ->
                         HandwritingFunctionKey(action, { press(action) },
                             if (action == "delete") specialKeyBackgroundColor else keyBackgroundColor,
                             if (action == "delete") specialKeyTextColor else keyTextColor,
@@ -471,7 +473,7 @@ fun HandwritingKeyboardLayout(
             if (expanded) {
                 Row(Modifier.fillMaxWidth().height(footerHeight).background(functionRowBackground)
                     .testTag("handwriting-symbol-row")) {
-                    SideSymbolTarget.HANDWRITING_ROW.resolve(rowSymbols).forEach { action ->
+                    SideSymbolTarget.HANDWRITING_ROW.resolve(rowSymbols, fullWidth).forEach { action ->
                         HandwritingFunctionKey(action, { press(action) }, keyBackgroundColor, keyTextColor,
                             Modifier.weight(1f).fillMaxHeight())
                     }

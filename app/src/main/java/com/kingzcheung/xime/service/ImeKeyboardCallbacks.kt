@@ -35,7 +35,11 @@ internal fun XimeInputMethodService.readCompositionContext(): String? {
         com.kingzcheung.xime.settings.IncognitoState.active ||
         (currentInputEditorInfo?.imeOptions ?: 0) and android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING != 0)
         return null
-    return runCatching { currentInputConnection?.getTextBeforeCursor(24, 0)?.toString() }.getOrNull()
+    // Only an eligible editor may fall back to the words selected inside this composition.
+    // null stays reserved for disallowed or missing editors; never read the composing span again.
+    val connection = currentInputConnection ?: return null
+    if (currentInputEditorInfo == null) return null
+    return runCatching { connection.getTextBeforeCursor(24, 0)?.toString() }.getOrNull().orEmpty()
 }
 
 /** Keeps sub-dp motion until the next whole offset, without accumulating debt at an edge. */
@@ -103,6 +107,7 @@ internal fun rememberImeKeyboardCallbacks(
                     DeleteHoldSession(held::finish)
                 },
                 onUndoForget = { service.keyRouter.undoForgetCandidate() },
+                onDismissForgetUndo = { service.keyRouter.dismissForgetUndo() },
             ),
             isDeleteDragging = { service.deleteDragActive.value },
             onLetterNeighbors = { schema, encoded -> service.keyRouter.letterNeighbors = schema to encoded },
@@ -256,6 +261,7 @@ internal fun rememberImeKeyboardCallbacks(
                 // 分体时显示的是贴边占满的宽度，不是存着的非分体宽度：进调节时不拿它当起点，
                 // 否则确认（或在调节里关掉分体）会把窄键盘存成整屏宽（11-05 平板）。
                 val splitShown = service.splitFullWidthActive(s)
+                service.resizeOpacityDrafts.clear()
                 service.uiState.value = service.uiState.value.copy(
                     showKeyboardResize = true,
                     resizePreviewHeightDp = currentHeight,
@@ -284,6 +290,9 @@ internal fun rememberImeKeyboardCallbacks(
             onToggleSchemaSwitch = { sw -> service.sessionController.toggleSchemaSwitch(sw) },
             onHideKeyboard = { service.hideKeyboard() },
             onCancelSchemePreparing = { service.schemaController.cancelPendingSwitch() },
+            onBasicText = { text -> service.basicFallbackText(text) },
+            onBasicKeyCode = { code -> service.basicFallbackKey(code) },
+            onRetryEngine = { service.retryEngineNow() },
             onSwitchKeyboard = {
                 val imm = service.getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager
                 @Suppress("DEPRECATION")
@@ -663,6 +672,8 @@ internal fun rememberImeKeyboardCallbacks(
                     } else {
                         service.uiState.value = ui.copy(toolPanelInputFocused = ui.toolPanelFocusAfter(focused))
                     }
+                    // 开着语音点进面板的框（刚打开的翻译栏自己拿到焦点也算）：之后说的话写进这个框。
+                    service.voiceFollowFocus()
                 },
                 onShowQuickSendForm = {
                     // 从 Overlay 页面（剪贴板面板）打开表单时必须退出 Overlay：
@@ -674,10 +685,16 @@ internal fun rememberImeKeyboardCallbacks(
                 // 同 onShowQuickSendForm：编辑入口在剪贴板面板内，先退出 Overlay 防表单被盖
                 onQuickSendEditItem = { id, text, code -> service.openQuickSend(itemId = id, text = text, code = code) },
                 onReviewOcrText = { text -> service.openQuickSend(text = text, ocr = true) },
+                onAddPersonalKaomoji = {
+                    com.kingzcheung.xime.data.ExpressionPanelMemory.setKaomojiMode(service, true)
+                    com.kingzcheung.xime.data.ExpressionPanelMemory.setKaomojiPage(service, "personal")
+                    service.openQuickSend(kaomoji = true)
+                },
                 onHideQuickSendForm = {
-                    android.util.Log.d("QuickSendForm", "onHideQuickSendForm invoked")
+                    val reopenEmoji = service.uiState.value.kaomojiDraft
+                    android.util.Log.d("QuickSendForm", "onHideQuickSendForm invoked (kaomoji=$reopenEmoji)")
                     service.closeQuickSend()
-                    service.keyboardViewModel.showOverlay(OverlayRoute.Clipboard(0))
+                    service.keyboardViewModel.showOverlay(if (reopenEmoji) OverlayRoute.Emoji else OverlayRoute.Clipboard(0))
                 },
                 // 关闭表单时由 closeQuickSend 统一还原回车键。
                 onQuickSendFormFocusChange = { focused: Boolean ->
@@ -689,6 +706,7 @@ internal fun rememberImeKeyboardCallbacks(
             ),
             floating = FloatingCallbacks(
                 onFloatingModeChange = { enabled -> service.schemaController.toggleFloatingMode(enabled, floatingMinY, persist = !service.uiState.value.showKeyboardResize) },
+                onOneHandedToggle = { service.toggleOneHandedMode() },
                 onOneHandedSwitchSide = { service.switchOneHandedSide() },
                 onOneHandedExpand = { service.expandOneHandedToFullWidth() },
                 onFloatingKeyboardDrag = { dx, dy ->

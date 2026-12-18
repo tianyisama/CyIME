@@ -431,7 +431,8 @@ object SchemaManifestManager {
                         saveRegistry(context, registry)
                         deleteManifest(context, schemeId)
                         // 删掉的方案、词库在 build 里的编译产物一起删（11-17 平板卸载万象后 build 里还剩 17 个）。
-                        val cleaned = removeBuildArtifacts(SchemaManager.getRimeDir(context), changes.filterValues { it == null }.keys)
+                        val cleaned = removeBuildArtifacts(SchemaManager.getRimeDir(context),
+                            com.kingzcheung.xime.rime.RimePaths.candidateBuild(context), changes.filterValues { it == null }.keys)
                         if (cleaned > 0) Log.i(TAG, "Removed $cleaned build artifacts of $schemeId")
                     } catch (failure: Exception) {
                         for ((name, hash) in backups) {
@@ -452,10 +453,9 @@ object SchemaManifestManager {
 
     /**
      * [removedSources] 是卸载时删掉的源文件（rime 目录下的相对路径）。按文件名去掉 .schema.yaml / .dict.yaml / .yaml
-     * 得到名字，删掉 build 里同名的编译产物。rime 目录顶层同名的方案、词库、配置还在（别的包也在用）时不删。
+     * 得到名字，删掉 [build]（正在编的那份）里同名的编译产物。rime 目录顶层同名的方案、词库、配置还在（别的包也在用）时不删。
      */
-    internal fun removeBuildArtifacts(rimeDir: File, removedSources: Collection<String>): Int {
-        val build = File(rimeDir, "build")
+    internal fun removeBuildArtifacts(rimeDir: File, build: File, removedSources: Collection<String>): Int {
         if (!build.isDirectory) return 0
         var removed = 0
         for (path in removedSources) {

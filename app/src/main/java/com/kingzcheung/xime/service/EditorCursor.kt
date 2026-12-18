@@ -263,10 +263,14 @@ internal class EditorCursor(private val clock: () -> Long = { System.nanoTime() 
      * 读得到光标那一侧已经没有字（文首按左/上、文末按右/下）时不交，免得焦点跳出输入框。
      */
     fun movePhysical(ic: InputConnection, keyCode: Int, selecting: Boolean = false,
-        byWord: Boolean = false, toBoundary: Boolean = false, lines: VisualLines? = null): Boolean {
+        byWord: Boolean = false, toBoundary: Boolean = false, lines: VisualLines? = null, multiLine: Boolean = false): Boolean {
         val backwards = keyCode == KeyEvent.KEYCODE_DPAD_LEFT || keyCode == KeyEvent.KEYCODE_DPAD_UP
         val horizontal = keyCode == KeyEvent.KEYCODE_DPAD_LEFT || keyCode == KeyEvent.KEYCODE_DPAD_RIGHT
         val direction = if (backwards) -1 else 1
+        // 应用的多行输入框：上下键按屏幕上的视觉行走，只有宿主知道怎么折行，交给宿主（同编辑面板的 [moveLine]）。
+        // 自己按 \n 算段落，一整段没换行的长文字里上键直接到 0、下键直接到末尾（#1058）。文首按上、文末按下不发，不让焦点跳走。
+        if (!byWord && !toBoundary && !horizontal && lines == null && multiLine)
+            return sendHostMove(ic, keyCode, selecting, guardEdge = true)
         if (!byWord && !toBoundary) {
             val moved = if (horizontal) move(ic, direction, selecting, allowKeyEventFallback = false)
                 else moveVertical(ic, direction, selecting, lines)

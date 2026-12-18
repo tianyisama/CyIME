@@ -187,6 +187,53 @@ internal class ImeSessionController(private val service: XimeInputMethodService)
         }
     }
 
+    private var wordsFixJob: kotlinx.coroutines.Job? = null
+
+    /**
+     * 英文单词方案（Rime cyime_english）：补全按前一个词排、打的不是词时首选后面给改正词，规矩见 [EnglishWordsCandidates]，
+     * 纠错和前后词表与直接上屏的英文同一份（AssociationService）。在后台算，算完候选栏还是这一帧才换。
+     */
+    private fun scheduleWordsFixes(input: String, asciiMode: Boolean, hasPrevPage: Boolean) {
+        wordsFixJob?.cancel()
+        val ui = service.uiState.value
+        if (asciiMode || hasPrevPage || ui.currentSchemaId != com.kingzcheung.xime.settings.InputModes.ENGLISH_WORDS ||
+            ui.inputTarget.isInternal) return
+        val shown = service.candidateState.value
+        val words = shown.candidates
+        val plan = EnglishWordsCandidates.plan(input, words, shown.learnedCandidates)?.takeIf { it.needsWork } ?: return
+        val session = ui.inputSessionId
+        wordsFixJob = service.serviceScope.launch(Dispatchers.Default) {
+            var previousRead = false
+            var previous: String? = null
+            suspend fun previousWord(): String? {
+                if (!previousRead) {
+                    previous = withContext(Dispatchers.Main) {
+                        val before = service.currentInputConnection
+                            ?.getTextBeforeCursor(EnglishPreviousWord.SPAN + input.length, 0)?.toString().orEmpty()
+                        // 组字区在输入框里时光标前带着正在打的字母。
+                        EnglishPreviousWord.before(before, input) ?: EnglishPreviousWord.before(before, "")
+                    }
+                    previousRead = true
+                }
+                return previous
+            }
+            val fixes = if (plan.typedIsWord) emptyList() else com.kingzcheung.xime.association.AssociationService.englishWordFixes(
+                service, input, com.kingzcheung.xime.association.TypoCorrection.LIMIT) { previousWord() }
+            val costs = if (plan.movable.size < 2) null else com.kingzcheung.xime.association.AssociationService.englishContextCosts(
+                service, previousWord(), plan.movable.map { words[it] })
+            val order = EnglishWordsCandidates.order(words.size, plan.movable, costs)
+            withContext(Dispatchers.Main) {
+                val now = service.candidateState.value
+                if (service.uiState.value.inputSessionId != session || now.engineRevision != shown.engineRevision ||
+                    now.inputText != input || now.candidates != words) return@withContext
+                val rows = EnglishWordsCandidates.apply(words, now.candidateComments, now.candidateActions, order, fixes)
+                    ?: return@withContext
+                service.candidateState.value = now.copy(
+                    candidates = rows.texts, candidateComments = rows.comments, candidateActions = rows.actions)
+            }
+        }
+    }
+
     internal fun applyComposition(
         composition: com.kingzcheung.xime.rime.RimeComposition,
         pluginActions: List<CandidateAction> = emptyList(),
@@ -338,6 +385,7 @@ internal class ImeSessionController(private val service: XimeInputMethodService)
         if (isAsciiMode != service.uiState.value.isAsciiMode) {
             FileLogger.i(XimeInputMethodService.TAG, "applyComposition: ascii ${service.uiState.value.isAsciiMode}->$isAsciiMode")
         }
+        scheduleWordsFixes(inputText, isAsciiMode, hasPrevPage)
         // 展开态时刷新跨页全量候选并重置页码（编码已变化）
         scheduleOmission(isAsciiMode)
         service.refreshExpandedCandidates()
@@ -493,6 +541,7 @@ internal class ImeSessionController(private val service: XimeInputMethodService)
             candidateActions = if (isT9Schema) emptyList() else pluginActions
         )
         service.uiState.value = service.uiState.value.copy(isAsciiMode = isAsciiMode)
+        scheduleWordsFixes(result.inputText, isAsciiMode, result.hasPrevPage)
         // 展开态时刷新跨页全量候选并重置页码（编码已变化）
         scheduleOmission(isAsciiMode)
         service.refreshExpandedCandidates()

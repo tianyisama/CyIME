@@ -1,8 +1,28 @@
 package com.kingzcheung.xime.service
 
+import android.view.KeyEvent
 import com.kingzcheung.xime.settings.InputProfile
 
 internal enum class HardwareCandidateKey { LEFT, RIGHT, UP, DOWN, SPACE, ENTER, DIGIT, CANCEL }
+
+/**
+ * 物理键盘候选删除快捷键判定：
+ * - `Shift + Delete`（`KEYCODE_FORWARD_DEL`）与 `Shift + Backspace`（`KEYCODE_DEL`，紧凑/平板键盘上的退格/Delete 键）；
+ * - 同时兼容桌面端习惯 `Ctrl + Forward Delete`。不拦截 `Ctrl + Backspace` 以免影响按词删编码/正文。
+ * 只是候选键的判定；Shift + Backspace 真删不删还要看有没有用方向键/Tab 选中过候选（见 ImeKeyRouter.deleteHighlightedHardwareCandidate）。
+ */
+internal fun isHardwareForgetCandidateKey(
+    keyCode: Int,
+    shiftPressed: Boolean,
+    ctrlPressed: Boolean,
+    altPressed: Boolean,
+    metaPressed: Boolean,
+): Boolean {
+    if (altPressed || metaPressed) return false
+    if ((keyCode == KeyEvent.KEYCODE_DEL || keyCode == KeyEvent.KEYCODE_FORWARD_DEL) && shiftPressed && !ctrlPressed) return true
+    if (keyCode == KeyEvent.KEYCODE_FORWARD_DEL && ctrlPressed && !shiftPressed) return true
+    return false
+}
 
 /** A hardware selection belongs to one editor, language and displayed candidate source. */
 internal data class HardwareCandidateSnapshot(

@@ -23,6 +23,7 @@ import com.kingzcheung.xime.ui.i18n.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -39,7 +40,31 @@ import androidx.compose.ui.unit.sp
 internal enum class CallRoute { Speaker, Earpiece, Headset }
 
 private const val CALL_FONT = 24
-private const val CALL_LINES = 3
+/** Gap between two caption lines (two sentences) in the bar. */
+private const val CALL_LINE_GAP = 4
+
+/**
+ * How many lines the floating bar and the call caption bar show (user 2026-12-14:「悬浮的时候 通话的时候
+ * 显示一行或者两行」): one or two, chosen in 字幕 settings and in the caption page's 「更多」. Two by default;
+ * the caption page itself is not affected. It was three before. Read live: changing it updates a bar on screen.
+ */
+internal object CaptionBarLines {
+    val CHOICES = listOf(1, 2)
+    const val DEFAULT = 2
+    private const val PREFS = "caption_mode"
+    private const val KEY = "bar_lines"
+    private var cached by mutableIntStateOf(0)
+    fun get(context: android.content.Context): Int {
+        if (cached == 0) cached = context.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE).getInt(KEY, DEFAULT).coerceIn(1, 2)
+        return cached
+    }
+    fun set(context: android.content.Context, lines: Int) {
+        val value = lines.coerceIn(1, 2)
+        context.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE).edit().putInt(KEY, value).apply()
+        cached = value
+    }
+    fun label(lines: Int) = if (lines == 1) "一行" else "两行"
+}
 
 /**
  * The subtitle bar shown during calls. Only the other party is captioned: the bar listens only while
@@ -118,6 +143,7 @@ private fun CallLines(controller: CaptionController, floating: Boolean, onSpeake
     }.takeLast(8)
     val list = rememberLazyListState()
     val lineHeight = (CALL_FONT * 1.3f)
+    val shownLines = CaptionBarLines.get(androidx.compose.ui.platform.LocalContext.current)
     if (lines.isEmpty()) {
         Text(when {
             !floating -> "通话字幕已开启，对方说的话会显示在这里"
@@ -129,8 +155,10 @@ private fun CallLines(controller: CaptionController, floating: Boolean, onSpeake
     }
     val newest = lines.last()
     LaunchedEffect(lines.size, newest.id, newest.reveal.shown) { list.animateScrollToItem(lines.lastIndex, Int.MAX_VALUE / 2) }
-    LazyColumn(state = list, modifier = Modifier.fillMaxWidth().height((lineHeight * CALL_LINES + 8).dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp), userScrollEnabled = false) {
+    // Exactly [shownLines] text lines tall (plus the gap between two sentences), bottom-aligned to the newest
+    // words: one line shows only the last line being said, two the last two, wrapped or not.
+    LazyColumn(state = list, modifier = Modifier.fillMaxWidth().height((lineHeight * shownLines + CALL_LINE_GAP * (shownLines - 1)).dp),
+        verticalArrangement = Arrangement.spacedBy(CALL_LINE_GAP.dp), userScrollEnabled = false) {
         items(lines.size, key = { lines[it].id }) { index ->
             val line = lines[index]
             val speaker = controller.speakers.firstOrNull { it.id == line.speakerId }

@@ -27,7 +27,6 @@
 #include "pinyin_syllable_selection.h"
 #include "t9_processor.h"
 #include "t9_patch_utils.h"
-#include "t9_digit_userdict.h"
 #include "t9_suppression.h"
 #include "t9_sentence_scorer.h"
 #include "t9_ngram_model.h"
@@ -153,7 +152,7 @@ public:
     }
 
     void startup(const char* user_data_dir, const char* shared_data_dir) {
-        if (!rime) {
+        if (!rime) {  // p0-ok: startup 本身负责 setup/initialize
             LOGE("Rime API not available");
             return;
         }
@@ -184,7 +183,7 @@ public:
         LOGI("Rime setup completed");
         
         rime->initialize(&traits);
-        cyime::InitializeCandidatePolicy(user_data_dir_);
+        cyime::InitializeCandidatePolicy(user_data_dir_, shared_data_dir_);
         LOGI("Rime initialize completed");
         initialized_ = true;
         
@@ -194,7 +193,7 @@ public:
     }
 
     Bool startMaintenance(bool full) {
-        if (!rime) {
+        if (!rime || !initialized_) {
             LOGE("startMaintenance: rime not available");
             return false;
         }
@@ -207,7 +206,7 @@ public:
     }
 
     bool createSession() {
-        if (!rime) return false;
+        if (!rime || !initialized_) return false;
         session_id_ = rime->create_session();
         if (session_id_ != 0) {
             LOGI("Session created: %lu", (unsigned long)session_id_);
@@ -226,7 +225,7 @@ public:
     }
 
     bool isMaintaining() {
-        if (!rime) return false;
+        if (!rime || !initialized_) return false;
         // librime API 使用 is_maintenance_mode
         return rime->is_maintenance_mode();
     }
@@ -1386,7 +1385,7 @@ public:
     // 列同 inspectCandidates。不提交、不学习（无痕），不碰正在打字的那个会话；九键临时会话顶掉的 T9Processor 指针用完放回。
     std::vector<std::vector<std::string>> lookupCandidates(const std::string& schema, const std::string& code, size_t limit) {
         std::vector<std::vector<std::string>> rows;
-        if (!rime || schema.empty() || code.empty()) return rows;
+        if (!rime || !initialized_ || schema.empty() || code.empty()) return rows;
         rime::T9Processor* live_t9 = rime::T9ProcessorRequire();
         const RimeSessionId id = rime->create_session();
         if (!id) return rows;
@@ -1405,7 +1404,7 @@ public:
     // 查词页「添加」查不到的词：和打字时选过一次一样（他 11-30「不另开一套」）。临时会话里打 [code]，
     // 从左到右每次选能接上 [word] 的最长候选，选完整个词上屏，引擎照常记进用户词库。上屏的正好是 [word] 才算成功。
     bool learnWord(const std::string& schema, const std::string& code, const std::string& word) {
-        if (!rime || schema.empty() || code.empty() || word.empty()) return false;
+        if (!rime || !initialized_ || schema.empty() || code.empty() || word.empty()) return false;
         rime::T9Processor* live_t9 = rime::T9ProcessorRequire();
         const RimeSessionId id = rime->create_session();
         if (!id) return false;
@@ -1855,7 +1854,7 @@ public:
     }
 
     bool reloadSessionAfterMaintenance() {
-        if (!rime || rime->is_maintenance_mode()) return false;
+        if (!rime || !initialized_ || rime->is_maintenance_mode()) return false;
         const auto schema = session_id_ ? getCurrentSchema() : schema_before_maintenance_;
         schema_before_maintenance_.clear();
         if (session_id_) rime->destroy_session(session_id_);
@@ -2028,7 +2027,7 @@ public:
     }
 
     void getAvailableSchemas(std::vector<std::pair<std::string, std::string>>& schemas) {
-        if (!rime) return;
+        if (!rime || !initialized_) return;
         
         RimeSchemaList schema_list = {0};
         if (rime->get_schema_list(&schema_list)) {
@@ -2048,7 +2047,7 @@ public:
     // 查找词汇的编码
     // 使用 reverse_lookup_dictionary API 反查字符编码
     bool lookupText(const char* text, std::string& outCode, bool primary_only) {
-        if (!rime || !text) return false;
+        if (!rime || !initialized_ || !text) return false;
         LOGD("lookupText: word='%s'", text);
         
         auto* component = rime::ReverseLookupDictionary::Require("reverse_lookup_dictionary");
@@ -2106,7 +2105,7 @@ public:
     }
     
     bool deploy() {
-        if (!rime) {
+        if (!rime || !initialized_) {
             LOGE("deploy: rime not available");
             return false;
         }
@@ -2166,7 +2165,7 @@ public:
     // 编译会原地改写 build 里的文件（mapped_file.cc Resize），所以照旧先关会话、编完再开。任何一步失败返回 false，
     // 由调用方退回原来的维护部署。
     bool deploySchemaListChange(const std::vector<std::string>& added) {
-        if (!rime || rime->is_maintenance_mode()) return false;
+        if (!rime || !initialized_ || rime->is_maintenance_mode()) return false;
         rime::LoadModules(rime::kDeployerModules);
         std::vector<std::string> sources;
         for (const auto& id : added) {
@@ -2181,13 +2180,14 @@ public:
         }
         releaseSessionForMaintenance();
         // 方案列表按秒级修改时间判断要不要重编（11-15 首道双拼一直不在列表里）：删掉编出的列表，保证重编。
-        const std::string compiled_list = user_data_dir_ + "/build/default.yaml";
+        const std::string staging = rime::Service::instance().deployer().staging_dir.string();
+        const std::string compiled_list = staging + "/default.yaml";
         remove(compiled_list.c_str());
         bool ok = rime->deploy_config_file("default.yaml", "config_version");
         if (!ok) LOGE("deploySchemaListChange: default.yaml failed");
         for (size_t i = 0; i < sources.size() && ok; ++i) {
             // 改了补丁的方案也走这里（12-04）：librime 按秒级修改时间判断要不要重编方案，同一秒里改两次会漏，删掉编出的方案保证重编。
-            const std::string compiled = user_data_dir_ + "/build/" + added[i] + ".schema.yaml";
+            const std::string compiled = staging + "/" + added[i] + ".schema.yaml";
             remove(compiled.c_str());
             ok = rime->deploy_schema(sources[i].c_str());
             if (!ok) LOGE("deploySchemaListChange: %s failed", sources[i].c_str());
@@ -2197,7 +2197,7 @@ public:
     }
 
     bool deploySchema(const char* schemaId) {
-        if (!rime) {
+        if (!rime || !initialized_) {
             LOGE("deploySchema: rime not available");
             return false;
         }
@@ -2251,7 +2251,7 @@ public:
     }
 
     void updateLastBuildTime() {
-        if (!rime) return;
+        if (!rime || !initialized_) return;
         RimeConfig config;
         if (rime->config_open("user", &config)) {
             int now = (int)(time(nullptr));
@@ -2269,7 +2269,7 @@ public:
     //    Schema 无效。旧实现只有第 1 步，部署/会话重建后无人再调 setPageSize 时
     //    候选数漂移回方案自带值（内置/第三方方案多为 PC 默认 5，不适配手机）。
     void applyPageSizeOverride(const char* schema_id) {
-        if (!rime || page_size_override_ <= 0 || !schema_id) return;
+        if (!rime || !initialized_ || page_size_override_ <= 0 || !schema_id) return;
         // The caller may pass a pointer owned by the schema that ApplySchema replaces.
         const std::string target_schema_id(schema_id);
         schema_id = target_schema_id.c_str();
@@ -2308,7 +2308,7 @@ public:
     }
 
     void setPageSize(const char* schema_id, int page_size) {
-        if (!rime) {
+        if (!rime || !initialized_) {
             LOGE("setPageSize: rime not available");
             return;
         }
@@ -2335,6 +2335,12 @@ public:
         char existing[512] = {};
         rime->get_property(session_id_, "cyime_neighbors", existing, sizeof(existing));
         if (std::string(existing) != value) rime->set_property(session_id_, "cyime_neighbors", value);
+    }
+
+    void setSegmentChoices(const std::string& confirmed, const std::string& choices) {
+        if (!rime || !session_id_) return;
+        rime->set_property(session_id_, "cyime_segment_text", confirmed.c_str());
+        rime->set_property(session_id_, "cyime_segment_choices", choices.c_str());
     }
 
     void setContextChoices(const std::string& choices) {
@@ -2695,17 +2701,6 @@ Java_com_kingzcheung_xime_rime_RimeEngine_nativeInitialize(
     
     LOGI("Initializing Rime engine with user_dir=%s, shared_dir=%s", user_dir, shared_dir);
     Rime::Instance().startup(user_dir, shared_dir);
-
-    // 初始化 T9 数字序列用户词典持久化路径（全局唯一，不依赖 schema 部署）。
-    // SetFilePath 内部 loaded_ 标志防重复 Open。
-    {
-        static bool t9_db_initialized = false;
-        if (!t9_db_initialized) {
-            rime::T9DigitUserDict::SetFilePath(
-                std::string(user_dir) + "/t9_digit.userdb");
-            t9_db_initialized = true;
-        }
-    }
 
     env->ReleaseStringUTFChars(user_data_dir, user_dir);
     env->ReleaseStringUTFChars(shared_data_dir, shared_dir);
@@ -3671,13 +3666,13 @@ static void EnsureT9PackDictFile(const std::string& user_data_dir,
     LOGI("T9Patches: created pack dict file '%s'", path.c_str());
 }
 
-// 判断个人词库是否尚未编译（build/<pack_name>.table.bin 缺失）。
+// 判断个人词库是否尚未编译（编译目录里没有 <pack_name>.table.bin）。
 // 用于「补丁写入后词库未编译 → 需要部署」的幂等判定：
 // 编译完成后 table.bin 存在，后续不再触发部署。
-static bool T9PackTableBinMissing(const std::string& user_data_dir,
-                                  const std::string& pack_name) {
+static bool T9PackTableBinMissing(const std::string& pack_name) {
     if (pack_name.empty()) return false;
-    std::string path = user_data_dir + "/build/" + pack_name + ".table.bin";
+    const std::string path =
+        (rime::Service::instance().deployer().staging_dir / (pack_name + ".table.bin")).string();
     FILE* f = fopen(path.c_str(), "r");
     if (f) {
         fclose(f);
@@ -3878,7 +3873,7 @@ static jboolean DoEnsureT9SchemaPatches(
 
     // 无改动 → 仅判断词库是否仍需编译。
     if (patch_lines.empty() && !need_remove_derive && !has_user_translator_patch) {
-        const bool need_deploy = T9PackTableBinMissing(user_data_dir, actual_pack_name);
+        const bool need_deploy = T9PackTableBinMissing(actual_pack_name);
         return need_deploy ? JNI_TRUE : JNI_FALSE;
     }
 
@@ -3945,7 +3940,7 @@ static jboolean DoEnsureT9SchemaPatches(
 
     // 返回 true 表示词库/补丁尚未编译，调用方可据此触发部署。
     const bool need_deploy =
-        T9PackTableBinMissing(user_data_dir, actual_pack_name);
+        T9PackTableBinMissing(actual_pack_name);
     return need_deploy ? JNI_TRUE : JNI_FALSE;
 }
 
@@ -4145,6 +4140,13 @@ Java_com_kingzcheung_xime_rime_RimeEngine_nativeSetNeighborMap(JNIEnv* env, jobj
 }
 
 JNIEXPORT void JNICALL
+Java_com_kingzcheung_xime_rime_RimeEngine_nativeSetSegmentChoices(
+        JNIEnv* env, jobject, jstring confirmed, jstring choices) {
+    Rime::Instance().setSegmentChoices(confirmed ? CandidateUtf8(env, confirmed) : std::string(),
+                                       choices ? CandidateUtf8(env, choices) : std::string());
+}
+
+JNIEXPORT void JNICALL
 Java_com_kingzcheung_xime_rime_RimeEngine_nativeSetContextChoices(JNIEnv* env, jobject, jstring choices) {
     Rime::Instance().setContextChoices(choices ? CandidateUtf8(env, choices) : std::string());
 }
@@ -4176,8 +4178,6 @@ Java_com_kingzcheung_xime_rime_RimeEngine_nativeDestroy(
     jobject thiz
 ) {
     LOGI("Destroying Rime engine");
-    // Compact T9 数字词典（flush WAL 为 .ldb），确保进程退出时数据持久化。
-    rime::T9DigitUserDict::CompactDb();
     Rime::Instance().destroy();
 }
 

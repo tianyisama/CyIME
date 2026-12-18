@@ -26,10 +26,27 @@ apply(from = "build-logic/tasks-char-coverage.gradle.kts")
 apply(from = "build-logic/tasks-t9-grammar.gradle.kts")
 apply(from = "build-logic/tasks-rime-manifest.gradle.kts")
 
+// 安装包里只带每个插件目录里写的当前版本（G9b）；旧版本还在 store/plugins/packages 里给商店下载，不进 APK。
 val preparePluginMarket by tasks.registering(Sync::class) {
-    from(rootProject.file("store/plugins")) { into("plugin-market") }
+    val store = rootProject.file("store/plugins")
+    val index = store.resolve("index.yaml")
+    inputs.file(index)
+    from(store) {
+        into("plugin-market")
+        val current = currentPluginPackages(index.readText())
+        include("index.yaml")
+        include(current.map { "packages/$it" })
+    }
     into(layout.buildDirectory.dir("generated/plugin-market-assets"))
 }
+
+/** index.yaml 里每个插件 currentVersion 对应的包文件名（packages/ 下）。 */
+fun currentPluginPackages(index: String): List<String> =
+    index.split(Regex("""(?m)^- id: """)).drop(1).mapNotNull { block ->
+        val current = Regex("""(?m)^\s*currentVersion:\s*'?([^'\s]+)'?""").find(block)?.groupValues?.get(1) ?: return@mapNotNull null
+        Regex("""packages/([^/\s]+\.xipk)""").findAll(block).map { it.groupValues[1] }
+            .firstOrNull { it.endsWith("-$current.xipk") }
+    }
 tasks.named("preBuild").configure { dependsOn(preparePluginMarket) }
 
 // 关于 › 更新内容：发 Release 用的 docs/<x.y.z>.md 一起打进安装包，看说明不联网。
@@ -110,8 +127,8 @@ android {
         // 按发布批次定号：兼容修复升 PATCH，兼容功能升 MINOR 并归零 PATCH。
         // 不兼容变更升 MAJOR；日常编辑不逐次升号。完整规则见 docs/packaging.md。
         // versionCode 是独立递增的交付序号；同批普通版与内置版共用。
-        versionCode = 20261615
-        versionName = "1.16.11"
+        versionCode = 20261626
+        versionName = "1.16.12"
 
 
         // Isolated Compose rendering on a local x86 emulator; ordinary device tests keep the full app.

@@ -34,8 +34,7 @@ class LandscapeImeWorkflowTest {
         val engine = RimeEngine.getInstance()
         lateinit var editor: EditText
         try {
-            instrumentation.uiAutomation.setRotation(android.app.UiAutomation.ROTATION_FREEZE_90)
-            rule.waitUntil(5000) { context.resources.configuration.screenWidthDp > context.resources.configuration.screenHeightDp }
+            instrumentation.freezeOrientation(landscape = true)
             val (user, shared) = RimeConfigHelper.initializeRimeDataAsync(context)
             engine.initialize(user, shared); assertTrue(RimeConfigHelper.ensureDeployment(context)); assertTrue(engine.ensureSession())
             assertTrue(context.resources.configuration.screenWidthDp > context.resources.configuration.screenHeightDp)
@@ -43,24 +42,35 @@ class LandscapeImeWorkflowTest {
             engine.setUserConfigBool("var/option/ascii_mode", false)
             SettingsPreferences.setCurrentSchema(context, "t9_pinyin")
             // 横屏新装默认固定、不透明（用户 10-31）；本用例测横屏悬浮流程，自己开悬浮、设半透明。
-            prefs.edit().remove("landscape_layout_v2").remove("keyboard_opacity_landscape")
-                .remove("floating_mode_landscape").putInt("keyboard_height_dp_landscape", 60).commit()
+            prefs.edit().remove("landscape_layout_v2").remove("keyboard_opacity_landscape").remove("floating_keyboard_opacity_landscape")
+                .remove("floating_mode_landscape").remove("keyboard_height_screen_landscape")
+                .also { edit -> prefs.all.keys.filter { it.startsWith("keyboard_height_dp_landscape_sw") }.forEach(edit::remove) }
+                .putInt("keyboard_height_dp_landscape", 60).commit()
             assertFalse(SettingsPreferences.isFloatingMode(context, true))
             assertEquals(1f, SettingsPreferences.getKeyboardOpacity(context), 0.001f)
-            prefs.edit().putBoolean("floating_mode_landscape", true).putFloat("keyboard_opacity_landscape", 0.5f).commit()
+            // 老数据只有一份透明度、当时存着悬浮：这份归悬浮（固定/悬浮分开存之前写的人保留原值）。
+            prefs.edit().putBoolean("floating_mode_landscape", true).putFloat("keyboard_opacity_landscape", 0.5f)
+                .remove("floating_keyboard_opacity_landscape").commit()
             assertTrue(SettingsPreferences.isFloatingMode(context, true))
             assertEquals(0.5f, SettingsPreferences.getKeyboardOpacity(context), 0.001f)
-            assertTrue(SettingsPreferences.getKeyboardHeightDp(context, true) >= 228)
+            // 存的横屏高度太矮（60dp）时拉回下限。11-22 起下限按这块屏的物理尺寸算（最多 244dp，大屏平板更低），
+            // 不再是固定的 228/244：12-15 的模拟器平板下限低于 228，原来的断言在这里必挂。
+            val landscapeFloor = com.kingzcheung.xime.ui.keyboard.keyboardHeightBounds(
+                context.resources.configuration.screenHeightDp, true,
+                minHeightDp = com.kingzcheung.xime.ui.keyboard.keyboardHeightFloorDp(context)).first
+            assertTrue("下限 $landscapeFloor 要比存的 60dp 高", landscapeFloor > 60)
+            assertEquals(landscapeFloor, SettingsPreferences.getKeyboardHeightDp(context, true))
             shell("ime enable ${context.packageName}/com.kingzcheung.xime.service.XimeInputMethodService")
             shell("ime set ${context.packageName}/com.kingzcheung.xime.service.XimeInputMethodService")
-            rule.setContent { AndroidView(factory = { EditText(it).also { editor = it; it.hint = "横屏悬浮输入回归" } }, modifier = Modifier.fillMaxWidth().height(60.dp)) }
+            rule.setContent { AndroidView(factory = { EditText(it).withoutAutofill().also { editor = it; it.hint = "横屏悬浮输入回归" } }, modifier = Modifier.fillMaxWidth().height(60.dp)) }
             val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
             rule.runOnUiThread { editor.requestFocus(); imm.restartInput(editor); imm.showSoftInput(editor, InputMethodManager.SHOW_IMPLICIT) }
             rule.waitUntil(30000) { rule.onAllNodesWithTag("floating-drag-bar").fetchSemanticsNodes().isNotEmpty() }
             val density = context.resources.displayMetrics.density
             fun cardWidth(): Float = rule.onNodeWithTag("floating-keyboard-card").fetchSemanticsNode().size.width.toFloat()
             val nineWidth = cardWidth()
-            val symbol = rule.onNodeWithTag("t9-symbol-key").fetchSemanticsNode().boundsInRoot
+            // 九键左下的模式键（!@#）。t9-symbol-key 这个标记早没了，模式键统一标 mode-slot-1/2。
+            val symbol = rule.onNodeWithTag("mode-slot-1", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
             assertTrue("横屏最低行高保持可用: $symbol density=$density", symbol.height >= 40 * density)
             screenshot("landscape-t9")
             rule.onNodeWithTag("toolbar-leading").performClick()
@@ -94,6 +104,7 @@ class LandscapeImeWorkflowTest {
             screenshot("landscape-qwerty")
         } catch (t: Throwable) { screenshot("landscape-failure"); throw t }
         finally {
+            instrumentation.unfreezeOrientation()
             engine.clearComposition()
             prefs.edit().clear().also { edit -> saved.forEach { (k,v) -> when(v) { is String -> edit.putString(k,v); is Int -> edit.putInt(k,v); is Float -> edit.putFloat(k,v); is Long -> edit.putLong(k,v); is Boolean -> edit.putBoolean(k,v); is Set<*> -> edit.putStringSet(k,v.filterIsInstance<String>().toSet()) } } }.commit()
             if (!previousIme.isNullOrBlank()) shell("ime set $previousIme")

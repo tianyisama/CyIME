@@ -87,6 +87,11 @@ class CaptionInferenceClient(context: Context) {
         catch (e: Exception) { FileLogger.e(TAG, "start failed", e); callback = null; false }
     }
 
+    /** 「二次校正」：[modelDir] 是 Qwen3-ASR 目录，空串关掉；对下一次 [start] 生效。 */
+    fun setCorrection(modelDir: String) {
+        try { requireService().setCorrection(modelDir) } catch (e: Exception) { FileLogger.e(TAG, "setCorrection failed", e) }
+    }
+
     /** After a refused [start]: true when the refusal is a hold for keyboard dictation, not a failure. */
     fun isHeld(): Boolean {
         val stub = callback ?: return false

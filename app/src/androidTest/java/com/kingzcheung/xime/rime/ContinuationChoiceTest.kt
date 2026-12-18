@@ -60,4 +60,55 @@ class ContinuationChoiceTest {
             engine.unpinCode("m", pinned)
         }
     }
+
+    @Test fun partialChoiceUsesConfirmedTextWithoutCommittingOrChangingTheEditorContext() = runBlocking {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("disposableIme") == "true")
+        val app = InstrumentationRegistry.getInstrumentation().targetContext
+        assertTrue(RimeConfigHelper.prepareEngine(app))
+        val engine = RimeEngine.getInstance()
+        assertTrue(engine.ensureSession())
+        assertTrue(engine.switchSchema("rime_ice"))
+        engine.setOption("ascii_mode", false)
+        engine.setIncognito(false)
+        assertTrue(AssociationManager.initialize(app))
+        AssociationManager.importLearningData(app, PersonalLearningData(), false)
+        val code = "zaoshanghaomiao"
+        fun choose(prefix: String?, global: Boolean): List<String> {
+            engine.clearQueuedComposition()
+            code.forEach { engine.processQueuedLetterKeyAndGetResult(it.code, 0, prefix) }
+            val index = if (global) engine.getAllCandidates(200).indexOfFirst { it.text == "早上好" }
+                else engine.getCandidates().indexOf("早上好")
+            assertTrue("prefix absent (global=$global)", index >= 0)
+            val result = checkNotNull(engine.selectCandidateAtRevision(index, engine.currentCandidateRevision(), global))
+            assertEquals("", result.committedText)
+            assertEquals(code, result.inputText)
+            assertEquals("早上好", engine.readPinyinEditSnapshot()[3])
+            return result.candidates.map { it.text }
+        }
+        try {
+            val baseline = choose("", global = true).first()
+            val target = if (baseline == "喵") "秒" else "喵"
+            repeat(4) { AssociationManager.recordSelection("今天早上好", target) }
+            assertEquals(target, choose("今天", global = false).first())
+            assertEquals(baseline, choose("", global = true).first())
+            repeat(4) { AssociationManager.recordSelection("早上好", target) }
+            assertEquals(target, choose("", global = true).first())
+            val previous = engine.currentCandidateRevision()
+            assertEquals("", engine.deleteCompositionAndGetResult().committedText)
+            assertEquals("", engine.readPinyinEditSnapshot()[3])
+            assertNull(engine.selectCandidateAtRevision(0, previous))
+            assertEquals(baseline, choose(null, global = false).first())
+            engine.setIncognito(true)
+            assertEquals(baseline, choose("", global = true).first())
+            engine.setIncognito(false)
+            assertEquals(target, choose("", global = false).first())
+            val committed = engine.selectCandidateAtRevision(0, engine.currentCandidateRevision(), global = true)
+            assertEquals("早上好$target", committed?.committedText)
+            assertTrue(engine.getInput().isEmpty())
+        } finally {
+            engine.clearQueuedComposition()
+            engine.setIncognito(false)
+            AssociationManager.importLearningData(app, PersonalLearningData(), false)
+        }
+    }
 }
