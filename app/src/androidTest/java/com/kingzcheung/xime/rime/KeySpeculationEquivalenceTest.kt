@@ -3,6 +3,7 @@ package com.kingzcheung.xime.rime
 import android.util.Log
 import androidx.test.platform.app.InstrumentationRegistry
 import com.kingzcheung.xime.keyboard.FOURTEEN_KEY_NEIGHBORS
+import com.kingzcheung.xime.keyboard.LetterKeyContext
 import com.kingzcheung.xime.keyboard.LetterKeyRect
 import com.kingzcheung.xime.keyboard.encodeLetterNeighbors
 import com.kingzcheung.xime.keyboard.letterNeighborsForEngine
@@ -58,7 +59,7 @@ class KeySpeculationEquivalenceTest {
         // 和按键路由一样：首键带上文，后面的键不带。
         fun press(i: Int, code: Int) = describe(
             if (i == 0) engine.processQueuedLetterKeyAndGetResult(code, 0, context) else engine.processQueuedKeyAndGetResult(code, 0))
-        fun speculate(i: Int, code: Int) = engine.speculateKey(code, schema, neighbors, if (i == 0) context else null)
+        fun speculate(i: Int, code: Int) = engine.speculateKey(code, schema, LetterKeyContext(neighbors), if (i == 0) context else null)
         fun other(all: List<Int>, code: Int) = all.first { it != code }
 
         var hits = 0
