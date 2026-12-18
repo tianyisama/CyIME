@@ -53,11 +53,11 @@ class ReopenedContinuationImeTest {
             code.forEach { c -> rule.onNodeWithTag("qwerty-key:$c").performTouchInput { click() } }
             rule.waitUntil(10_000) { engine.getInput() == code && visible("bar-candidate:0") }
         }
-        fun resetAndReopen() {
+        fun resetAndReopen(prefix: String = "早上好") {
             rule.runOnUiThread { input.hideSoftInputFromWindow(editor.windowToken, 0) }
             rule.waitUntil(10_000) { !visible("qwerty-key:m") }
             rule.runOnUiThread {
-                editor.setText("早上好")
+                editor.setText(prefix)
                 editor.setSelection(editor.length())
             }
             show()
@@ -95,6 +95,21 @@ class ReopenedContinuationImeTest {
                 rule.waitUntil(5_000) { engine.getInput().isEmpty() }
                 rule.runOnIdle { assertEquals("早上好喵", editor.text.toString()) }
             }
+            // Both PRs active: a provisional prefix has the same preference as the committed prefix.
+            resetAndReopen("")
+            type("zaoshanghaomiao")
+            rule.onNodeWithContentDescription("展开候选词").performClick()
+            rule.waitUntil(10_000) { visible("candidate-left-rail") }
+            val index = engine.getAllCandidates(128).indexOfFirst { it.text == "早上好" }
+            assertTrue(index >= 0)
+            val choice = hasTestTag("expanded-candidate:$index") or hasTestTag("bar-candidate:$index")
+            rule.waitUntil(10_000) { rule.onAllNodes(choice).fetchSemanticsNodes().isNotEmpty() }
+            rule.onAllNodes(choice).onFirst().performTouchInput { click() }
+            rule.waitUntil(10_000) { engine.readPinyinEditSnapshot().getOrNull(3) == "早上好" }
+            Thread.sleep(600)
+            rule.onNodeWithTag("bar-candidate:0").assertTextContains("喵", substring = true)
+                .performTouchInput { click() }
+            rule.waitUntil(5_000) { engine.getInput().isEmpty() && rule.runOnUiThread { editor.text.toString() == "早上好喵" } }
             assertTrue(AssociationManager.learningData(app).selections.single {
                 it.context == "早上好" && it.text == "喵"
             }.weight > 3.2f)
