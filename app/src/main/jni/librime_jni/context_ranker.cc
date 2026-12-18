@@ -320,10 +320,13 @@ extern "C" JNIEXPORT jboolean JNICALL
 Java_com_kingzcheung_xime_model_ContextPrediction_nativeConfigure(JNIEnv* env, jobject, jstring light, jstring standard) {
   enabled.store(false);
   Java_com_kingzcheung_xime_model_ContextPrediction_nativeInvalidate(env, nullptr);
-  if (scorer) { caret_model_destroy(scorer); scorer = nullptr; }
-  const auto small = light ? CandidateUtf8(env, light) : std::string();
-  if (small.empty()) return JNI_TRUE;
   try {
+    // Unregistering the old allocator can throw after the model has already been freed.
+    auto* previous = scorer;
+    scorer = nullptr;
+    if (previous) caret_model_destroy(previous);
+    const auto small = light ? CandidateUtf8(env, light) : std::string();
+    if (small.empty()) return JNI_TRUE;
     const auto full = standard ? CandidateUtf8(env, standard) : std::string();
     scorer = caret_model_create(small.c_str(), full.c_str());
     enabled.store(scorer != nullptr);

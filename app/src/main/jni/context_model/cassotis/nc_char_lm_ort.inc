@@ -1013,7 +1013,6 @@ extern "C" __attribute__((visibility("default"))) void* nc_lm_create(
         if (!directory || !*directory) throw std::runtime_error("missing character LM directory");
         FloatingPointMaskGuard fp;
         const std::lock_guard<std::mutex> lock(InitializationMutex());
-        Ort::InitApi();
         auto h = std::make_unique<CharLmHandle>();
         CharLmLoadVocabulary(directory, *h);
         Ort::SessionOptions options;

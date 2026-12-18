@@ -1,5 +1,6 @@
 #define NOMINMAX
-#define ORT_API_MANUAL_INIT
+// This library also contains Rime's sentence scorer. All C++ bindings must
+// use the same automatic ORT API initialization, regardless of load order.
 #include "Portable.h"
 #include <onnxruntime_cxx_api.h>
 #include "json.hpp"
@@ -165,7 +166,7 @@ struct CaretScorer {
  }
 };
 extern "C" void* caret_model_create(const char* small,const char* full){
- Ort::InitApi();cpu_memory::Initialize(full&&*full);
+ cpu_memory::Initialize(full&&*full);
  try{return new CaretScorer(Path(small),full&&*full?Path(full):Path());}catch(...){cpu_memory::Release();throw;}
 }
 extern "C" const char* caret_model_request(void* handle,const char* body){
