@@ -30,6 +30,30 @@ class MultipartModelFileTest {
         assertEquals(1f, progress.last())
     }
 
+    @Test fun restartReusesVerifiedChunksAndResumesTheInterruptedChunk() = runBlocking {
+        val target = File(temp.root, "weights.onnx").apply { writeText("previous") }
+        val requests = mutableListOf<Pair<String, Long>>()
+        var interrupt = true
+        suspend fun fetch() = downloadMultipartModelFile(info(), target, download = { part, file, _ ->
+            val bytes = if (part.downloadUrl.endsWith('0')) a else b
+            resumeInto(file, part.sizeBytes, open = { offset ->
+                requests.add(part.downloadUrl.takeLast(1) to offset)
+                val start = offset.toInt()
+                val end = if (interrupt && bytes === b) 3 else bytes.size
+                RangeResponse(if (start == 0) 200 else 206,
+                    if (start == 0) null else "bytes $start-${bytes.lastIndex}/${bytes.size}",
+                    (bytes.size - start).toLong(), bytes.copyOfRange(start, end).inputStream())
+            })
+        }, progress = {}, modelsRoot = temp.root)
+        assertThrows(IOException::class.java) { runBlocking { fetch() } }
+        assertEquals("previous", target.readText())
+        interrupt = false
+        fetch()
+        assertEquals(listOf("0" to 0L, "1" to 0L, "1" to 3L), requests)
+        assertArrayEquals(a + b, target.readBytes())
+        assertTrue(File(temp.root, PartialDownloads.DIR).listFiles().orEmpty().isEmpty())
+    }
+
     @Test fun failedPartDoesNotReplaceAnExistingFile() = runBlocking {
         val target = File(temp.root, "weights.onnx").apply { writeText("previous") }
         assertThrows(IOException::class.java) { runBlocking {

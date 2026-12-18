@@ -119,6 +119,30 @@ class ContextModelIntegrationTest {
         }
     }
 
+    @Test fun selectedSegmentsRankTheSuffixWithoutCommittingOrReusingOldScores() {
+        assertTrue(engine.switchSchema("rime_ice"))
+        engine.setOption("ascii_mode", false)
+        for (id in listOf(ContextModelCatalog.LIGHT, ContextModelCatalog.STANDARD)) {
+            use(id)
+            for (prefix in listOf("", "我说，", null)) {
+                var current = type("luanqibazao", prefix)
+                for (word in listOf("乱", "七", "八")) {
+                    val index = engine.getAllCandidates(128).indexOfFirst { it.text == word }
+                    assertTrue(word, index >= 0)
+                    val before = current.engineRevision
+                    current = requireNotNull(engine.selectCandidateAtRevision(index, before, global = true))
+                    assertEquals("", current.committedText)
+                    assertNull(engine.refineContextResult(before))
+                }
+                if (prefix == null) {
+                    assertEquals(0, engine.contextRankingState(current.engineRevision))
+                } else {
+                    assertEquals("糟", ranked(current).candidates.first().text)
+                }
+            }
+        }
+    }
+
     @Test fun publicationWaitsForScoresAndTimeoutRejectsLateResultsUntilNewInput() = kotlinx.coroutines.runBlocking {
         use(ContextModelCatalog.STANDARD)
         suspend fun publish(raw: RimeProcessResult, timeout: Long) = com.kingzcheung.xime.model.awaitContextRefinement(

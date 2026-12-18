@@ -10,6 +10,7 @@
 // without places reads "time<TAB>place" as the time and treats the pin as a front pin; a reader without schemas
 // reads the place up to the tab and ignores the rest.
 #include <string>
+#include <set>
 #include <vector>
 
 namespace rime { class Context; }
@@ -29,6 +30,7 @@ void Initialize(const std::string& user_dir);
 std::string NormalizeCode(const std::string& input);
 // The code of the segment whose candidates are shown; empty when nothing is being composed.
 std::string ActiveCode(rime::Context* context);
+std::set<std::string> BlockedSentences(const std::string& code);
 // Texts pinned for a code (front and fixed places), first pinned first.
 std::vector<std::string> Pinned(const std::string& code);
 bool IsPinned(const std::string& code, const std::string& text);

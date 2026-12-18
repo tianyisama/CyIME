@@ -1,5 +1,6 @@
 #include "context_ranker.h"
 #include "candidate_pins.h"
+#include "pinyin_syllable_selection.h"
 #include "jni_text.h"
 #include <jni.h>
 #include <rime/candidate.h>
@@ -83,12 +84,11 @@ bool Scene(Context* ctx, const std::string& schema, std::string* identity, std::
       comp.back().selected_index != 0 || comp.back().HasTag("paging") || input.empty() || input.size() > 80 ||
       input.find_first_not_of("abcdefghijklmnopqrstuvwxyz' 23456789QETUOADGJZCB") != std::string::npos)
     return false;
-  *prefix = SentenceTail(left.substr(1));
-  for (size_t i = 0; i + 1 < comp.size(); ++i) {
-    const auto chosen = comp[i].GetSelectedCandidate();
-    if (!chosen || comp[i].status < Segment::kSelected) return false;
-    *prefix += chosen->text();
-  }
+  // Never use a highlighted candidate, the inline preedit or the unselected suffix as history.
+  if (comp.GetConfirmedPosition() != comp.back().start) return false;
+  const auto confirmed = cyime::pinyin_selection::ConfirmedText(*ctx);
+  if (comp.back().start && confirmed.empty()) return false;
+  *prefix = SentenceTail(left.substr(1) + confirmed);
   *identity = json::array({schema, input, left, *prefix, comp.back().start, comp.back().end}).dump();
   return true;
 }
@@ -194,12 +194,17 @@ bool CaptureContextRanking(rime::Context* ctx, const std::string& schema) {
   const auto correction = first ? first->correction_marks() : "";
   const auto code = pins::ActiveCode(ctx);
   // Optional explicit continuation signal from the native menu. Absent on stock schemas.
-  const auto choices = segment.start == 0 ? ctx->get_property("cyime_context_choices") : std::string();
+  const auto choices = segment.start == 0 ? ctx->get_property("cyime_context_choices") :
+      ctx->get_property("cyime_segment_text") == pinyin_selection::ConfirmedText(*ctx)
+          ? ctx->get_property("cyime_segment_choices") : std::string();
+  // The upstream filter deliberately leaves forgotten sentences on a later page.
+  const auto blocked = first && first->code().size() > 1 ? pins::BlockedSentences(code) : std::set<std::string>();
   for (size_t i = 0; use_model && first && i < head.size(); ++i) {
     const auto phrase = ChinesePhrase(head[i]);
     // A table's single English lookup code is not a Chinese syllable. Character-normalized
     // scores are also incomparable across languages; keep English/mixed words in their native slots.
     if (!phrase || !Language::intelligible(phrase, first) || pins::IsPinned(code, head[i]->text()) ||
+        (!blocked.empty() && As<Sentence>(phrase) && blocked.count(head[i]->text())) ||
         phrase->start() != first->start() || phrase->end() != first->end() ||
         phrase->code().size() != first->code().size() ||
         phrase->fuzzy_spelling() != first->fuzzy_spelling() || phrase->correction_marks() != correction) continue;

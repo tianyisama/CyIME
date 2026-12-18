@@ -496,6 +496,10 @@ std::vector<std::string> Pinned(const std::string& code) {
   return texts;
 }
 
+std::set<std::string> BlockedSentences(const std::string& code) {
+  return block_file.For(code);
+}
+
 bool IsPinned(const std::string& code, const std::string& text) {
   std::lock_guard<std::mutex> lock(mutex);
   const auto found = pins.find(code);
