@@ -567,10 +567,10 @@ private fun T9KeyboardContent(
 
     // 设置 › 九键手势 里给数字键设的动作（#297），盖过 xime.yaml 里下方角标那一滑；仅九键滑行/拂动或当前正在组词划笔画时让位。
     val t9Prefs = LocalKeyboardInputPreferences.current
-    // 角标已经固定长按时结果一样，不读：它跟着「在不在组词」变，读了每个词首、每次上屏整张九键重组。
-    val t9StrokeSlideOwnsDrag = !t9Prefs.cornersOnLongPress && LocalStrokeAssistSlideActive.current == true
-    // 九键的键上滑动选了角标以外的功能（12-13 按键盘选，见 KeySlides）时，自定义的上下滑动作也让出：一个键盘只有一种滑动。
-    val t9SwipeBindings = if (LocalT9GlideKeys.current != null || t9Prefs.t9FlickLettersActive || t9StrokeSlideOwnsDrag ||
+    // 角标 + 笔画一起开时不让：打拼音时那一笔由外层笔画手势先接走，不读 LocalStrokeAssistSlideActive
+    // （它跟着「在不在组词」变，读了每个词首、每次上屏整张九键重组）。
+    // 九键的键上滑动没开角标（12-13 按键盘选，见 KeySlides）时，自定义的上下滑动作也让出。
+    val t9SwipeBindings = if (LocalT9GlideKeys.current != null || t9Prefs.t9FlickLettersActive ||
         t9Prefs.cornersOnLongPress) {
         emptyMap()
     } else t9Prefs.t9Swipes
@@ -731,7 +731,7 @@ private fun T9KeyboardContent(
                 NineKeyButton(
                     swipes = swipesFor("1"),
 
-                    digit = "1", letters = "分词", flickDigitLongPress = true,
+                    digit = "1", letters = "分词", flickDigitLongPress = true, isTypingKey = true,
                     ctrlShortcutLetter = com.kingzcheung.xime.keyboard.CtrlShortcuts.t9Letter('1'),
                     onSwipeStateChange = onSwipeStateChange,
                     onClick = {
@@ -868,7 +868,8 @@ private fun T9KeyboardContent(
                     }
                 }
                 T9SpaceKey(
-                    schemaName = "拼音", isSttEnabled = uiState.isSttEnabled,
+                    // 12-17 起九键空格也写布局名（和 26 键、14 键、笔画同一个）：原来写死「拼音」，换布局闪示和关了淡出都看不出是哪个布局。
+                    schemaName = uiState.schemaName, isSttEnabled = uiState.isSttEnabled,
                     voiceSticky = uiState.voiceSticky,
                     onSwipeUp = if (spaceUpZero && !typing) ({ commitDirect("0") }) else null,
                     // 开着就一直写 0 角标（打字时上滑不接，角标照旧在，和别的键角标一样不随状态闪）。
@@ -1407,9 +1408,10 @@ internal fun NineKeyButton(
     ctrlShortcutLetter: Char? = null,
     isTypingKey: Boolean = false,
 ) {
+    val prefs = LocalKeyboardInputPreferences.current
     val digitLongPress = swipes.onSwipeUp.takeIf {
         flickDigitLongPress && digit.isNotEmpty() &&
-            (LocalKeyboardInputPreferences.current.t9FlickLettersActive || LocalT9GlideKeys.current != null)
+            (prefs.t9FlickLettersActive || LocalT9GlideKeys.current != null || prefs.letterLongPressMenu)
     }
     SwipeableKeyButton(
         text = letters,

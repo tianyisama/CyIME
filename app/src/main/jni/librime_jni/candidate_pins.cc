@@ -4,6 +4,7 @@
 #include <pinyin_syllable_selection.h>
 #include <algorithm>
 #include <ctime>
+#include <deque>
 #include <filesystem>
 #include <fstream>
 #include <map>
@@ -150,6 +151,10 @@ class PinTranslation : public Translation {
   }
   bool Next() override {
     if (exhausted()) return false;
+    if (source_at_current_) {
+      source_at_current_ = false;
+      source_->Next();
+    }
     Advance();
     return !exhausted();
   }
@@ -164,10 +169,13 @@ class PinTranslation : public Translation {
     }
     while (!source_->exhausted()) {
       auto candidate = source_->Peek();
-      source_->Next();
       // A pinned word already placed is not offered a second time further down.
-      if (!candidate || moved_.count(candidate->text())) continue;
+      if (!candidate || moved_.count(candidate->text())) {
+        source_->Next();
+        continue;
+      }
       current_ = candidate;
+      source_at_current_ = true;
       return;
     }
     set_exhausted(true);
@@ -177,6 +185,7 @@ class PinTranslation : public Translation {
   size_t position_ = 0;
   std::set<std::string> moved_;
   an<Candidate> current_;
+  bool source_at_current_ = false;
 };
 
 std::vector<detail::Placed> PinsOf(const std::string& code) {
@@ -188,53 +197,138 @@ std::vector<detail::Placed> PinsOf(const std::string& code) {
   return placed;
 }
 
-// 候选里的表情最多一个、最早排第三（emoji_limit.h）：读出的候选按 emoji_limit::Placement 放，第一个表情前面不够两个别的
-// 候选时先压着，够了再出；后面的表情都不出。用户固定的表情（`pinned`）原样放过，有一个就不再出别的表情。
-class EmojiLimitTranslation : public Translation {
+// 候选里的附加条目（时间日期、希腊字母、表情）同类首栏最多一个、最早排第三（emoji_limit.h）：
+// - 普通词保前两位；同类首项在前面不够两个普通词时先压着，够了按时间日期→希腊字母→表情依次放出；
+// - 多余的表情不出，多余的时间日期与希腊字母包成 cyime_*_extra 延后到前 4 个普通词之后并仅在展开页显示；
+// - 用户固定的候选（`pinned`）按普通词原样放过，固定的表情也算那一个。
+class ExtraLimitTranslation : public Translation {
  public:
-  EmojiLimitTranslation(an<Translation> source, std::set<std::string> pinned, bool pinned_emoji)
+  ExtraLimitTranslation(an<Translation> source, std::set<std::string> pinned, bool pinned_emoji)
       : source_(std::move(source)), pinned_(std::move(pinned)), placement_(pinned_emoji) {
     Advance();
   }
   bool Next() override {
     if (exhausted()) return false;
+    if (source_at_current_) {
+      source_at_current_ = false;
+      source_->Next();
+    }
     Advance();
     return !exhausted();
   }
   an<Candidate> Peek() override { return current_; }
 
  private:
-  // Only emoji a simplifier (simplifier@emoji) put after a word; punct lists and the user's phrases are left alone.
-  bool Limited(const an<Candidate>& candidate) const {
-    return candidate->type() == "simplified" && !pinned_.count(candidate->text()) &&
-           emoji_limit::IsEmoji(candidate->text());
+  emoji_limit::ExtraKind Classify(const an<Candidate>& candidate) const {
+    if (pinned_.count(candidate->text())) return emoji_limit::ExtraKind::kNormal;
+    // Only emoji a simplifier (simplifier@emoji) put after a word; punct lists and user phrases are left alone.
+    if (candidate->type() == "simplified" && emoji_limit::IsEmoji(candidate->text())) {
+      return emoji_limit::ExtraKind::kEmoji;
+    }
+    // Check genuine candidate type too so traditionalized datetime hints (e.g. 周六 -> 週六) keep their kind.
+    const auto genuine = Candidate::GetGenuineCandidate(candidate);
+    const std::string& type = genuine ? genuine->type() : candidate->type();
+    if (emoji_limit::IsDatetimeType(candidate->type()) || emoji_limit::IsDatetimeType(type)) {
+      return emoji_limit::ExtraKind::kDatetime;
+    }
+    if (emoji_limit::IsGreekType(candidate->type()) || emoji_limit::IsGreekType(type)) {
+      return emoji_limit::ExtraKind::kGreek;
+    }
+    return emoji_limit::ExtraKind::kNormal;
   }
+
+  static an<Candidate> WrapOverflow(const an<Candidate>& candidate, emoji_limit::ExtraKind kind) {
+    const char* extra_type = emoji_limit::OverflowTypeFor(kind);
+    if (candidate->type() == extra_type) return candidate;
+    return New<ShadowCandidate>(candidate, extra_type, std::string(), std::string(), true);
+  }
+
+  an<Candidate> TakeHeld(emoji_limit::ExtraKind kind) {
+    if (kind == emoji_limit::ExtraKind::kDatetime) return std::move(held_datetime_);
+    if (kind == emoji_limit::ExtraKind::kGreek) return std::move(held_greek_);
+    if (kind == emoji_limit::ExtraKind::kEmoji) return std::move(held_emoji_);
+    return nullptr;
+  }
+
+  void StoreHeld(emoji_limit::ExtraKind kind, an<Candidate> candidate) {
+    if (kind == emoji_limit::ExtraKind::kDatetime) held_datetime_ = std::move(candidate);
+    else if (kind == emoji_limit::ExtraKind::kGreek) held_greek_ = std::move(candidate);
+    else if (kind == emoji_limit::ExtraKind::kEmoji) held_emoji_ = std::move(candidate);
+  }
+
   void Advance() {
     current_.reset();
-    if (placement_.HeldDue()) {
-      current_ = std::move(held_);
-      held_.reset();
-      placement_.ShowHeld();
+    if (const auto due = placement_.NextPrimaryDue(); due != emoji_limit::ExtraKind::kNormal) {
+      current_ = TakeHeld(due);
+      placement_.MarkPrimaryShown(due);
+      if (current_) return;
+    }
+    if (placement_.OverflowDue() && !deferred_overflow_.empty()) {
+      current_ = std::move(deferred_overflow_.front());
+      deferred_overflow_.pop_front();
       return;
     }
+    // Keep source_ positioned on the yielded candidate until Next() runs (after Menu::Prepare
+    // appends current_ to Menu::candidates_), so upstream UniquifiedTranslation sees it in
+    // Menu::candidates_ and merges duplicates instead of letting the last candidate repeat.
     while (!source_->exhausted()) {
       auto candidate = source_->Peek();
-      source_->Next();
-      if (!candidate) continue;
-      switch (placement_.Offer(Limited(candidate))) {
-        case emoji_limit::Placement::Action::kShow: current_ = candidate; return;
-        case emoji_limit::Placement::Action::kHold: held_ = candidate; break;
-        case emoji_limit::Placement::Action::kDrop: break;
+      if (!candidate) {
+        source_->Next();
+        continue;
+      }
+      const auto kind = Classify(candidate);
+      if ((kind == emoji_limit::ExtraKind::kDatetime || kind == emoji_limit::ExtraKind::kGreek) &&
+          !seen_extras_.insert(candidate->text()).second) {
+        source_->Next();
+        continue;
+      }
+      switch (placement_.Offer(kind)) {
+        case emoji_limit::ExtraPlacement::Action::kShow:
+          current_ = candidate;
+          source_at_current_ = true;
+          return;
+        case emoji_limit::ExtraPlacement::Action::kShowOverflow:
+          current_ = WrapOverflow(candidate, kind);
+          source_at_current_ = true;
+          return;
+        case emoji_limit::ExtraPlacement::Action::kHoldPrimary:
+          StoreHeld(kind, candidate);
+          source_->Next();
+          break;
+        case emoji_limit::ExtraPlacement::Action::kHoldOverflow:
+          deferred_overflow_.push_back(WrapOverflow(candidate, kind));
+          source_->Next();
+          break;
+        case emoji_limit::ExtraPlacement::Action::kDrop:
+          source_->Next();
+          break;
       }
     }
-    // Fewer than two other candidates: the held emoji cannot be third, so it is not shown.
+    // Source exhausted: flush any held datetime/greek primary (for pure shortcuts like rqzh/rqen)
+    // and any deferred overflow items; emoji with fewer than two ordinary words is still dropped.
+    if (const auto end_due = placement_.NextPrimaryAtEnd(); end_due != emoji_limit::ExtraKind::kNormal) {
+      current_ = TakeHeld(end_due);
+      placement_.MarkPrimaryShown(end_due);
+      if (current_) return;
+    }
+    if (!deferred_overflow_.empty()) {
+      current_ = std::move(deferred_overflow_.front());
+      deferred_overflow_.pop_front();
+      return;
+    }
     set_exhausted(true);
   }
   an<Translation> source_;
   std::set<std::string> pinned_;
-  emoji_limit::Placement placement_;
-  an<Candidate> held_;
+  std::set<std::string> seen_extras_;
+  emoji_limit::ExtraPlacement placement_;
+  an<Candidate> held_datetime_;
+  an<Candidate> held_greek_;
+  an<Candidate> held_emoji_;
+  std::deque<an<Candidate>> deferred_overflow_;
   an<Candidate> current_;
+  bool source_at_current_ = false;
 };
 
 // 删掉的现算整句（sentence_block.h）：cyime_sentence_block.txt 只由安卓端写，按修改时间和大小缓存，变了才重读。
@@ -275,6 +369,10 @@ class SentenceBlockTranslation : public Translation {
   }
   bool Next() override {
     if (exhausted()) return false;
+    if (source_at_current_) {
+      source_at_current_ = false;
+      source_->Next();
+    }
     Advance();
     return !exhausted();
   }
@@ -289,9 +387,12 @@ class SentenceBlockTranslation : public Translation {
     }
     while (!source_->exhausted()) {
       auto candidate = source_->Peek();
-      source_->Next();
-      if (!candidate) continue;
+      if (!candidate) {
+        source_->Next();
+        continue;
+      }
       current_ = candidate;
+      source_at_current_ = true;
       return;
     }
     set_exhausted(true);
@@ -300,6 +401,7 @@ class SentenceBlockTranslation : public Translation {
   CandidateList buffered_;
   size_t position_ = 0;
   an<Candidate> current_;
+  bool source_at_current_ = false;
 };
 
 // Move only an existing, uncorrected reading. Keep its native object and the lazy tail so
@@ -401,7 +503,7 @@ class PinFilter : public Filter {
       texts.insert(pin.text);
       pinned_emoji = pinned_emoji || emoji_limit::IsEmoji(pin.text);
     }
-    translation = New<EmojiLimitTranslation>(translation, std::move(texts), pinned_emoji);
+    translation = New<ExtraLimitTranslation>(translation, std::move(texts), pinned_emoji);
     if (!choices_.empty()) translation = PreferContinuation(translation, choices_, start_, end_);
     if (!blocked_.empty()) translation = New<SentenceBlockTranslation>(translation, input_, code_, blocked_);
     if (pinned_.empty()) return translation;

@@ -44,8 +44,8 @@ internal fun KeyboardInputPreferences.t9SwipeEditorHint(): String {
     return when {
         glideOwnsLetters -> "1 键${direction}可用。2–9 键由滑行占用，可预设动作。"
         t9FlickLetters -> "1 键${direction}，2–6 和 8 键下滑。7、9 键由拂动占用，可预设动作。"
-        !cornerSymbolInput -> "点按键设置${direction}动作"
-        symbolInputMode == SymbolInputMode.LONG_PRESS -> "点按键设置${direction}动作，长按输入数字"
+        com.kingzcheung.xime.ui.keyboard.KeySlide.CORNER !in keySlides[com.kingzcheung.xime.ui.keyboard.SlideKeyboard.T9] -> "点按键设置${direction}动作"
+        cornerModes[com.kingzcheung.xime.ui.keyboard.SlideKeyboard.T9] == com.kingzcheung.xime.ui.keyboard.CornerMode.SWIPE_LONG || cornerModes[com.kingzcheung.xime.ui.keyboard.SlideKeyboard.T9] == com.kingzcheung.xime.ui.keyboard.CornerMode.LONG_ONLY -> "点按键设置${direction}动作，长按输入数字"
         else -> "点按键设置${direction}动作，${if (reverseSymbolSwipe) "上滑" else "下滑"}输入数字"
     }
 }

@@ -76,9 +76,32 @@ object TranscribeStore {
     private fun sanitizeId(id: String): String =
         id.replace(Regex("[^A-Za-z0-9_-]"), "_").take(64).ifEmpty { "task" }
 
+    private val writeLock = Any()
+
     fun saveTask(context: Context, task: TranscribeTask) = saveTaskToDir(dir(context), task)
 
-    internal fun saveTaskToDir(directory: File, task: TranscribeTask) {
+    internal fun preserveEditedSegments(disk: TranscribeTask?, incoming: List<TranscribeSegment>): List<TranscribeSegment> {
+        val editedByIndex = disk?.segments
+            ?.filter { it.stage == SegmentStage.EDITED }
+            ?.associateBy { it.index }
+            .orEmpty()
+        if (editedByIndex.isEmpty()) return incoming
+        return incoming.map { seg -> editedByIndex[seg.index] ?: seg }
+    }
+
+    /** 后台初稿/快照落盘时保留磁盘上已手改的段落（EDITED），绝不冲掉用户正在校订的内容。 */
+    fun saveTaskPreservingEdits(context: Context, task: TranscribeTask): TranscribeTask =
+        saveTaskPreservingEditsToDir(dir(context), task)
+
+    internal fun saveTaskPreservingEditsToDir(directory: File, task: TranscribeTask): TranscribeTask = synchronized(writeLock) {
+        val target = File(directory, "${sanitizeId(task.id)}.json")
+        val disk = loadTaskFromFile(target)
+        val merged = task.copy(segments = preserveEditedSegments(disk, task.segments))
+        saveTaskToDir(directory, merged)
+        merged
+    }
+
+    internal fun saveTaskToDir(directory: File, task: TranscribeTask) = synchronized(writeLock) {
         directory.mkdirs()
         val target = File(directory, "${sanitizeId(task.id)}.json")
         val tmp = File(directory, ".${sanitizeId(task.id)}.${System.nanoTime()}.tmp")
@@ -109,8 +132,11 @@ object TranscribeStore {
             .sortedByDescending { it.createdAt }
     }
 
-    fun updateSegmentText(context: Context, taskId: String, segmentIndex: Int, newText: String): TranscribeTask? {
-        val current = loadTask(context, taskId) ?: return null
+    fun updateSegmentText(context: Context, taskId: String, segmentIndex: Int, newText: String): TranscribeTask? =
+        updateSegmentTextInDir(dir(context), taskId, segmentIndex, newText)
+
+    internal fun updateSegmentTextInDir(directory: File, taskId: String, segmentIndex: Int, newText: String): TranscribeTask? = synchronized(writeLock) {
+        val current = loadTaskFromFile(File(directory, "${sanitizeId(taskId)}.json")) ?: return null
         val updated = current.copy(
             updatedAt = System.currentTimeMillis(),
             segments = current.segments.map { seg ->
@@ -119,8 +145,8 @@ object TranscribeStore {
                 } else seg
             },
         )
-        saveTask(context, updated)
-        return updated
+        saveTaskToDir(directory, updated)
+        updated
     }
 
     fun deleteTask(context: Context, id: String): Boolean {

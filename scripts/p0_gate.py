@@ -141,6 +141,10 @@ class Gate:
     def git(self, *args) -> str:
         return self.r.run(["git", *args]).stdout.strip()
 
+    def uncommitted(self) -> str:
+        # 子模块里的改动是构建时打进去的引擎补丁（补丁文件本身在主仓库里、已提交），和打包脚本的判断一致；子模块换了提交仍算改动。
+        return self.git("status", "--porcelain", "--untracked-files=no", "--ignore-submodules=dirty")
+
     def sh(self, *args, timeout=60, check=True) -> str:
         return self.r.run([self.adb, "-s", self.serial, "shell", *args], timeout=timeout, check=check).stdout
 
@@ -289,6 +293,12 @@ class Gate:
         self.sh("am", "force-stop", PACKAGE)
         self.sh("am", "start", "-W", "-n", f"{PACKAGE}/com.kingzcheung.xime.MainActivity", timeout=60)
         time.sleep(2)
+        # 强行停止默认输入法后，三星系统会自己把默认切回三星键盘，后面的字就打不进本输入法；重新打开后再设一次。
+        self.sh("ime", "set", ime)
+        time.sleep(1)
+        current = self.sh("settings", "get", "secure", "default_input_method").strip()
+        if current != ime:
+            raise GateError(f"默认输入法没切到本输入法，现在是 {current}")
         field = self.find_edit_text()
         typed = ""
         for round_no in range(SHOW_HIDE_ROUNDS):
@@ -352,7 +362,7 @@ class Gate:
 
     # -- run ---------------------------------------------------------------
     def run(self) -> dict:
-        if self.git("status", "--porcelain", "--untracked-files=no"):
+        if self.uncommitted():
             raise GateError("工作区有没提交的改动：门禁只给提交过的源码出回执")
         commit = self.git("rev-parse", "HEAD")
         for apk in self.apks:
@@ -365,7 +375,7 @@ class Gate:
         self.step("learning", self.learning)
         self.step("latency", self.latency)
         self.step("smoke", self.smoke)
-        if self.git("rev-parse", "HEAD") != commit or self.git("status", "--porcelain", "--untracked-files=no"):
+        if self.git("rev-parse", "HEAD") != commit or self.uncommitted():
             raise GateError("门禁跑的过程中源码变了，回执作废，重跑")
         passed = all(s["status"] == "passed" for s in self.steps.values())
         receipt = {"gateVersion": GATE_VERSION, "commit": commit, "passed": passed,

@@ -117,7 +117,8 @@ class LanguageFeatureMatrixTest {
         for (row in rows.filter { it.route == CandidateRoute.DIRECT && LanguageFeatures.decide(LanguageFeature.CANDIDATE_EMOJI, it).supported }) {
             val table = File(dir, "emoji_candidates_${row.language.id}.tsv").readLines()
                 .map { it.split('\t') }.filter { it.size == 2 }.associate { it[0] to it[1] }
-            assertTrue("${row.label}：表情表太小（${table.size}）", table.size >= 100)
+            // 12-17 候选只留常用表情（Unicode 使用频率中位数以上），越南语等表只剩六十多条；这里只防空表、残表。
+            assertTrue("${row.label}：表情表太小（${table.size}）", table.size >= 50)
             val (word, emoji) = table.entries.first()
             val shown = com.kingzcheung.xime.association.DirectWordEmoji.insert(listOf(word + "s", "x"), word, table, 10)
             assertEquals("${row.label}：表情要排第三（打的原词、第一个补全词、表情）", emoji, shown[1])

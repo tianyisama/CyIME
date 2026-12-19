@@ -121,6 +121,15 @@ fun EmojiKeyboardLayout(
                     shadowEnabled = shadowEnabled, shadowElevation = shadowElevation, shadowShapeRadius = shadowShapeRadius,
                     modifier = cell, tag = "expression-delete",
                 )
+                val frostedGlass = LocalKeyboardInputPreferences.current.frostedGlass
+                val panelColor = com.kingzcheung.xime.ui.theme.LocalKeyboardPalette.current?.surface ?: backgroundColor
+                val activeModeColors = activeModeKeyColors(
+                    functionBackground = specialKeyBackgroundColor,
+                    functionForeground = specialKeyTextColor,
+                    accent = accentColor,
+                    panel = panelColor,
+                    config = frostedGlass,
+                )
                 for (kaomoji in listOf(false, true)) {
                     val active = faces == kaomoji
                     val label = if (kaomoji) "颜文字" else "Emoji"
@@ -128,9 +137,11 @@ fun EmojiKeyboardLayout(
                     KeyButton(text = label, onClick = { chooseFaces(kaomoji) },
                         onPress = { if (onKeyPressDown != null) onKeyPressDown("mode_change") else onHapticFeedback?.invoke() },
                         onRelease = { onKeyRelease?.invoke("mode_change") },
-                        backgroundColor = if (active) accentColor.copy(alpha = .22f) else keyBgColor,
-                        textColor = textColor, fontSize = 14.sp,
+                        backgroundColor = if (active) activeModeColors.background else specialKeyBackgroundColor,
+                        textColor = if (active) activeModeColors.foreground else specialKeyTextColor,
+                        fontSize = 14.sp,
                         shadowEnabled = shadowEnabled, shadowElevation = shadowElevation, shadowShapeRadius = shadowShapeRadius,
+                        directFill = active,
                         modifier = cell.testTag(tag).semantics(mergeDescendants = true) {
                             selected = active
                             role = Role.Tab

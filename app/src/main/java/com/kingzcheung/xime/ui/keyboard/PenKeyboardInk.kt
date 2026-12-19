@@ -29,7 +29,7 @@ import com.kingzcheung.xime.handwriting.StrokePoint
  * - 防手掌误触：笔按着、或笔刚离开 [KeyboardPalmGuard.WINDOW_MS] 以内，手指（手掌）落下不算；
  *   手掌先按住、笔后落下，笔一落下手掌那一下就作废（按键看到被消费，取消自己的点按）。
  */
-internal const val PEN_CLAIM_DP = 10f
+internal const val PEN_CLAIM_DP = 5.5f
 
 /**
  * 这个进程里见过笔没有（悬停或按下都算）。没见过笔的手机不挂笔写字、防手掌那一层，也不建键盘上手写的那一轮，
@@ -50,7 +50,9 @@ internal val LocalPenWritesOnKeyboard = staticCompositionLocalOf { false }
 @Composable
 internal fun Modifier.penKeyboardInk(enabled: Boolean, ink: KeyboardInk?, palm: KeyboardPalmGuard): Modifier {
     val holdMs by rememberUpdatedState(LocalKeyboardInputPreferences.current.glideHoldMs)
-    val claimPx = with(LocalDensity.current) { PEN_CLAIM_DP.dp.toPx() }
+    val density = LocalDensity.current
+    val claimPx = with(density) { PEN_CLAIM_DP.dp.toPx() }
+    val eraserRadiusPx = with(density) { com.kingzcheung.xime.handwriting.PenEraser.Radius.toPx() }
     if (!enabled) return this
     val session = ink?.session
     val watched = this
@@ -77,11 +79,20 @@ internal fun Modifier.penKeyboardInk(enabled: Boolean, ink: KeyboardInk?, palm: 
                 val early = ArrayList<StrokePoint>()
                 var token = -1
                 var writing = false
+                var erasing = false
+                var lastErase: StrokePoint? = null
+                var lastPenPressure = 0.5f
 
-                fun points(change: PointerInputChange): List<StrokePoint> =
-                    change.historical.map { StrokePoint(it.position.x, it.position.y, it.uptimeMillis, pen = true) } +
-                        StrokePoint(change.position.x, change.position.y, change.uptimeMillis, pen = true,
-                            pressure = change.pressure)
+                fun points(change: PointerInputChange): List<StrokePoint> {
+                    val prevP = lastPenPressure
+                    val curP = change.pressure
+                    lastPenPressure = curP
+                    val steps = change.historical.size + 1
+                    return change.historical.mapIndexed { i, h ->
+                        val p = prevP + (curP - prevP) * (i + 1) / steps
+                        StrokePoint(h.position.x, h.position.y, h.uptimeMillis, pen = true, pressure = p)
+                    } + StrokePoint(change.position.x, change.position.y, change.uptimeMillis, pen = true, pressure = curP)
+                }
 
                 fun startWriting(change: PointerInputChange, from: List<StrokePoint>) {
                     if (session == null) return
@@ -91,7 +102,7 @@ internal fun Modifier.penKeyboardInk(enabled: Boolean, ink: KeyboardInk?, palm: 
                     change.consume()
                 }
 
-                fun onDown(change: PointerInputChange) {
+                fun onDown(change: PointerInputChange, buttonState: Int) {
                     if (!change.type.isPen()) {
                         // 笔按着或刚离开时落下的手指 = 手掌。
                         if (palm.rejectsTouch(change.uptimeMillis)) { palms += change.id; change.consume() }
@@ -99,12 +110,21 @@ internal fun Modifier.penKeyboardInk(enabled: Boolean, ink: KeyboardInk?, palm: 
                     }
                     if (penId != null) return
                     penId = change.id
+                    lastPenPressure = change.pressure
                     // 手掌先按住、笔后落下：手掌那一下作废。
                     // （手掌的后续事件在下面统一消费，按键看到被消费就取消自己的点按、长按。）
                     palm.pen(pressed = true, now = change.uptimeMillis)
                     val start = points(change)
+                    if (session != null && session.hasInk && isErasing(change.type, buttonState)) {
+                        erasing = true
+                        lastErase = null
+                        session.erase(start, eraserRadiusPx, null)
+                        lastErase = start.lastOrNull()
+                        change.consume()
+                        return
+                    }
                     when {
-                        // 英文、数字页等不写字的键盘：笔只是点键，这里只为防手掌记下笔在。
+                        // 不写字的页面：笔只是点键，这里只为防手掌记下笔在。
                         ink == null || session == null -> Unit
                         // 起笔以后到认出字以前：笔落下就是下一笔。
                         session.hasInk -> startWriting(change, start)
@@ -117,13 +137,14 @@ internal fun Modifier.penKeyboardInk(enabled: Boolean, ink: KeyboardInk?, palm: 
                     }
                 }
 
-                onDown(first)
+                onDown(first, currentEvent.motionEvent?.buttonState ?: 0)
                 // 普通的手指按键也跟到抬起（只看不消费）：手掌先着屏、笔随后落下时要接住笔，并把手掌那一下作废。
                 try {
                     while (true) {
                         val event = awaitPointerEvent(PointerEventPass.Initial)
+                        val btnState = event.motionEvent?.buttonState ?: 0
                         for (change in event.changes) {
-                            if (change.changedToDownIgnoreConsumed() && change.id != first.id) onDown(change)
+                            if (change.changedToDownIgnoreConsumed() && change.id != first.id) onDown(change, btnState)
                         }
                         // 笔落下的这一刻，还按着的手指都当手掌。
                         val pen = event.changes.firstOrNull { it.id == penId }
@@ -134,7 +155,19 @@ internal fun Modifier.penKeyboardInk(enabled: Boolean, ink: KeyboardInk?, palm: 
                         if (pen != null) {
                             val fresh = points(pen)
                             val c = claim
+                            if (!erasing && session != null && session.hasInk && isErasing(pen.type, btnState)) {
+                                if (writing) { session.end(token, cancelled = true); writing = false }
+                                claim = null; early.clear()
+                                erasing = true; lastErase = null
+                            }
                             when {
+                                erasing -> {
+                                    if (fresh.isNotEmpty()) {
+                                        session?.erase(fresh, eraserRadiusPx, lastErase)
+                                        lastErase = fresh.last()
+                                    }
+                                    pen.consume()
+                                }
                                 writing -> { session?.moveAll(token, fresh); pen.consume() }
                                 c != null && !c.abandoned && !pen.isConsumed -> {
                                     early += fresh
@@ -144,6 +177,8 @@ internal fun Modifier.penKeyboardInk(enabled: Boolean, ink: KeyboardInk?, palm: 
                             if (!pen.pressed) {
                                 palm.pen(pressed = false, now = pen.uptimeMillis)
                                 if (writing) { session?.end(token); writing = false }
+                                erasing = false
+                                lastErase = null
                                 penId = null
                                 claim = null
                                 early.clear()

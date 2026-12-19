@@ -362,7 +362,8 @@ object XimeIndexSource {
         if (!SchemaManager.isSchemeDownloaded(context, scheme.id)) {
             return@withContext InstallResult(false, failureReason = "压缩包不存在，请先下载")
         }
-        val result = SchemaManager.installPackageFromMarketDir(
+        SchemaManifestManager.refreshBuiltinManifest(context)
+        var result = SchemaManager.installPackageFromMarketDir(
             context = context,
             packageId = scheme.id,
             displayName = scheme.name,
@@ -372,6 +373,21 @@ object XimeIndexSource {
             resolveDepUrl = resolveDepUrl,
             switchEnabled = switchEnabled,
         )
+        // 用户在「扩展 › 方案」或设置向导里主动点获取五笔 86 / 98 等方案时，若本地同名文件只是未经手改的内置文件，
+        // 允许直接备份内置层并替换（卸载时由清单原样还原内置层）；用户手改过的本地文件或其它第三方包仍照常拦截。
+        if (!result.success && result.conflicts.isNotEmpty() && conflictsOnlyUnmodifiedBuiltin(context, result.conflicts)) {
+            result = SchemaManager.installPackageFromMarketDir(
+                context = context,
+                packageId = scheme.id,
+                displayName = scheme.name,
+                version = scheme.currentVersion,
+                fromMarket = true,
+                dependencies = scheme.dependencies,
+                resolveDepUrl = resolveDepUrl,
+                switchEnabled = switchEnabled,
+                replaceConflictingFiles = true,
+            )
+        }
         if (!result.success) {
             val reason = result.failureReason ?: result.conflicts.joinToString("、") { c ->
                 "${c.fileName}(已被 ${c.claimedBy.joinToString("、")} 使用)"
@@ -379,5 +395,19 @@ object XimeIndexSource {
             return@withContext InstallResult(false, failureReason = reason)
         }
         InstallResult(success = true, unresolvedDeps = result.unresolvedDeps)
+    }
+
+    private suspend fun conflictsOnlyUnmodifiedBuiltin(
+        context: Context,
+        conflicts: List<FileConflictInfo>,
+    ): Boolean {
+        val entries = SchemaManifestManager.loadRegistry(context).optJSONObject("files")
+        val rimeDir = SchemaManager.getRimeDir(context)
+        return conflicts.all { conflict ->
+            conflict.claimedBy == listOf(SchemaManifestManager.BUILTIN_PACKAGE_ID) && (
+                SchemaManifestManager.canUpdateBuiltinFile(entries?.optJSONObject(conflict.fileName), conflict.existingSha256) ||
+                    SchemaManifestManager.matchesBundledAsset(context, conflict.fileName, File(rimeDir, conflict.fileName))
+                )
+        }
     }
 }

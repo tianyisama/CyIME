@@ -70,9 +70,6 @@ internal fun AuxCodeSettingsContent(back: () -> Unit) {
     val hasShapeTable = keyboardPrefs.doublePinyinAuxCode
     val hasDirectSource = hasShapeTable || stroke
     val hasGuidedSource = hasShapeTable || stroke || tone
-    // 12-13：键盘滑动筛笔画是各中文键盘「键上滑动」里的一项；这里列出哪些键盘选了它，开关一次改三个中文键盘。
-    val strokeKeyboards = listOf(com.kingzcheung.xime.ui.keyboard.SlideKeyboard.CHINESE_LETTERS, com.kingzcheung.xime.ui.keyboard.SlideKeyboard.MERGED, com.kingzcheung.xime.ui.keyboard.SlideKeyboard.T9)
-    val strokeOn = strokeKeyboards.filter { keyboardPrefs.keySlides[it] == com.kingzcheung.xime.ui.keyboard.KeySlide.STROKE }
 
     KeyboardSettingsScaffold("辅助码", back, preview = true, modifier = Modifier.testTag("aux-code-settings")) { modifier ->
         Column(modifier.settingsVerticalScroll().padding(horizontal = 16.dp).padding(bottom = 88.dp),
@@ -91,7 +88,7 @@ internal fun AuxCodeSettingsContent(back: () -> Unit) {
                             else -> "直接辅助 · 双拼两码后直接敲五笔画 hspnz，不显示「辅」键"
                         },
                         checked = direct && hasDirectSource,
-                        lockMessage = if (!hasDirectSource) "请先选择形码表或开启笔画筛选" else null,
+                        lockMessage = if (!hasDirectSource) "请先选择形码表或开启候选页笔画按钮" else null,
                         onCheckedChange = { on ->
                             prefs.edit().putBoolean(AuxCodeController.AUTO_KEY, on).apply()
                             direct = on
@@ -121,22 +118,23 @@ internal fun AuxCodeSettingsContent(back: () -> Unit) {
             }
 
             SettingsSection(title = "笔画辅助") {
-                Column(Modifier.settingsSearchAnchor("笔画筛选")) {
-                    SettingsToggleItem(Icons.TwoTone.FilterAlt, "笔画筛选",
-                        "全拼、九键、14 键与双拼通用：展开候选页底部显示五笔画筛选，也可配合引导键输入 hspnz 筛字",
+                // 12-18 一件事一个名字：「打拼音时划笔画」指键盘上划笔画（键上手势的一项），这里是展开候选页底下那排笔画按钮。
+                Column(Modifier.settingsSearchAnchor("候选页笔画按钮")) {
+                    SettingsToggleItem(Icons.TwoTone.FilterAlt, "候选页笔画按钮",
+                        "展开候选页底部显示一丨丿丶乛五个按钮筛字，引导键后输入 hspnz 也能筛",
                         checked = stroke, onCheckedChange = { on ->
                             prefs.edit().putBoolean(AuxCodeController.STROKE_KEY, on).apply()
                             stroke = on
                         })
                 }
                 HorizontalDivider()
-                SettingsToggleItem(Icons.TwoTone.Gesture, "键盘滑动筛笔画",
-                    "打拼音时在键盘上划横、竖、撇、点、折筛字。" + (if (strokeOn.isEmpty()) "现在没有键盘选它"
-                        else "现在用它的：" + strokeOn.joinToString("、") { it.title.substringBefore('（') }) +
-                        "；开它会让中文字母键盘、合并键、九键的滑动都换成笔画，单独某个键盘在「按键与手势 › 键上滑动」选",
-                    checked = strokeOn.isNotEmpty(),
+                // 「键上手势」里「打拼音时划笔画」那一项：同一个名字，开关管所有能开它的键盘（12-18）。
+                SettingsToggleItem(Icons.TwoTone.Gesture, "打拼音时划笔画",
+                    keyboardPrefs.keySlideAllSubtitle(com.kingzcheung.xime.ui.keyboard.KeySlide.STROKE),
+                    checked = keyboardPrefs.keySlideOnAll(com.kingzcheung.xime.ui.keyboard.KeySlide.STROKE),
+                    subtitleJumps = listOf(KEY_SLIDE_JUMP),
                     onCheckedChange = { on ->
-                        strokeKeyboards.fold(keyboardPrefs) { acc, kb -> acc.toggleKeySlide(kb, com.kingzcheung.xime.ui.keyboard.KeySlide.STROKE, on) }.save(context)
+                        keyboardPrefs.withKeySlideOnAll(com.kingzcheung.xime.ui.keyboard.KeySlide.STROKE, on).save(context)
                     })
             }
 
@@ -167,7 +165,7 @@ internal fun AuxCodeSettingsContent(back: () -> Unit) {
                     else
                         "打拼音时按 ; 引导已开启的形码、五笔画 hspnz 或声调（如 xiao;ld），空闲按 ; 正常输入分号，不显示「辅」键",
                     checked = semicolonAux && hasGuidedSource,
-                    lockMessage = if (!hasGuidedSource) "请先选择形码表，或开启笔画筛选、声调筛选" else null,
+                    lockMessage = if (!hasGuidedSource) "请先选择形码表，或开启候选页笔画按钮、声调筛选" else null,
                     onCheckedChange = { on ->
                         prefs.edit().putBoolean(AuxCodeController.SEMICOLON_KEY, on).apply()
                         semicolonAux = on
@@ -183,7 +181,7 @@ internal fun AuxCodeSettingsContent(back: () -> Unit) {
                 SettingsToggleItem(Icons.TwoTone.TouchApp, "候选栏显示「辅」键",
                     "打拼音时候选栏右侧显示独立「辅」按钮，点按后输入形码或弹出已开启的笔画/声调小键盘",
                     checked = showChip && hasGuidedSource,
-                    lockMessage = if (!hasGuidedSource) "请先选择形码表，或开启笔画筛选、声调筛选" else null,
+                    lockMessage = if (!hasGuidedSource) "请先选择形码表，或开启候选页笔画按钮、声调筛选" else null,
                     onCheckedChange = { on ->
                         prefs.edit().putBoolean(AuxCodeController.CHIP_KEY, on).apply()
                         showChip = on

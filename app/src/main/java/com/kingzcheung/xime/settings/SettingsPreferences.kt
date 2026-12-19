@@ -928,6 +928,9 @@ object SettingsPreferences {
     }
 
     private fun getPrefs(context: Context): SharedPreferences {
+        if (!com.kingzcheung.xime.platform.DirectBoot.isUserUnlocked(context) && !context.isDeviceProtectedStorage) {
+            return com.kingzcheung.xime.platform.DirectBoot.lockedEmptyPreferences
+        }
         return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     }
     
@@ -2202,6 +2205,61 @@ object SettingsPreferences {
 
     fun setClipboardSyncKeepPulling(context: Context, enabled: Boolean) {
         getPrefs(context).edit().putBoolean(KEY_CLIPBOARD_SYNC_KEEP_PULLING, enabled).apply()
+    }
+
+    /** 日语假名输入直出（默认关）：开启后假名键与 26 键罗马音直接输出平/片假名，不经过汉字转换（类似 MOJi 查词输入）。 */
+    const val KEY_JAPANESE_DIRECT_KANA = "japanese_direct_kana"
+    /** 假名输入直出时默认输出片假名（默认关，输出平假名）。 */
+    const val KEY_JAPANESE_DIRECT_KANA_KATAKANA = "japanese_direct_kana_katakana"
+    /** 日语手写 2D 笔顺容错识别（默认开）：融合 2D 字形匹配，覆盖 3,400+ 常用/人名用汉字与假名，写错笔顺或拆笔也能认出。 */
+    const val KEY_JAPANESE_HW_VISUAL_ASSIST = "japanese_hw_visual_assist"
+    /** 日语手写单字查字模式（默认关）：停顿不自动清空画板，边写边出候选，点候选上屏后清空（类似 MOJi 手写）。 */
+    const val KEY_JAPANESE_HW_KEEP_INK = "japanese_hw_keep_ink"
+    /** 日语手写候选上方显示汉字假名读音（默认开）。 */
+    const val KEY_JAPANESE_HW_READINGS = "japanese_hw_readings"
+    /** 日语打字候选旁显示读音与简明词典注释（默认开，遵循候选注释的显示/隐藏模式）。 */
+    const val KEY_JAPANESE_CANDIDATE_READINGS = "japanese_candidate_readings"
+
+    fun isJapaneseDirectKanaEnabled(context: Context): Boolean =
+        getPrefs(context).getBoolean(KEY_JAPANESE_DIRECT_KANA, false)
+
+    fun setJapaneseDirectKanaEnabled(context: Context, enabled: Boolean) {
+        getPrefs(context).edit().putBoolean(KEY_JAPANESE_DIRECT_KANA, enabled).apply()
+    }
+
+    fun isJapaneseDirectKanaKatakana(context: Context): Boolean =
+        getPrefs(context).getBoolean(KEY_JAPANESE_DIRECT_KANA_KATAKANA, false)
+
+    fun setJapaneseDirectKanaKatakana(context: Context, katakana: Boolean) {
+        getPrefs(context).edit().putBoolean(KEY_JAPANESE_DIRECT_KANA_KATAKANA, katakana).apply()
+    }
+
+    fun isJapaneseHandwritingVisualAssistEnabled(context: Context): Boolean =
+        getPrefs(context).getBoolean(KEY_JAPANESE_HW_VISUAL_ASSIST, true)
+
+    fun setJapaneseHandwritingVisualAssistEnabled(context: Context, enabled: Boolean) {
+        getPrefs(context).edit().putBoolean(KEY_JAPANESE_HW_VISUAL_ASSIST, enabled).apply()
+    }
+
+    fun isJapaneseHandwritingKeepInkEnabled(context: Context): Boolean =
+        getPrefs(context).getBoolean(KEY_JAPANESE_HW_KEEP_INK, false)
+
+    fun setJapaneseHandwritingKeepInkEnabled(context: Context, enabled: Boolean) {
+        getPrefs(context).edit().putBoolean(KEY_JAPANESE_HW_KEEP_INK, enabled).apply()
+    }
+
+    fun isJapaneseHandwritingReadingsEnabled(context: Context): Boolean =
+        getPrefs(context).getBoolean(KEY_JAPANESE_HW_READINGS, true)
+
+    fun setJapaneseHandwritingReadingsEnabled(context: Context, enabled: Boolean) {
+        getPrefs(context).edit().putBoolean(KEY_JAPANESE_HW_READINGS, enabled).apply()
+    }
+
+    fun isJapaneseCandidateReadingsEnabled(context: Context): Boolean =
+        getPrefs(context).getBoolean(KEY_JAPANESE_CANDIDATE_READINGS, true)
+
+    fun setJapaneseCandidateReadingsEnabled(context: Context, enabled: Boolean) {
+        getPrefs(context).edit().putBoolean(KEY_JAPANESE_CANDIDATE_READINGS, enabled).apply()
     }
 }
 

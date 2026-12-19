@@ -240,6 +240,15 @@ object BackupManager {
         return root.toString()
     }
 
+    /** 关闭「包含词库和学习记录」导出时，一并剔除存在主设置里的外语/直上屏选词学习键。 */
+    internal fun stripPersonalLearningPrefs(json: String): String {
+        val root = org.json.JSONObject(json)
+        root.keys().asSequence().toList()
+            .filter(com.kingzcheung.xime.association.DirectWordLearning::isLearningPrefKey)
+            .forEach { root.remove(it) }
+        return root.toString()
+    }
+
     /**
      * 写本地备份包到 [output]，返回写入的文件数（不含设置 JSON）。[clipboard]：剪贴板记录 JSON，null 不写；
      * [typingStats]：打字统计文本（[TYPING_STATS_ENTRY]），null 不写。
@@ -253,7 +262,8 @@ object BackupManager {
                 LetterSwipeBindings.load(context, false)
             }
         }
-        val settings = stripDeviceState(prefsToJson(settingsPrefs))
+        val strippedSettings = stripDeviceState(prefsToJson(settingsPrefs))
+        val settings = if (includePersonal) strippedSettings else stripPersonalLearningPrefs(strippedSettings)
         val keySnapshot = KeySettingsBackup.canSnapshotInArchive(settings)
         val files = localBackupFiles(context.filesDir, includePersonal)
         ZipOutputStream(output).use { zos ->
@@ -419,13 +429,24 @@ object BackupManager {
         val why = reloadFailure?.let { "布局或按键配置加载失败：${it.message ?: it.javaClass.simpleName}" } ?: "输入方案重新部署失败"
         Log.w(TAG, "restore rolled back: $why", reloadFailure)
         val undone = com.kingzcheung.xime.rime.RimeEngine.getInstance().restoreUserData { receipt.rollback() }
-        runCatching { reloadAfterRestore(context) }.onFailure { Log.w(TAG, "reload after rollback failed", it) }
-        runCatching { com.kingzcheung.xime.rime.RimeConfigHelper.redeploy(context) }.onFailure { Log.w(TAG, "redeploy after rollback failed", it) }
-        return Result.failure(Exception(if (undone.isSuccess) "恢复失败（$why），已退回恢复前的设置，键盘照旧可用"
-            else "恢复失败（$why），退回恢复前的设置也没成功：${undone.exceptionOrNull()?.message ?: "未知错误"}"))
+        val rollbackReloadOk = runCatching { reloadAfterRestore(context) }
+            .onFailure { Log.w(TAG, "reload after rollback failed", it) }
+            .isSuccess
+        val rollbackDeployed = rollbackReloadOk &&
+            runCatching { com.kingzcheung.xime.rime.RimeConfigHelper.redeploy(context) }
+                .onFailure { Log.w(TAG, "redeploy after rollback failed", it) }
+                .getOrDefault(false)
+        return Result.failure(Exception(rollbackFailureMessage(why, undone, rollbackDeployed)))
+    }
+
+    internal fun rollbackFailureMessage(why: String, undone: Result<Unit>, rollbackDeployed: Boolean): String = when {
+        undone.isFailure -> "恢复失败（$why），退回恢复前的设置也没成功：${undone.exceptionOrNull()?.message ?: "未知错误"}"
+        rollbackDeployed -> "恢复失败（$why），已退回恢复前的设置，键盘照旧可用"
+        else -> "恢复失败（$why），已退回恢复前的设置，但输入方案重新部署未完成，请重启输入法或手动重新部署"
     }
 
     private fun reloadAfterRestore(context: Context) {
+        com.kingzcheung.xime.association.DirectWordLearning.clearCache()
         CustomKeyboardLayouts.load(context)
         // 自定义双拼只备份键位表，方案文件按它重新生成。
         DoublePinyinSchemes.install(context, SchemaManager.getRimeDir(context))
@@ -460,11 +481,14 @@ object BackupManager {
                 else -> json
             }
             val removeKeys = if (replaceKeyPrefs && name == PREFS_NAME_SETTINGS && !replace) {
-                prefs.all.keys.filter(KeySettingsBackup::owns).toSet()
+                KeySettingsBackup.replacedKeys(prefs.all.keys, parsePrefs(data).keys)
             } else {
                 emptySet()
             }
             restorePrefsJson(prefs, data, replace, removeKeys)
+            if (name == PREFS_NAME_SETTINGS) {
+                com.kingzcheung.xime.association.DirectWordLearning.clearCache()
+            }
         }
     }
 

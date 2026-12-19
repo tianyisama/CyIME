@@ -248,13 +248,27 @@ internal class EditorCursor(private val clock: () -> Long = { System.nanoTime() 
             val current = snapshot(ic)
             val hasSelection = current?.let { it.selectionStart != it.selectionEnd }
                 ?: runCatching { !ic.getSelectedText(0).isNullOrEmpty() }.getOrDefault(false)
-            val adjacent = runCatching {
-                if (steps < 0) ic.getTextBeforeCursor(1, 0) else ic.getTextAfterCursor(1, 0)
-            }.getOrNull()
-            if (!hasSelection && adjacent?.isEmpty() == true) return moved
+            // 有选区、不扩选时方向键只是折叠选区，宿主不会把焦点移走；其余情况到头了就停（#403）。
+            if ((selecting || !hasSelection) && sideHasText(ic, steps < 0) { current } == false) return moved
             moved = sendDirection(ic, key, selecting) || moved
         }
         return moved
+    }
+
+    /**
+     * 光标这一侧还有没有字：true 有，false 确定没有（到头了），null 读不出。
+     * 键盘自己发方向键移光标之前都先问这一处：文首再发左、文末再发右，宿主会把焦点移到别的控件，键盘跟着收起
+     * （#403 小米笔记滑到句末；1.15.107 只堵了「读得到文字、原地设光标被拒」一种，宿主不收设光标、目标又不在原地时
+     * 照样退回方向键，1.16.11/1.16.12 用户又报）。先问宿主光标旁边那一个字；宿主给 null 时看读得到的文字，
+     * 光标已在文字末尾（文首）就算到头。两样都读不出才是 null，由调用方决定（这时只能交给宿主）。
+     */
+    private fun sideHasText(ic: InputConnection, backwards: Boolean, extracted: () -> ExtractedText?): Boolean? {
+        runCatching { if (backwards) ic.getTextBeforeCursor(1, 0) else ic.getTextAfterCursor(1, 0) }
+            .getOrNull()?.let { return it.isNotEmpty() }
+        val current = extracted() ?: return null
+        val text = current.text ?: return null
+        return if (backwards) current.startOffset + minOf(current.selectionStart, current.selectionEnd) > 0
+            else maxOf(current.selectionStart, current.selectionEnd) < text.length
     }
 
     /**
@@ -296,10 +310,7 @@ internal class EditorCursor(private val clock: () -> Long = { System.nanoTime() 
 
     /** 自己没移动时交给宿主；光标这一侧确定没有字时不交（自己没动是因为到头了）。 */
     private fun hostArrow(ic: InputConnection, keyCode: Int, backwards: Boolean, selecting: Boolean): Boolean {
-        val adjacent = runCatching {
-            if (backwards) ic.getTextBeforeCursor(1, 0) else ic.getTextAfterCursor(1, 0)
-        }.getOrNull()
-        if (adjacent?.isEmpty() == true) return false
+        if (sideHasText(ic, backwards) { snapshot(ic) } == false) return false
         dropDragText()
         return sendKeyPair(ic, keyCode, selecting)
     }

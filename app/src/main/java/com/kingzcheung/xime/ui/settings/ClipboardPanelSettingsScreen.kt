@@ -140,6 +140,7 @@ private fun ClipboardLookSettings(onNavigateToGroups: () -> Unit) {
         images.refresh()
         list = prefs.getBoolean(CLIPBOARD_LIST_LAYOUT_KEY, false)
         listPreviewLines = clipboardListPreviewLines(prefs.getInt(CLIPBOARD_LIST_PREVIEW_LINES_KEY, 1))
+        textPercent = clipboardCardTextPercent(prefs.getInt(CLIPBOARD_CARD_TEXT_SIZE_KEY, 100))
         photosWanted = images.recentPhotosWanted()
     }
     val recent = when {
@@ -177,7 +178,12 @@ private fun ClipboardLookSettings(onNavigateToGroups: () -> Unit) {
         SettingsChoiceRow("文字大小", "只改剪贴板里的字，候选和按键不变") {
             SettingsStepSlider(CLIPBOARD_CARD_TEXT_SIZE_CHOICES, textPercent,
                 label = { when (it) { 100 -> "标准"; 115 -> "较大"; 130 -> "大"; else -> "特大" } }, default = 100,
-                tag = "clipboard-card-text", onChange = { textPercent = it },
+                tag = "clipboard-card-text", onChange = {
+                    if (textPercent != it) {
+                        textPercent = it
+                        prefs.edit().putInt(CLIPBOARD_CARD_TEXT_SIZE_KEY, it).apply()
+                    }
+                },
                 onCommit = { prefs.edit().putInt(CLIPBOARD_CARD_TEXT_SIZE_KEY, it).apply() },
                 start = { Box(Modifier.width(24.dp), contentAlignment = Alignment.Center) { Text("A", fontSize = 13.sp) } },
                 end = { Box(Modifier.width(24.dp), contentAlignment = Alignment.Center) { Text("A", fontSize = 22.sp) } })

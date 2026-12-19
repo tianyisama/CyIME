@@ -368,7 +368,12 @@ internal fun HardwareKeyboardCandidateBar(
                 placementMemory = nextMemory
             }
         }
-        val computedPosition = nextMemory?.position ?: preferred
+        val (placedX, placedY) = nextMemory?.position ?: preferred
+        val computedPosition = HardwareCandidatePosition(
+            if (bottomDocked || hostPositionInRoot == null) placedX else hardwareCardInsideEditorColumn(placedX,
+                cardSize.width, typingEditor?.inHost(origin.x.toFloat(), origin.y.toFloat())),
+            placedY,
+        )
         val canDragCandidate = !bottomDocked && onFloatingPositionChange != null &&
             candidateMode != com.kingzcheung.xime.settings.HardwareCandidateMode.FIXED_TOP &&
             candidateMode != com.kingzcheung.xime.settings.HardwareCandidateMode.FIXED_BOTTOM

@@ -22,6 +22,8 @@
 #include "candidate_policy.h"
 #include "context_ranker.h"
 #include "candidate_pins.h"
+#include <initial_history.h>
+#include "emoji_limit.h"
 #include "portable_user_db.h"
 #include "jni_text.h"
 #include "pinyin_syllable_selection.h"
@@ -100,6 +102,8 @@ struct ProcessResult {
     std::vector<bool> learned;
     // 与 candidates 同序：纠错候选逐音节的“实际敲的=正确拼音”，非纠错候选为空。
     std::vector<std::string> corrections;
+    // 与 candidates 同序：同类多余的扩展候选（如第 2 个起的时间/日期格式），仅在展开页显示。
+    std::vector<bool> expandedOnly;
     bool isAsciiMode = false;
     bool hasNextPage = false;
     bool hasPrevPage = false;
@@ -117,6 +121,8 @@ struct CompositionResult {
     std::vector<bool> learned;
     // 与 candidates 同序：纠错候选逐音节的“实际敲的=正确拼音”，非纠错候选为空。
     std::vector<std::string> corrections;
+    // 与 candidates 同序：同类多余的扩展候选（如第 2 个起的时间/日期格式），仅在展开页显示。
+    std::vector<bool> expandedOnly;
     bool isAsciiMode = false;
     bool hasNextPage = false;
     bool hasPrevPage = false;
@@ -360,6 +366,7 @@ public:
             }
             result.learned = learnedMarks(context.menu.page_no * context.menu.page_size, context.menu.num_candidates);
             result.corrections = correctionMarks(context.menu.page_no * context.menu.page_size, context.menu.num_candidates);
+            result.expandedOnly = expandedOnlyMarks(context.menu.page_no * context.menu.page_size, context.menu.num_candidates);
         }
         result.hasNextPage = !context.menu.is_last_page;
         result.hasPrevPage = context.menu.page_no > 0;
@@ -1235,6 +1242,7 @@ public:
             }
             result.learned = learnedMarks(context.menu.page_no * context.menu.page_size, context.menu.num_candidates);
             result.corrections = correctionMarks(context.menu.page_no * context.menu.page_size, context.menu.num_candidates);
+            result.expandedOnly = expandedOnlyMarks(context.menu.page_no * context.menu.page_size, context.menu.num_candidates);
             result.hasNextPage = !context.menu.is_last_page;
             result.hasPrevPage = context.menu.page_no > 0;
             rime->free_context(&context);
@@ -1307,7 +1315,9 @@ public:
         auto menu = session->context()->composition().back().menu;
         if (!menu) return marks;
         for (size_t i = 0; i < count && offset + i < menu->candidate_count(); ++i) {
-            auto genuine = rime::Candidate::GetGenuineCandidate(menu->GetCandidateAt(offset + i));
+            auto cand = menu->GetCandidateAt(offset + i);
+            if (!cand || (cand->type() == "simplified" && cyime::emoji_limit::IsEmoji(cand->text()))) continue;
+            auto genuine = rime::Candidate::GetGenuineCandidate(cand);
             const rime::DictEntry* entry = nullptr;
             if (auto sentence = rime::As<rime::Sentence>(genuine)) {
                 if (sentence->components().size() == 1) entry = &sentence->components().front();
@@ -1319,6 +1329,20 @@ public:
             // Only the user's own words: a learned word the schema's dictionary already has is an
             // ordinary word with a usage count, and marking those covered most common words (2026-10-30).
             marks[i] = entry && entry->commit_count > 0 && chars >= 2 && !inSystemDictionary(entry->text);
+        }
+        return marks;
+    }
+
+    // 同类多余的扩展候选（cyime_datetime_extra / cyime_greek_extra）：不占候选栏顶条，只在展开页显示。
+    std::vector<bool> expandedOnlyMarks(size_t offset, size_t count) {
+        std::vector<bool> marks(count, false);
+        auto session = rime::Service::instance().GetSession(static_cast<rime::SessionId>(session_id_));
+        if (!session || session->context()->composition().empty()) return marks;
+        auto menu = session->context()->composition().back().menu;
+        if (!menu) return marks;
+        for (size_t i = 0; i < count && offset + i < menu->candidate_count(); ++i) {
+            auto cand = menu->GetCandidateAt(offset + i);
+            marks[i] = cand && cyime::emoji_limit::IsExpandedExtraType(cand->type());
         }
         return marks;
     }
@@ -1487,7 +1511,8 @@ public:
     // 跨页遍历整个候选列表（librime candidate_list 迭代器，与引擎分页无关），
     // 供候选展开页本地分页使用；maxCount 防御超大列表。
     bool getAllCandidates(std::vector<std::pair<std::string, std::string>>& candidates,
-                          size_t maxCount, int offset = 0) {
+                          size_t maxCount, int offset = 0,
+                          std::vector<bool>* expandedOnly = nullptr) {
         if (!rime || !session_id_) return false;
         RimeCandidateListIterator iterator;
         if (!rime->candidate_list_from_index(session_id_, &iterator, offset)) return false;
@@ -1500,6 +1525,10 @@ public:
             ));
         }
         rime->candidate_list_end(&iterator);
+        if (expandedOnly) {
+            const size_t start = offset > 0 ? static_cast<size_t>(offset) : 0;
+            *expandedOnly = expandedOnlyMarks(start, candidates.size());
+        }
         LOGD("getAllCandidates: collected=%zu (max=%zu)", candidates.size(), maxCount);
         return true;
     }
@@ -2534,7 +2563,7 @@ static void ensureJniCache(JNIEnv* env) {
         jclass cls = env->FindClass("com/kingzcheung/xime/rime/RimeCandidate");
         gRimeCandidateClass = (jclass)env->NewGlobalRef(cls);
         gRimeCandidateCtor = env->GetMethodID(gRimeCandidateClass, "<init>",
-            "(Ljava/lang/String;Ljava/lang/String;ZLjava/lang/String;)V");
+            "(Ljava/lang/String;Ljava/lang/String;ZLjava/lang/String;Z)V");
         env->DeleteLocalRef(cls);
     }
     if (!gRimeProcessResultClass) {
@@ -2783,7 +2812,8 @@ Java_com_kingzcheung_xime_rime_RimeEngine_nativeProcessKeyAndGetResult(
         jstring correction = env->NewStringUTF(
             i < result.corrections.size() ? result.corrections[i].c_str() : "");
         jobject candidate = env->NewObject(gRimeCandidateClass, gRimeCandidateCtor, text, comment,
-            static_cast<jboolean>(i < result.learned.size() && result.learned[i]), correction);
+            static_cast<jboolean>(i < result.learned.size() && result.learned[i]), correction,
+            static_cast<jboolean>(i < result.expandedOnly.size() && result.expandedOnly[i]));
         env->SetObjectArrayElement(candidateArray, i, candidate);
         env->DeleteLocalRef(text);
         env->DeleteLocalRef(comment);
@@ -2838,7 +2868,8 @@ Java_com_kingzcheung_xime_rime_RimeEngine_nativeGetProcessResult(
         jstring correction = env->NewStringUTF(
             i < result.corrections.size() ? result.corrections[i].c_str() : "");
         jobject candidate = env->NewObject(gRimeCandidateClass, gRimeCandidateCtor, text, comment,
-            static_cast<jboolean>(i < result.learned.size() && result.learned[i]), correction);
+            static_cast<jboolean>(i < result.learned.size() && result.learned[i]), correction,
+            static_cast<jboolean>(i < result.expandedOnly.size() && result.expandedOnly[i]));
         env->SetObjectArrayElement(candidateArray, i, candidate);
         env->DeleteLocalRef(text);
         env->DeleteLocalRef(comment);
@@ -3167,7 +3198,8 @@ Java_com_kingzcheung_xime_rime_RimeEngine_nativeGetComposition(
         jstring correction = env->NewStringUTF(
             i < result.corrections.size() ? result.corrections[i].c_str() : "");
         jobject candidate = env->NewObject(gRimeCandidateClass, gRimeCandidateCtor, text, comment,
-            static_cast<jboolean>(i < result.learned.size() && result.learned[i]), correction);
+            static_cast<jboolean>(i < result.learned.size() && result.learned[i]), correction,
+            static_cast<jboolean>(i < result.expandedOnly.size() && result.expandedOnly[i]));
         env->SetObjectArrayElement(candidateArray, i, candidate);
         env->DeleteLocalRef(text);
         env->DeleteLocalRef(comment);
@@ -3255,6 +3287,16 @@ Java_com_kingzcheung_xime_rime_RimeEngine_nativeGetInput(
     return env->NewStringUTF(Rime::Instance().getInput());
 }
 
+// Only the keyboard's explicit selection path contributes an initial-code vote.
+JNIEXPORT jboolean JNICALL
+Java_com_kingzcheung_xime_rime_RimeEngine_nativePickCandidate(
+    JNIEnv*, jobject, jint index, jboolean global) {
+    cyime::InitialPick pick;
+    auto& engine = Rime::Instance();
+    return (global ? engine.selectCandidateByGlobalIndex(index) : engine.selectCandidate(index))
+            ? JNI_TRUE : JNI_FALSE;
+}
+
 // 选择候选词
 JNIEXPORT jboolean JNICALL
 Java_com_kingzcheung_xime_rime_RimeEngine_nativeSelectCandidate(
@@ -3273,7 +3315,8 @@ Java_com_kingzcheung_xime_rime_RimeEngine_nativeGetAllCandidates(
     jint maxCount
 ) {
     std::vector<std::pair<std::string, std::string>> candidates;
-    Rime::Instance().getAllCandidates(candidates, static_cast<size_t>(maxCount));
+    std::vector<bool> expandedOnly;
+    Rime::Instance().getAllCandidates(candidates, static_cast<size_t>(maxCount), 0, &expandedOnly);
 
     jclass stringClass = env->FindClass("java/lang/String");
     jclass stringArrayClass = env->FindClass("[Ljava/lang/String;");
@@ -3281,15 +3324,18 @@ Java_com_kingzcheung_xime_rime_RimeEngine_nativeGetAllCandidates(
     jobjectArray result = env->NewObjectArray(candidates.size(), stringArrayClass, nullptr);
 
     for (size_t i = 0; i < candidates.size(); ++i) {
-        jobjectArray pair = env->NewObjectArray(2, stringClass, nullptr);
+        jobjectArray triple = env->NewObjectArray(3, stringClass, nullptr);
         jstring text = CandidateString(env, candidates[i].first);
         jstring comment = CandidateString(env, candidates[i].second);
-        env->SetObjectArrayElement(pair, 0, text);
-        env->SetObjectArrayElement(pair, 1, comment);
-        env->SetObjectArrayElement(result, i, pair);
+        jstring expanded = env->NewStringUTF(i < expandedOnly.size() && expandedOnly[i] ? "1" : "");
+        env->SetObjectArrayElement(triple, 0, text);
+        env->SetObjectArrayElement(triple, 1, comment);
+        env->SetObjectArrayElement(triple, 2, expanded);
+        env->SetObjectArrayElement(result, i, triple);
         env->DeleteLocalRef(text);
         env->DeleteLocalRef(comment);
-        env->DeleteLocalRef(pair);
+        env->DeleteLocalRef(expanded);
+        env->DeleteLocalRef(triple);
     }
 
     return result;
@@ -3303,7 +3349,8 @@ Java_com_kingzcheung_xime_rime_RimeEngine_nativeGetCandidateBatch(
     jint maxCount
 ) {
     std::vector<std::pair<std::string, std::string>> candidates;
-    Rime::Instance().getAllCandidates(candidates, static_cast<size_t>(maxCount), offset);
+    std::vector<bool> expandedOnly;
+    Rime::Instance().getAllCandidates(candidates, static_cast<size_t>(maxCount), offset, &expandedOnly);
 
     jclass stringClass = env->FindClass("java/lang/String");
     jclass stringArrayClass = env->FindClass("[Ljava/lang/String;");
@@ -3311,15 +3358,18 @@ Java_com_kingzcheung_xime_rime_RimeEngine_nativeGetCandidateBatch(
     jobjectArray result = env->NewObjectArray(candidates.size(), stringArrayClass, nullptr);
 
     for (size_t i = 0; i < candidates.size(); ++i) {
-        jobjectArray pair = env->NewObjectArray(2, stringClass, nullptr);
+        jobjectArray triple = env->NewObjectArray(3, stringClass, nullptr);
         jstring text = CandidateString(env, candidates[i].first);
         jstring comment = CandidateString(env, candidates[i].second);
-        env->SetObjectArrayElement(pair, 0, text);
-        env->SetObjectArrayElement(pair, 1, comment);
-        env->SetObjectArrayElement(result, i, pair);
+        jstring expanded = env->NewStringUTF(i < expandedOnly.size() && expandedOnly[i] ? "1" : "");
+        env->SetObjectArrayElement(triple, 0, text);
+        env->SetObjectArrayElement(triple, 1, comment);
+        env->SetObjectArrayElement(triple, 2, expanded);
+        env->SetObjectArrayElement(result, i, triple);
         env->DeleteLocalRef(text);
         env->DeleteLocalRef(comment);
-        env->DeleteLocalRef(pair);
+        env->DeleteLocalRef(expanded);
+        env->DeleteLocalRef(triple);
     }
 
     return result;

@@ -48,7 +48,7 @@ class KeyboardHandwritingTest {
         assertEquals(LetterDragChoice.GLIDE, LetterDragChoice.of(bothChinese))
         // 12-13 起按键盘选：升级换算时中文字母键盘取滑行，键盘上那份就只有滑行（见 KeySlides.migrate）。
         val slides = KeySlides.migrate(bothChinese.legacySlideFlags, bothChinese.cornerSymbolInput)
-        assertEquals(KeySlide.GLIDE, slides.chineseLetters)
+        assertEquals(setOf(KeySlide.GLIDE), slides.chineseLetters)
         assertFalse(bothChinese.copy(keySlides = slides).withLegacyFromSlides().keyboardHandwritingActive)
 
         val englishGlidePlusChineseHandwriting = base.copy(glideTyping = true, chineseGlideTyping = false, keyboardHandwriting = true)
@@ -57,13 +57,14 @@ class KeyboardHandwritingTest {
     }
 
     @Test fun `handwriting and keyboard cursor are separate per keyboard choices`() {
-        // 12-13：键盘手写、移动光标都是「键上滑动」的一项；同一个键盘只会有其中一种，别的键盘不受影响。
+        // 键盘手写和移动光标冲突（都要在键上横着划），同一个键盘只会有其中一种；别的键盘不受影响。手写占了上下滑，角标改长按。
         val prefs = base.withKeySlide(SlideKeyboard.CHINESE_LETTERS, KeySlide.HANDWRITING)
             .withKeySlide(SlideKeyboard.T9, KeySlide.CURSOR)
         val chinese = prefs.forSlideKeyboard(SlideKeyboard.CHINESE_LETTERS)
         assertTrue(chinese.keyboardHandwritingActive)
         assertFalse(chinese.cursorGesture == CursorGestureMode.KEYBOARD)
-        assertTrue(chinese.cornersOnLongPress)
+        assertTrue(chinese.cornerSymbolInput)
+        assertEquals(CornerMode.LONG_ONLY, prefs.effectiveCornerMode(SlideKeyboard.CHINESE_LETTERS))
         val nine = prefs.forSlideKeyboard(SlideKeyboard.T9)
         assertFalse(nine.keyboardHandwritingActive)
         assertTrue(nine.cursorGesture == CursorGestureMode.KEYBOARD)

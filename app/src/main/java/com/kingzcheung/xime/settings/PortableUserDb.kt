@@ -15,7 +15,8 @@ internal data class PortableUserDb(val name: String, val snapshot: String) {
             "cyime_cangjie" to "cyime_cangjie", "cyime_quick" to "cyime_quick",
         )
         private val validName = Regex("[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
-        private val value = Regex("""c=(-?[0-9]+)(?: d=([0-9.eE+\-]+) t=([0-9]+))?""")
+        private val value = Regex("""c=(-?[0-9]+)(?: d=([0-9.eE+\-]+) t=([0-9]+)(?: l=([0-9.eE+\-]+))?(?: i=([^ ]{1,768}))?)?""")
+        private val initialPick = Regex("""[bcdfghjklmnpqrstwxyz]{2,12}:([0-9]{1,20})""")
         private fun target(name: String) = if (name == "rime_ice") name else phoneNames[name]
         private const val INVALID = "选词记录无效，词库名称不符、重复或内容损坏"
         private const val NAME = "#@/db_name\t"
@@ -60,16 +61,32 @@ internal data class PortableUserDb(val name: String, val snapshot: String) {
                             require(fields.size == 3 && fields[0].isNotBlank() && fields[1].isNotEmpty() &&
                                 fields[0].none { it.isISOControl() }) { INVALID }
                             val match = requireNotNull(value.matchEntire(fields[2])) { INVALID }
-                            val (count, weight, time) = match.destructured
+                            val (count, weight, time, longEvidence, initials) = match.destructured
+                            if (initials.isNotEmpty()) {
+                                require(target(name) == "rime_ice" && initials.splitToSequence(',').all { pick ->
+                                    initialPick.matchEntire(pick)?.groupValues?.get(1)?.toULongOrNull() != null
+                                }) { INVALID }
+                            }
                             require(count.toIntOrNull()?.let { it != Int.MIN_VALUE } == true &&
                                 (weight.isEmpty() || weight.toDoubleOrNull()?.let { it.isFinite() && it >= 0 } == true &&
-                                    time.toLongOrNull() != null)) { INVALID }
+                                    time.toLongOrNull() != null &&
+                                    (longEvidence.isEmpty() || longEvidence.toDoubleOrNull()?.let { it.isFinite() && it >= 0 } == true))) { INVALID }
                         }
                     }
                 }
                 require(named) { INVALID }
                 supported
             }
+        }
+
+        // Only the portable JSON exchange uses this projection. A phone backup keeps the full
+        // database. Older readers require each value to end after c/d/t or its optional l field.
+        internal fun forExport(records: List<PortableUserDb>): List<PortableUserDb> = validate(records).map { db ->
+            if (" i=" !in db.snapshot) db else db.copy(snapshot = db.snapshot.splitToSequence('\n').joinToString("\n") { line ->
+                val start = line.lastIndexOf(" i=")
+                if (line.startsWith('#') || start <= line.lastIndexOf('\t')) line
+                else line.substring(0, start) + if (line.endsWith('\r')) "\r" else ""
+            })
         }
 
         fun export(context: Context): List<PortableUserDb> {
@@ -89,7 +106,7 @@ internal data class PortableUserDb(val name: String, val snapshot: String) {
                     }
                 }
             }.getOrThrow()
-            return validate(result)
+            return forExport(result)
         }
 
         fun merge(context: Context, records: List<PortableUserDb>) {

@@ -871,8 +871,7 @@ private fun CategoryChips(
 /** 扩展各页里「已安装」「可安装」两段的小标题。 */
 @Composable
 internal fun MarketSectionLabel(label: String) {
-    Text(label, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.padding(start = 4.dp, top = 8.dp, bottom = 2.dp).testTag("market-section:$label"))
+    SettingsGroupTitle(label, Modifier.testTag("market-section:$label"))
 }
 
 @Composable

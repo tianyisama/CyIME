@@ -602,23 +602,31 @@ object SpellingPatches {
         return true
     }
 
-    private val managed = Regex("(?m)^[ \\t]*${Regex.escape(START)}\\r?\\n[\\s\\S]*?^[ \\t]*${Regex.escape(END)}(?:\\r?\\n|$)")
+    private fun managed(start: String, end: String) =
+        Regex("(?m)^[ \\t]*${Regex.escape(start)}\\r?\\n[\\s\\S]*?^[ \\t]*${Regex.escape(end)}(?:\\r?\\n|$)")
+    private val managed = managed(START, END)
 
     internal fun withoutBlock(original: String): String = original.replace(managed, "")
 
+    /** 同一个 custom.yaml 里别的功能自己管的一段（[PackageDefaults] 的包标点），起止标记不同，互不覆盖。 */
+    internal fun withoutBlock(original: String, start: String, end: String): String = original.replace(managed(start, end), "")
+
     /** 去掉旧的一段，[lines] 不空时紧接在 `patch:` 下面写新的一段。写出的不是合法 YAML 时返回 null。 */
-    internal fun patch(original: String, lines: List<String>): String? {
-        val starts = original.lineSequence().count { it.trim() == START }
-        if (starts != original.lineSequence().count { it.trim() == END } || starts > 1) return null
-        val base = withoutBlock(original)
+    internal fun patch(original: String, lines: List<String>): String? = patch(original, lines, START, END)
+
+    /** 同 [patch]，段的起止标记由调用方给（[PackageDefaults] 用自己的一段）。 */
+    internal fun patch(original: String, lines: List<String>, start: String, end: String): String? {
+        val starts = original.lineSequence().count { it.trim() == start }
+        if (starts != original.lineSequence().count { it.trim() == end } || starts > 1) return null
+        val base = withoutBlock(original, start, end)
         if (lines.isEmpty()) return base
         val newline = if (original.contains("\r\n")) "\r\n" else "\n"
         val patchLine = Regex("(?m)^patch:[ \\t]*(?:#[^\\r\\n]*)?(?:\\r?\\n|$)").find(base)
         val indentation = patchLine?.let { line ->
             Regex("(?m)^([ ]+)\\S").find(base.substring(line.range.last + 1))?.groupValues?.get(1)
         } ?: "  "
-        val block = "$indentation$START$newline" + lines.joinToString("") { "$indentation$it$newline" } +
-            "$indentation$END$newline"
+        val block = "$indentation$start$newline" + lines.joinToString("") { "$indentation$it$newline" } +
+            "$indentation$end$newline"
         val output = if (patchLine == null) {
             val head = base.trimEnd().removeSuffix("...").trimEnd()
             (if (head.isEmpty()) "" else head + newline) + "patch:$newline$block"

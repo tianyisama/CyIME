@@ -25,9 +25,12 @@ internal object SpaceLanguageFlash {
     var current by mutableStateOf<Flash?>(null)
         private set
 
-    /** 平时空格上一直写名字吗：两个开关任一开着就只留图标，换语言/布局时才闪一下。 */
-    fun alwaysShowsName(hideFunctionKeyHints: Boolean, spaceNameFade: Boolean): Boolean =
-        !hideFunctionKeyHints && !spaceNameFade
+    /**
+     * 平时空格上一直写名字吗：只看「空格上的布局名换布局后淡出」一个开关。开着只留图标、换语言/布局时闪一下；关着一直写。
+     * 以前「功能键不显示提示字」开着时这个开关怎么拨都一样（12-17 他：「这个设置是不生效的」）：
+     * 现在布局名只归这一项管，「功能键不显示提示字」管删除、重输、清空和按住空格移光标的提示字。
+     */
+    fun alwaysShowsName(spaceNameFade: Boolean): Boolean = !spaceNameFade
 
     /** 数字/符号键盘的「空格」和分体右半边的空名不算语言。 */
     fun isLanguageName(name: String): Boolean = name.isNotBlank() && name != "空格"

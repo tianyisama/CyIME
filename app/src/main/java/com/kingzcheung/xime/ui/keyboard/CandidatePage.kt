@@ -331,6 +331,7 @@ private fun CandidatePageContent(
                                 CandidateRailSymbolKey(
                                     text = item,
                                     onClick = {
+                                        onHapticFeedback?.invoke()
                                         if (isPinyinRail) callbacks.onRailPinyinSelect?.invoke(index)
                                         else callbacks.onCommitText?.invoke(item)
                                     },
@@ -359,6 +360,7 @@ private fun CandidatePageContent(
                                     CandidateRailSymbolKey(
                                         text = item,
                                         onClick = {
+                                            onHapticFeedback?.invoke()
                                             if (isPinyinRail) callbacks.onRailPinyinSelect?.invoke(index)
                                             else callbacks.onCommitText?.invoke(item)
                                         },

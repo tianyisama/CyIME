@@ -58,6 +58,11 @@ object JapanesePack {
 
     fun dictionaryReady(context: Context): Boolean = dictionaryBundled(context) || dictionaryUnpacked(context)
 
+    /** 已下载新版日语词库但尚未解包到 rime/azookey/dictionary（冷启快路径需回落完整初始化）。 */
+    fun hasPendingDictionaryInstall(context: Context): Boolean =
+        !dictionaryUnpacked(context) &&
+            (dictionaryBundled(context) || ModelManager.isModelDownloaded(context, BuiltinModelCatalog.JAPANESE_DICTIONARY))
+
     /** 日语手写模板（1.16 起轻量版也不带，[com.kingzcheung.xime.handwriting.HandwritingAssets]）。 */
     private fun handwritingReady(context: Context): Boolean =
         com.kingzcheung.xime.handwriting.HandwritingAssets.bundled(context, "kana_default_och.bin") ||

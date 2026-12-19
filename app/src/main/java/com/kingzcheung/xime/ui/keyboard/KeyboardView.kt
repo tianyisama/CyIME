@@ -1512,10 +1512,12 @@ fun KeyboardView(
                 state.inputProfile.language == InputLanguage.CHINESE && underlyingPage is KeyboardPage.Main &&
                 com.kingzcheung.xime.settings.LayoutFeatures.supports(
                     com.kingzcheung.xime.settings.LayoutFeature.KEYBOARD_HANDWRITING, state.inputProfile)
-            // 键盘上用笔写字（12-13 他「手指打字、笔写字」）：任何中文键盘，笔划过就是写字，手指照常；能力表 PEN_KEYBOARD_INK。
+            // 键盘上用笔写字（支持中/英/日全键盘及英文 ASCII 模式）：笔划过就是写字，手指照常；能力表 PEN_KEYBOARD_INK。
             // 和上面手指写字共用一轮（同一份笔迹、同一个候选队列）；笔迹由键区外层画（penKeyboardInk）。
-            val penInkOn = inputPreferences.penKeyboardInk && StylusSeen.seen && !isHandwritingPage && !state.isAsciiMode &&
-                state.inputProfile.language == InputLanguage.CHINESE && underlyingPage is KeyboardPage.Main &&
+            val penInkLanguage = if (state.isAsciiMode) InputLanguage.ENGLISH else state.inputProfile.language
+            val penInkOn = inputPreferences.penKeyboardInk && StylusSeen.seen && !isHandwritingPage &&
+                underlyingPage is KeyboardPage.Main &&
+                com.kingzcheung.xime.handwriting.HandwritingLanguages.supports(penInkLanguage) &&
                 com.kingzcheung.xime.settings.LayoutFeatures.supports(
                     com.kingzcheung.xime.settings.LayoutFeature.PEN_KEYBOARD_INK, state.inputProfile)
             // 认完以后的按键（[HandwritingInputSession.press] 先认完这一笔再交过来）：同手写板，空格上屏首选，删除删候选。
@@ -1528,6 +1530,8 @@ fun KeyboardView(
                 sessionKey = state.inputSessionId,
                 canStart = { !candidateState.value.isComposing },
                 inkColor = com.kingzcheung.xime.handwriting.rememberHandwritingInk(keyboardBgColor),
+                penColor = com.kingzcheung.xime.handwriting.rememberSPenInk(keyboardBgColor),
+                language = if (penInkOn) penInkLanguage else InputLanguage.CHINESE,
                 onNewCharacter = { handwritingPending.newInk() },
                 pendingTail = { handwritingPending.tail() },
                 onRecognition = { segments ->
@@ -1556,23 +1560,31 @@ fun KeyboardView(
                     .collect { if (it) confirmHandwriting() }
             }
             val showHandwritingCandidates = (isHandwritingPage || keyboardInkPending) && handwritingCandidates.isNotEmpty()
-            // 中文手写候选的注释是读音（带声调），忘了读音的字写出来对一下；释义模式下也显示读音。
+            // 中文手写候选的注释是读音（带声调），日语手写候选的注释是假名读音（KANJIDIC2），忘了读音的字写出来对一下。
             val handwritingChinese = (isHandwritingPage || keyboardInkPending) && state.inputProfile.language == InputLanguage.CHINESE
+            val handwritingJapanese = (isHandwritingPage || keyboardInkPending) && state.inputProfile.language == InputLanguage.JAPANESE &&
+                com.kingzcheung.xime.settings.SettingsPreferences.isJapaneseHandwritingReadingsEnabled(handwritingContext)
             val wubiHints = handwritingChinese && inputPreferences.handwritingWubiHints &&
                 state.inputProfile.scheme in setOf(com.kingzcheung.xime.settings.InputScheme.WUBI,
                     com.kingzcheung.xime.settings.InputScheme.WUBI_PINYIN)
-            LaunchedEffect(handwritingChinese, wubiHints) {
+            LaunchedEffect(handwritingChinese, handwritingJapanese, wubiHints) {
                 if (handwritingChinese && !wubiHints) com.kingzcheung.xime.handwriting.HanziPinyin.load(handwritingContext)
+                if (handwritingJapanese) com.kingzcheung.xime.handwriting.JapaneseKanjiReadings.load(handwritingContext)
             }
             val hanziPinyinRevision = com.kingzcheung.xime.handwriting.HanziPinyin.revision
+            val japaneseKanjiRevision = com.kingzcheung.xime.handwriting.JapaneseKanjiReadings.revision
             val handwritingComments = if (wubiHints) androidx.compose.runtime.key(state.currentSchemaId, handwritingCandidates) {
                 androidx.compose.runtime.produceState<List<String>>(emptyList()) {
                     if (handwritingCandidates.isNotEmpty()) value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                         com.kingzcheung.xime.rime.RimeEngine.getInstance().currentSchemeCodes(state.currentSchemaId, handwritingCandidates)
                     }
                 }.value
-            } else remember(handwritingCandidates, handwritingChinese, hanziPinyinRevision) {
-                if (handwritingChinese) com.kingzcheung.xime.handwriting.HanziPinyin.comments(handwritingCandidates) else emptyList()
+            } else remember(handwritingCandidates, handwritingChinese, handwritingJapanese, hanziPinyinRevision, japaneseKanjiRevision) {
+                when {
+                    handwritingChinese -> com.kingzcheung.xime.handwriting.HanziPinyin.comments(handwritingCandidates)
+                    handwritingJapanese -> com.kingzcheung.xime.handwriting.JapaneseKanjiReadings.comments(handwritingCandidates)
+                    else -> emptyList()
+                }
             }
 
             if (state.showQuickSendForm && state.ocrDraft) {
@@ -1829,9 +1841,9 @@ fun KeyboardView(
             val railExpanded = if (expandedDataMode) {
                 if (singleCharFilter) {
                     cs.expandedCandidates.withIndex()
-                        .mapNotNull { (i, c) -> if (c.text.isSingleCharacter() && (!strokeActive || strokeTable!!.matches(c.text, strokeCode))) i to c else null }
+                        .mapNotNull { (i, c) -> if (!c.expandedOnly && c.text.isSingleCharacter() && (!strokeActive || strokeTable!!.matches(c.text, strokeCode))) i to c else null }
                 } else {
-                    cs.expandedCandidates.withIndex().filter { !strokeActive || strokeTable!!.matches(it.value.text, strokeCode) }.map { it.index to it.value }
+                    cs.expandedCandidates.withIndex().filter { !it.value.expandedOnly && (!strokeActive || strokeTable!!.matches(it.value.text, strokeCode)) }.map { it.index to it.value }
                 }
             } else {
                 emptyList()
@@ -1858,20 +1870,30 @@ fun KeyboardView(
             }
             // 释义 / 辅助码模式只换显示用注释；点选仍按索引回到原候选数据（九键靠其中的拼音定位）。
             val glossRevision = CandidateGlossary.revision
+            val japaneseDictRevision = com.kingzcheung.xime.gloss.JapaneseDictionary.revision
             val auxCommentRevision = com.kingzcheung.xime.rime.AuxCodeComments.revision
             val auxCommentActive = com.kingzcheung.xime.rime.AuxCodeComments.isActive
             val glossChinese = !state.isAsciiMode && state.inputProfile.language == InputLanguage.CHINESE
+            val glossJapanese = !state.isAsciiMode && state.inputProfile.language == InputLanguage.JAPANESE &&
+                com.kingzcheung.xime.settings.SettingsPreferences.isJapaneseCandidateReadingsEnabled(handwritingContext)
+            LaunchedEffect(glossJapanese) {
+                if (glossJapanese) {
+                    com.kingzcheung.xime.gloss.JapaneseDictionary.load(handwritingContext)
+                    com.kingzcheung.xime.handwriting.JapaneseKanjiReadings.load(handwritingContext)
+                }
+            }
             // 按住 Shift（屏幕键、物理键或九键长按“下一项”）时有英文的候选中英对调，此时点选上屏英文。
             val shiftModeNow by viewModel.shiftMode.collectAsStateWithLifecycle()
             val glossSwap = glossChinese &&
                 CandidateGlossary.swapHeld(shiftModeNow == com.kingzcheung.xime.viewmodel.ShiftMode.HELD)
             val candidateBarState = remember(
                 cs.candidates, cs.candidateComments, cs.inputText, cs.preeditText, cs.isComposing,
-                cs.associationCandidates, cs.pendingEnglishText, cs.englishFirstCompletionPending, cs.isShowingRecentClipboard, cs.hasNextPage,
+                cs.associationCandidates, cs.pendingEnglishText, cs.englishFirstCompletionPending, cs.isShowingRecentClipboard, cs.hasNextPage, cs.hasExpandedExtras,
                 cs.calculatorCandidates, handwritingCandidates, handwritingComments, showHandwritingCandidates,
                 railExpanded, expandedDataMode, isHandwritingPage, cs.smsVerificationCode, cs.clipboardImage, cs.clipboardExtractedCount,
                 cs.candidateFocus, cs.engineRevision, cs.candidateActions, state.inputProfile,
-                hardwareCandidateHighlight, glossRevision, auxCommentRevision, auxCommentActive, glossChinese, glossSwap,
+                hardwareCandidateHighlight, glossRevision, japaneseDictRevision, japaneseKanjiRevision,
+                auxCommentRevision, auxCommentActive, glossChinese, glossJapanese, glossSwap,
                 liveGlide, englishGlide, sentenceEdit, sentenceCode, sentenceWord, sentenceWords, sentenceConfirmed,
                 strokeActive, strokeCode, barStrokeIndices, visibleAssociations, sentenceWordIndices, cs.auxCodeLabel, cs.isDeletionRecovery,
             ) {
@@ -1931,6 +1953,7 @@ fun KeyboardView(
                         glossSwap -> CandidateGlossary.swapped(barTexts, barComments)
                         glossChinese && auxCommentActive -> barTexts to com.kingzcheung.xime.rime.AuxCodeComments.annotate(barTexts, barComments)
                         glossChinese -> barTexts to CandidateGlossary.annotate(barTexts, barComments)
+                        glossJapanese -> barTexts to com.kingzcheung.xime.gloss.JapaneseDictionary.annotate(barTexts, barComments)
                         else -> barTexts to barComments
                     }
                     if (strokeActive && !cs.isComposing && cs.associationCandidates.isNotEmpty() && visibleAssociations.isEmpty())
@@ -1954,7 +1977,8 @@ fun KeyboardView(
                             visibleAssociations
                         },
                         isShowingRecentClipboard = cs.isShowingRecentClipboard,
-                        hasNextPage = cs.hasNextPage,
+                        hasNextPage = cs.hasNextPage || (cs.candidates.isNotEmpty() &&
+                            (cs.hasExpandedExtras || (expandedDataMode && cs.expandedCandidates.any { it.expandedOnly }))),
                         isCalculatorActive = calculator,
                         smsVerificationCode = cs.smsVerificationCode,
                         clipboardImage = cs.clipboardImage,
@@ -2094,7 +2118,7 @@ fun KeyboardView(
                 directEnglishInput = state.isAsciiMode || state.inputProfile.typesLettersDirectly,
                 selectionOwner = listOf(state.inputSessionId, state.currentSchemaId, expandedDataMode,
                     singleCharFilter, strokeCode, glossSwap, showHandwritingCandidates),
-                handwritingReadings = handwritingChinese,
+                handwritingReadings = handwritingChinese || handwritingJapanese,
                 auxCodeShown = auxBarChipShown,
                 auxCodeOpen = cs.auxCodeOpen,
                 onAuxCode = {
@@ -2445,7 +2469,10 @@ fun KeyboardView(
                 val expandedGlossRevision = CandidateGlossary.revision
                 val expandedAuxRevision = com.kingzcheung.xime.rime.AuxCodeComments.revision
                 val expandedAuxActive = com.kingzcheung.xime.rime.AuxCodeComments.isActive
-                val currentEntries = remember(allExpanded, singleCharFilter, visibleBarCandidates, glossExpanded, expandedGlossRevision, expandedAuxRevision, expandedAuxActive, strokeCode, strokeTable, strokeActive) {
+                val glossExpandedJapanese = !state.isAsciiMode && state.inputProfile.language == InputLanguage.JAPANESE &&
+                    com.kingzcheung.xime.settings.SettingsPreferences.isJapaneseCandidateReadingsEnabled(handwritingContext)
+                val expandedJaRevision = com.kingzcheung.xime.gloss.JapaneseDictionary.revision
+                val currentEntries = remember(allExpanded, singleCharFilter, visibleBarCandidates, glossExpanded, glossExpandedJapanese, expandedGlossRevision, expandedJaRevision, japaneseKanjiRevision, expandedAuxRevision, expandedAuxActive, strokeCode, strokeTable, strokeActive) {
                     ExpandedCandidatePager.filterIndices(allExpanded, singleCharFilter).filter { gi ->
                         !strokeActive || strokeTable!!.matches(allExpanded[gi].text, strokeCode)
                     }.map { gi ->
@@ -2454,11 +2481,13 @@ fun KeyboardView(
                             when {
                                 glossExpanded && expandedAuxActive -> com.kingzcheung.xime.rime.AuxCodeComments.annotate(allExpanded[gi].text, comment)
                                 glossExpanded -> CandidateGlossary.annotate(allExpanded[gi].text, comment)
+                                glossExpandedJapanese -> com.kingzcheung.xime.gloss.JapaneseDictionary.annotate(listOf(allExpanded[gi].text), listOf(comment)).first()
                                 else -> comment
                             }, gi)
                     }.let { entries ->
-                        // Exclude only the exact rendered prefix; preserve native selection indices.
-                        remainingCandidates(entries, visibleBarCandidates)
+                        // Exclude only the exact rendered bar prefix while keeping expanded-only extras the bar skipped.
+                        val expandedOnlyIndices = allExpanded.indices.filterTo(HashSet()) { allExpanded[it].expandedOnly }
+                        remainingCandidates(entries, visibleBarCandidates, expandedOnlyIndices)
                     }
                 }
                 var lastExpandedFrame by remember(candidatePageOpening, state.inputSessionId, singleCharFilter, strokeCode) {
@@ -2590,7 +2619,6 @@ fun KeyboardView(
                             viewModel.setCandidatePageExpanded(false)
                         },
                         onRailPinyinSelect = { index ->
-                            onHapticFeedback?.invoke()
                             if (sentenceEdit != null) {
                                 val owner = sentenceEdit
                                 val option = sentenceOptions.getOrNull(index).takeIf { sentenceWordsCode == sentenceCode }
@@ -2614,7 +2642,6 @@ fun KeyboardView(
                             }
                         },
                         onCommitText = { text ->
-                            onHapticFeedback?.invoke()
                             if (customRailSymbols != null) {
                                 // 九键/笔画左栏符号：与键盘本体左栏同路径（onKeyPress，
                                 // 由 rime punctuator 决定顶屏/上屏行为）
@@ -3295,6 +3322,8 @@ fun KeyboardView(
                         },
                         listInstalled = true,
                         onClose = { viewModel.closeOverlay() },
+                        schemaSwitches = state.schemaSwitches,
+                        onToggleSchemaSwitch = callbacks.onToggleSchemaSwitch,
                         modifier = panelMaterial.fillMaxSize().padding(bottom = renderedBottomPaddingDp.dp)
                     )
                     is OverlayRoute.Clipboard -> ClipboardView(
@@ -3337,7 +3366,11 @@ fun KeyboardView(
                         onCollapseImages = callbacks.onCollapseClipboardImages,
                         onRecognizeDocument = { viewModel.showOverlay(OverlayRoute.Ocr) },
                         onOpenSearch = callbacks.onClipboardSearchOpen,
-                        onTranslateText = callbacks.onClipboardTranslate?.takeIf { callbacks.clipboardTranslateAvailable() },
+                        onTranslateText = { text ->
+                            val handler = callbacks.onClipboardTranslate
+                            if (handler != null) handler(text)
+                            else viewModel.pushOverlay(OverlayRoute.ClipboardTranslate(text))
+                        },
                         phrases = p.route.phrases,
                         // 记录下的小块（他 12-13）：和整条一样按粘贴上屏、听「上屏后自动关闭」，带着原文判断固定/分组的私密上屏。
                         onSelectPart = callbacks.onClipboardPartSelect?.let { select -> { part: String, source: String ->
@@ -3345,6 +3378,7 @@ fun KeyboardView(
                             select(part, source)
                             if (com.kingzcheung.xime.ui.menubar.clipboardClosesAfterPaste(keyboardContext)) viewModel.leaveClipboard()
                         } },
+                        onFeedback = toolbarFeedback,
                     )
                     is OverlayRoute.ToolbarCustomize -> ToolbarCustomizeView(
                         toolbarButtons = state.toolbarButtons,
@@ -3472,6 +3506,29 @@ fun KeyboardView(
                         onConfirmText = { text ->
                             callbacks.onClipboardPartSelect?.invoke(text, p.route.text) ?: callbacks.onCommitText?.invoke(text)
                         },
+                        bottomPaddingDp = renderedBottomPaddingDp,
+                        modifier = panelMaterial.fillMaxWidth().fillMaxHeight()
+                    )
+                    is OverlayRoute.ClipboardTranslate -> ClipboardTranslateView(
+                        text = p.route.text,
+                        backgroundColor = keyboardBgColor,
+                        textColor = keyTextColor,
+                        accentColor = accentColor,
+                        cardBgColor = keyBgColor,
+                        onBack = { viewModel.backFromOverlay() },
+                        onInsert = { translated ->
+                            callbacks.onClipboardRecordCommitted?.invoke()
+                            (callbacks.onCommitExactText ?: callbacks.onCommitText)?.invoke(translated)
+                            if (com.kingzcheung.xime.ui.menubar.clipboardClosesAfterPaste(keyboardContext)) viewModel.leaveClipboard()
+                            else viewModel.backFromOverlay()
+                        },
+                        onCopy = { translated ->
+                            val copy = callbacks.onClipboardTranslateCopy
+                            if (copy != null) copy(translated)
+                            else com.kingzcheung.xime.clipboard.ClipboardManager.getInstance(keyboardContext)
+                                .copyToSystemClipboard(translated)
+                        },
+                        onOpenApiSettings = callbacks.onOpenTranslateSettings,
                         bottomPaddingDp = renderedBottomPaddingDp,
                         modifier = panelMaterial.fillMaxWidth().fillMaxHeight()
                     )
@@ -4036,7 +4093,9 @@ private fun ClipboardSearchResults(
         onRemoveText = onRemoveText, onAddQuick = {}, onSplit = { _, _ -> },
         onImageSelect = { image -> callbacks.onClipboardSearchImageSelect?.invoke(image) },
         onImageShare = { _, _ -> }, onSystemPaste = {}, onPullRemote = null,
+        onTranslateText = callbacks.onClipboardTranslate,
         keepQueryOnDispose = true, liveQuery = query, showControls = showControls,
+        onFeedback = { callbacks.onKeyPressDown?.invoke("toolbar") },
         modifier = Modifier.fillMaxSize().graphicsLayer {
             translationY = (1f - reveal.value) * size.height
             alpha = reveal.value

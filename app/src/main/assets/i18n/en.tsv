@@ -3282,7 +3282,9 @@ vivo / iQOO(OriginOS)的输入法选择框可能是空的。请点下面按钮�
 退格直接删字、删字后给同音字在「按键与手势 › 删除键」。	“Backspace deletes right away” and homophones after deleting are in “Keys & gestures › Delete key”.
 按键与手势 › 删除键	Keys & gestures › Delete key
 本机学习：{0} 种组合 · 累计 {1} 次	Learned on this device: {0} combinations · {1} times total
+词组搭配：{0} 种	Word combinations: {0}
 个人语料方案：{0} 条联想	Personal corpus scheme: {0} predictions
+请在系统设置中重新勾选 CyIME	Please re-enable CyIME in system settings
 导出文件	Export file
 导入学习文件	Import learning file
 导入学习文件或文字	Import learning file or text
@@ -3926,7 +3928,7 @@ Shift、Ctrl、空格、删除键的小技巧	Tips for Shift, Ctrl, Space and De
 所有键盘共用	Applies to all keyboards
 打 @ 后给出 gmail.com 等常用后缀	After @, suggest common domains like gmail.com
 打 xita、pi、alpha 时给出 θ、π、α	Typing xita, pi or alpha offers θ, π, α
-打“时间”“日期”“星期”时给出当前时间	Typing “时间”, “日期” or “星期” suggests the current time or date
+打“时间”“日期”“星期”时给出当前时间，首栏最多一个、最早排第三，其余格式在展开页	Typing “时间”, “日期” or “星期” suggests the current time or date (one in the bar, third at earliest; more formats when expanded)
 打了声母后 Shift 键变成 ing	After an initial, Shift becomes ing
 打字时点标点，先上屏首选再接标点	Tapping punctuation while typing enters the top candidate first
 打字时自动学习，可导入导出。	Learned as you type; can be imported and exported.
@@ -5499,3 +5501,89 @@ Qwen3 下载 {0}%	Qwen3 downloading {0}%
 Qwen3-ASR 0.6B · 录音和字幕精修	Qwen3-ASR 0.6B · Refines recordings and captions
 把录音转文字和字幕再听一遍、改掉错字，中英文和专有名词更准。比较慢，平时语音输入不用它。	Listens to recordings and captions again and fixes mistakes, better with mixed Chinese-English and names. Too slow for voice typing, which doesn't use it.
 本机保存的长录音与音视频转写文本及缓存音轨	Text and audio of your transcriptions on this device
+字幕设置	Caption settings
+声音来源	Audio source
+识别模型	Recognition model
+字幕大小	Caption size
+同时控制字幕页与后台悬浮字幕	Applies to both caption page and floating bar
+按声音分人并标名字，会多占一点算力	Separates voices and labels speakers; uses extra battery
+关着时不分人、不标名字，出字更快更准	Single stream with no labels; faster and more accurate
+说话人数	Speakers
+显示样式	Display style
+未分人时连贯显示，点分人自动开启	Continuous when off; selecting others enables separation
+切到其他应用仍浮在屏幕上，拖动可记位置	Stays floating over other apps; drag to set position
+需在系统无障碍里打开“CyIME 通话字幕”，通话也可用	Enable "CyIME Call Captions" in Accessibility (works for calls too)
+保存和分享	Save & share
+退出字幕	Exit captions
+
+日语输入	Japanese input
+假名直出、长音键、手写笔顺容错、查词读音	Direct kana, long vowel key, stroke-order-tolerant handwriting, lookup readings
+假名输入	Kana input
+假名输入直出	Direct kana output
+假名键与日语 26 键直接输出假名，不经过汉字转换（适合查词与纯假名场景）	Output hiragana or katakana directly without kanji conversion (great for lookup and kana-only fields)
+假名直出默认片假名	Default katakana in direct kana mode
+开启后直出片假名（アイウ），关闭时直出平假名（あいう）	Outputs katakana (アイウ) when on, hiragana (あいう) when off
+需先打开「假名输入直出」	Requires "Direct kana output" to be enabled
+在日语十二键键面上显示四个方向的假名提示	Show directional kana hints on the 12-key Japanese keypad
+日语手写	Japanese handwriting
+日语手写笔顺容错识别	Stroke-order-tolerant Japanese handwriting
+融合 2D 字形与日本新字体模板，覆盖 3400+ 汉字与假名，写错笔顺或拆笔也能认出	Fuses 2D visual shape matching and Japanese shinjitai templates for 3,400+ kanji and kana, even with wrong stroke order or split strokes
+日语手写单字查字模式	Single-character Japanese lookup mode
+停顿不自动清空画板，边写边出候选与读音，点候选上屏后清空（类似 MOJi 手写）	Keeps strokes on canvas until you tap a candidate, showing live candidates and readings as you write (like MOJi)
+日语手写显示汉字读音	Show kanji readings in Japanese handwriting
+在日语手写候选上方显示假名读音	Show kana readings above Japanese handwriting candidates
+日语词典	Japanese dictionary
+日语候选显示读音	Show readings on Japanese candidates
+在日语打字候选旁显示离线词典假名读音（遵循候选注释开关）	Show offline kana readings beside Japanese typing candidates (follows candidate comment mode)
+日语词典查词	Japanese dictionary lookup
+在词库查词页查看日语词条读音、汉字音训读、画数与联想词	View Japanese readings, on/kun kanji readings, stroke counts, and related words in Dictionary lookup
+五十音	50-on
+↩ 撤回	↩ Undo
+复制读音	Copy reading
+复制词条	Copy word
+汉字信息	Kanji info
+音读：{0}	On: {0}
+训读：{0}	Kun: {0}
+开头	Prefix
+结尾	Suffix
+已复制「{0}」	Copied "{0}"
+朗读	Read aloud
+停止朗读	Stop reading
+朗读原文	Read original
+停止朗读原文	Stop reading original
+正在在线翻译…	Translating online…
+正在离线翻译…	Translating offline…
+改用离线	Use offline
+下载离线模型	Download offline model
+配置在线接口	Set up online API
+接口设置	API settings
+已复制译文	Translation copied
+上屏	Insert
+展开原文	Expand original
+收起原文	Collapse original
+在线接口连不上，已自动改用离线翻译	Online API unreachable; switched to offline translation
+没有可翻译的文字	Nothing to translate
+没有能读的字	Nothing to read aloud
+密码之类的内容不朗读	Sensitive content is not read aloud
+内容太长，不朗读	Text is too long to read aloud
+朗读太频繁，稍后再试	Too many read-aloud requests; try again later
+手机上没有可用的朗读引擎	No text-to-speech engine available on this device
+朗读出错了	Read-aloud failed
+开\n关	Opt
+内置预设	Built-in presets
+我的预设	My presets
+不弹键盘，用笔在输入框上写字，停笔后直接上屏；支持横划或涂抹删字、竖线分词合词、∨ 插入空格或补字、⌒ 合词、圈选。	Write directly in text fields with a stylus without opening the keyboard; supports strikethrough/scribble delete, vertical split/join, ∨ insert space or text, ⌒ join, and circle select.
+「键上滑动」里没勾角标的键盘（{0}）角标长按输入。	Keyboards with the hint card unticked under “Key swipes” ({0}) type hints by long-press.
+长按出上角标，滑动出下角标	Long-press for the top hint, swipe for the bottom hint
+角标长按输入	Long-press types the hints
+「上下滑输入符号」关着，不输入角标	“Swipe up/down for symbols” is off; hints are not typed
+「{0}」可以用上自带的标点	“{0}” can use its own punctuation
+这个包是以前导入的，当时没有存下它自带的标点表。重新安装一次，包里的方案就用它自己的标点；碰到你改过的配置会先问你。	This package was imported before CyIME kept a package's own punctuation table. Reinstall it once and its schemes will use their own punctuation; you'll be asked first if it touches settings you changed.
+重新安装	Reinstall
+不再提示	Don't remind me
+包里 default.yaml 自带的标点表没有用上（{0}），包里方案的标点照 CyIME 的	The punctuation table in the package's default.yaml wasn't used ({0}); its schemes use CyIME's punctuation
+标点表超过 64 KB	the table is larger than 64 KB
+标点表引用了别的配置	the table references other configuration
+标点表读不出来	the table can't be read
+标点表里没有 half_shape / full_shape	the table has no half_shape or full_shape
+{0} 的标点表	{0}'s punctuation table

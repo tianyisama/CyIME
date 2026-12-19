@@ -139,28 +139,34 @@ object SchemaManifestManager {
      *
      * @param newFileSha256 待安装方案中各目标文件的 sha256 映射。
      *   从市场包的归档内容计算得到，而非从 rime/ 目录下已有文件计算。
+     * @param overwriteUserConfig 为 true 时（本地主动导入压缩包），会覆盖的个人配置
+     *   （如 `xime.custom.yaml`、`<schema>.custom.yaml`、`themes/`）也纳入冲突列表，避免静默整份替换（#1122）。
      */
     suspend fun detectConflicts(
         context: Context,
         schemeId: String,
         targetFiles: List<String>,
         newFileSha256: Map<String, String> = emptyMap(),
+        overwriteUserConfig: Boolean = false,
     ): List<FileConflictInfo> = withContext(Dispatchers.IO) {
         val registry = loadRegistry(context)
         val files = registry.optJSONObject("files") ?: JSONObject()
         val conflicts = mutableListOf<FileConflictInfo>()
         for (fileName in targetFiles) {
+            if (isProtectedSystemFile(fileName)) continue
             val target = safeTarget(SchemaManager.getRimeDir(context), fileName)
-            if (!target.isFile || isUserDataFile(fileName)) continue
+            val willOverwriteUserConfig = overwriteUserConfig && isImportableUserConfig(fileName)
+            if (!target.isFile || (isUserDataFile(fileName) && !willOverwriteUserConfig)) continue
             val existingHash = fileSha256(target) ?: error("无法校验 $fileName")
             val newHash = newFileSha256[fileName] ?: continue
             val entry = files.optJSONObject(fileName)
             val owners = entry?.optJSONArray("claimedBy")?.let(::jsonArrayToList).orEmpty()
-            // 单包升级可以替换自身未修改的文件；共有或用户改写文件必须单独确认。
-            val ownUnmodified = owners == listOf(schemeId) && existingHash == entry?.optString("sha256")
+            // 单包升级可以替换自身未修改的文件；共有、用户改写文件或本地导入会覆盖的个人配置必须单独确认。
+            val ownUnmodified = !willOverwriteUserConfig && owners == listOf(schemeId) && existingHash == entry?.optString("sha256")
             if (existingHash != newHash && !ownUnmodified) {
+                val defaultOwner = if (willOverwriteUserConfig) "个人配置" else "本地文件"
                 conflicts.add(FileConflictInfo(fileName, existingHash, newHash,
-                    owners.filter { it != LOCAL_OWNER }.ifEmpty { listOf("本地文件") }))
+                    owners.filter { it != LOCAL_OWNER }.ifEmpty { listOf(defaultOwner) }))
             }
         }
         conflicts

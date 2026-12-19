@@ -46,6 +46,8 @@ import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.kingzcheung.xime.ui.keyboard.preeditTabOutline
@@ -71,12 +73,7 @@ fun SettingsSection(
     content: @Composable ColumnScope.() -> Unit
 ) {
     Column {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.padding(bottom = 8.dp)
-        )
+        SettingsGroupTitle(title)
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(12.dp),
@@ -113,11 +110,20 @@ internal fun SettingsRowDivider(modifier: Modifier = Modifier) {
         color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
 }
 
-/** 卡片上方的组名，和 [SettingsSection] 的标题同一个样子。 */
+/**
+ * 卡片上方的组名。[SettingsSection] 和各页自己排的组名都走这里，所有设置页的组名同一个样子。
+ * 组名比卡片里的项大一号、加粗，左边一条主题色短竖条，上方多留一点空：滑得快时也一眼分得出哪是组、哪是项
+ * （以前组名是 14sp 主题色小字，比项的标题还小，快速滑动认不出来）。
+ */
 @Composable
 internal fun SettingsGroupTitle(title: String, modifier: Modifier = Modifier) {
-    Text(title, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary,
-        modifier = modifier.padding(top = 8.dp, bottom = 8.dp))
+    Row(modifier.padding(top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(width = 4.dp, height = 18.dp).clip(RoundedCornerShape(2.dp))
+            .background(MaterialTheme.colorScheme.primary))
+        Spacer(Modifier.width(8.dp))
+        Text(title, style = MaterialTheme.typography.titleMedium, fontSize = 18.sp, fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.semantics { heading() })
+    }
 }
 
 /** 卡片下面的一句说明：小字、次要色。提醒色只留给真正的警告。[jumps] 里列出的「」指路点一下跳到那一项（见 [settingsJumpText]）。 */

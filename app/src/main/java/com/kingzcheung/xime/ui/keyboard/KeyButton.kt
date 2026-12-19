@@ -164,6 +164,8 @@ fun KeyButton(
     /** 手势由外层接管时（符号键按住当 Ctrl），按下的样子由外层给。 */
     externalPressed: Boolean = false,
     isTypingKey: Boolean = false,
+    /** 已由调用方算好含毛玻璃在内的最终底色（如表情/颜文字选中态），不再经 frostedKeyColor 二次改色。 */
+    directFill: Boolean = false,
 ) {
     var ownPressed by remember { mutableStateOf(false) }
     val release = keyReleaseOrShared(onRelease, onPress != null)
@@ -216,7 +218,7 @@ fun KeyButton(
             .padding(scaledKeyVisualPadding())
             .keyGlow(Modifier.then(shadowModifier)
             .clip(keyClipShape)
-            .pressableKeyFill(backgroundColor, textColor, isHighlighted) { ownPressed || externalPressed },
+            .pressableKeyFill(backgroundColor, textColor, isHighlighted, directFill) { ownPressed || externalPressed },
                 // 键缝动效的长按进度：这个键有长按动作才画。
                 gapLightHoldMillis = keyActions.longPressDelayMillis(
                     androidx.compose.ui.platform.LocalViewConfiguration.current.longPressTimeoutMillis)),
@@ -309,6 +311,12 @@ fun SwipeableKeyButton(
     keepSymbolSwipeOnLongPress: Boolean = false,
     /** 长按先出 [longPressItems] 的菜单，不让「长按输入角标」顶掉（注音逗号键的标点菜单）；角标照旧能滑出来。 */
     longPressMenuFirst: Boolean = false,
+    /**
+     * 外语键盘带变音/双写字母长按气泡的键（德语 ä/ö/ü/ß、法语/西语/俄语/韩语等）：
+     * [symbolInputText] 保留真实上角标符号以便关闭「角标符号」时一并隐藏并停用（#1083），
+     * 但长按优先保留变音字母菜单，不被「长按输入角标」顶掉。
+     */
+    accentLongPressPriority: Boolean = false,
     /** Literal upper-hint input, independent of whether its visual hint is enabled. */
     symbolInputText: String? = null,
     /** 下角标直接上屏的那个符号（不受「下方角标提示」开关影响）；26 键滑行时放进长按弹出的两格，见 [withGlideCornerMenu]。 */
@@ -377,16 +385,18 @@ fun SwipeableKeyButton(
     val letterSwipeLayout = letterSwipeAvailable(LocalFourteenKeyLayout.current,
         customLayout?.mergedGroups?.isNotEmpty() == true)
     val mergedLetterSwipeActive = letterSwipeLayout && inputPreferences.fourteenLetterSwipeActive
-    // 笔画辅助接没接管只影响打字键，而角标已经固定长按（cornersOnLongPress，选了笔画筛选就是）时也不影响：这两种情况都不读它。
-    // 读了就会在每个词的第一个字母、每次上屏时把 26 个字母键全部重组一遍，画出来却一模一样（12-15 平板 20261622）。
-    val liveStrokeSlide = if (isTypingKey && !inputPreferences.cornersOnLongPress) LocalStrokeAssistSlideActive.current else null
-    val strokeSlideOwnsDrag = if (liveStrokeSlide != null) (liveStrokeSlide && isTypingKey)
-        else (inputPreferences.strokeAssistSlideActive && !inputActions.englishLetters && !mergedLetterSwipeActive && isTypingKey)
+    val strokeOn = inputPreferences.strokeAssistSlideActive && !inputActions.englishLetters && !mergedLetterSwipeActive && isTypingKey
+    // 角标和笔画一起开（12-17 自由组合）：打拼音时那一笔由外层笔画手势在 Initial 阶段先接走（keyboardStrokeAssistGesture，
+    // 20dp 起），键自己不用知道在不在打拼音——上下滑照旧给角标，长按另外弹出上下两个角标，打拼音时也出得了符号。
+    // 不读 LocalStrokeAssistSlideActive：它跟着「在不在组词」变，读了每个词首、每次上屏整排字母键重组（12-15 平板 20261622，
+    // KeysStayPutWhenComposingStartsTest 每种组合都过）。
     // 这个键盘的键上滑动给了别的功能（笔画筛选、键盘手写、移动光标、关…，见 KeySlides）：打字键的角标一律改为长按弹出，
-    // 空闲和打拼音时一样，不再「空闲出角标、打字时筛笔画」（他 12-13）。
-    val nonCornerSlide = letterGlideOwnsDrag || t9GlideOwnsDrag || flick != null || strokeSlideOwnsDrag ||
-        inputPreferences.cornersOnLongPress && isTypingKey
-    val symbolInputMode = if (nonCornerSlide && !t9GlideOwnsDrag) SymbolInputMode.LONG_PRESS else inputPreferences.symbolInputMode
+    // 空闲和打拼音时一样，不再「空闲出角标、打字时筛笔画」（他 12-13）。设置页的图用同一个函数算（KeyGesturePlan.kt）。
+    val route = keySwipeRoute(letterGlideOwnsDrag, t9GlideOwnsDrag, flick != null, strokeOn,
+        inputPreferences.cornersOnLongPress, isTypingKey, inputPreferences.symbolInputMode)
+    val strokeKeepsCorners = route.strokeKeepsCorners
+    val nonCornerSlide = route.nonCornerSlide
+    val symbolInputMode = route.mode
     val letters = fourteenKeyLetters(letterGroup, mergedLetterSwipeActive && onLetterSelection != null)
     var isPressed by remember { mutableStateOf(false) }
     val release = keyReleaseOrShared(onRelease, onPress != null)
@@ -471,11 +481,17 @@ fun SwipeableKeyButton(
     val flickLongPressNow = flickLongPressLabel != null && flickDownLabel == null &&
         inputPreferences.symbolInputMode == SymbolInputMode.LONG_PRESS
     // 角标提示关着时键上不画角标，滑动时照样提示要输入的符号（用户 11-14：长按有提示，上下滑没有）。
-    val upHint = swipeText?.takeIf { it.isNotEmpty() } ?: upSymbol?.takeIf { keyOnSwipe != null }
-    val downHint = swipeDownText?.takeIf { it.isNotEmpty() } ?: downSymbol?.takeIf { keyOnSwipeDown != null }
-    // 滑到哪个键按哪个键（用户 11-14，像三星键盘）：滑行和「上下滑输入符号」都关着、整个键盘滑动移光标也关着时才有。
-    val slideTaps = !cornerSymbols && !nonCornerSlide && !reserveDragForGlide && !LocalLetterGlide.current &&
-        LocalT9GlideKeys.current == null && inputPreferences.cursorGesture != CursorGestureMode.KEYBOARD && ctrlTargets != null
+    val upHint = swipeText?.takeIf { it.isNotEmpty() && !upCornerOff } ?: upSymbol?.takeIf { keyOnSwipe != null }
+    val downHint = swipeDownText?.takeIf { it.isNotEmpty() && !downCornerOff } ?: downSymbol?.takeIf { keyOnSwipeDown != null }
+    // 滑到哪个键按哪个键（用户 11-14，像三星键盘）：这个键盘「输入角标」关着、没开滑行和左右滑移动光标时四面都算。
+    // 12-18「无」不吞按键：四类键盘的打字键上，没有动作的那个方向（仅长按的上下、滑动＋长按的另一个方向、没有某个角标的键）
+    // 滑出去松手也按手指下的键；四面都算的只有输入角标关着、或「仅长按」时（原来选「关」的手感），开着光标时左右归光标。
+    val cursorOwnsSides = inputPreferences.cursorGesture == CursorGestureMode.KEYBOARD
+    val slideTapsAll = !cornerSymbols && !nonCornerSlide && !cursorOwnsSides
+    val slideTapsVacant = inputPreferences.vacantSlideTaps && isTypingKey && flick == null
+    val slideTaps = (slideTapsAll || slideTapsVacant) && !reserveDragForGlide && !LocalLetterGlide.current &&
+        LocalT9GlideKeys.current == null && ctrlTargets != null
+    val slideTapSides = !cursorOwnsSides && (!cornerSymbols || inputPreferences.cornersOnLongPress)
     // 这个键在键盘坐标里的左上角（和 Shift 拖动用的 dragBounds 同一坐标），手指在键里的位置加上它就是键盘坐标。
     val slideOrigin = remember { floatArrayOf(0f, 0f) }
     val menuKeyboard = LocalLongPressMenuKeyboard.current
@@ -543,8 +559,8 @@ fun SwipeableKeyButton(
         inlineVerticalPreview = true,
         upText = upHint,
         downText = downHint,
-        upPreviewText = swipeUpKeyLabel?.takeIf { it.isNotEmpty() } ?: upHint,
-        downPreviewText = swipeDownKeyLabel?.takeIf { it.isNotEmpty() } ?: downHint,
+        upPreviewText = upCornerLabel?.takeIf { it.isNotEmpty() } ?: upHint,
+        downPreviewText = downCornerLabel?.takeIf { it.isNotEmpty() } ?: downHint,
         onUp = keyOnSwipe,
         onDown = keyOnSwipeDown,
         longPressItems = longPressItems.orEmpty(),
@@ -591,6 +607,7 @@ fun SwipeableKeyButton(
         val actions = if (nonCornerSlide && canBindLetterSwipes) {
             rawActions.withLetterSwipes(letterGroup!!.lowercase(), rawBindings, inputActions.onLetterSwipeAction!!)
         } else rawActions
+        val longPressSymbolInput = symbolInputText.takeUnless { accentLongPressPriority }
         val menuUpper = boundMenuCorners.first ?: symbolInputText ?: upMenuLabel
         val menuLower = boundMenuCorners.second ?: symbolInputDownText ?: downMenuLabel
         val hasBoundCorners = boundMenuCorners.first != null || boundMenuCorners.second != null
@@ -605,7 +622,7 @@ fun SwipeableKeyButton(
         else if (t9GlideOwnsDrag && !longPressItems.isNullOrEmpty()) actions.withLetterBubbleCorners(null,
             menuLower.takeIf { cornerSymbols || boundMenuCorners.second != null })
         // 外语键盘带变音气泡的键（上角标故意不进默认项）：开了滑行时角标排在变音字母后面，默认项不变，但打得到（12-13）。
-        else if (twoCornerLongPressMenu && symbolInputText == null && boundMenuCorners.first == null &&
+        else if (twoCornerLongPressMenu && longPressSymbolInput == null && boundMenuCorners.first == null &&
             !longPressItems.isNullOrEmpty() && longPressCenterItems.isNullOrEmpty())
             actions.withLetterBubbleCorners(
                 menuUpper.takeIf { cornerSymbols },
@@ -618,10 +635,10 @@ fun SwipeableKeyButton(
                 inputPreferences.symbolLongPressMs,
             )
         else if (!nonCornerSlide && cornerSymbols && symbolInputMode == SymbolInputMode.SWIPE_UP && !longPressItems.isNullOrEmpty())
-            actions.withLetterBubbleCorners(symbolInputText, symbolInputDownText)
+            actions.withLetterBubbleCorners(longPressSymbolInput, symbolInputDownText)
         // 底排标点固定上滑（空格两侧标点、数字键盘点键）：角标滑动开启时上滑和长按都输入角标；其他滑动功能开启时只留长按。
         else actions.withSymbolInput(if (keepSymbolSwipeOnLongPress && !nonCornerSlide) SymbolInputMode.LONG_PRESS else symbolInputMode,
-            symbolInputText, keepSymbolSwipeOnLongPress && !nonCornerSlide, inputPreferences.symbolLongPressMs)
+            longPressSymbolInput, keepSymbolSwipeOnLongPress && !nonCornerSlide, inputPreferences.symbolLongPressMs)
         // 非「角标符号」滑动功能真正接管当前键时，长按已从 onUp/onDown 取走回调，剩下的键上滑动清零让位，保持同一时刻只有一种滑动功能。
         if (nonCornerSlide) adapted.copy(
             onUp = if (upMenuLabel != null || boundMenuCorners.first != null) null else adapted.onUp,
@@ -636,7 +653,16 @@ fun SwipeableKeyButton(
             downPreviewText = if (downMenuLabel != null || boundMenuCorners.second != null) null else adapted.downPreviewText,
             blockUpSwipe = adapted.blockUpSwipe || upMenuLabel != null || boundMenuCorners.first != null,
             blockDownSwipe = adapted.blockDownSwipe || downMenuLabel != null || boundMenuCorners.second != null,
-        ) else adapted
+        )
+        // 角标 + 笔画：上下滑留给角标，长按再给一份上下两格（打拼音时上下滑归笔画，只剩长按出符号）。
+        else if (strokeKeepsCorners && adapted.longPressItems.isEmpty() && adapted.onLongPress == null)
+            adapted.withGlideCornerMenu(
+                menuUpper.takeIf { cornerSymbols || boundMenuCorners.first != null },
+                menuLower.takeIf { cornerSymbols || boundMenuCorners.second != null },
+                inputPreferences.symbolLongPressMs,
+            ).copy(onUp = adapted.onUp, onDown = adapted.onDown,
+                blockUpSwipe = adapted.blockUpSwipe, blockDownSwipe = adapted.blockDownSwipe)
+        else adapted
     }.let {
         if (followSymbolSwipeDirection) it.withSymbolSwipeDirection(inputPreferences.reverseSymbolSwipe) else it
     }
@@ -646,15 +672,21 @@ fun SwipeableKeyButton(
         flick != null || letterGroup?.length != 1 || inputActions.onLetterSwipeAction == null) gestureActions
         else gestureActions.withLetterSwipes(letterGroup.lowercase(), bindings, inputActions.onLetterSwipeAction)
     val currentActions by rememberUpdatedState(effectiveActions.let { actions ->
-        // 没有任何方向手势的键：滑出去以后交给键盘找手指下的键，松手按那个键。
-        if (!slideTaps || ctrlTargets == null || actions.onUp != null || actions.onDown != null || actions.onLeft != null ||
-            actions.onRight != null || actions.freeDirection || actions.blockUpSwipe || actions.blockDownSwipe) actions
+        // 没有动作的方向滑出去以后交给键盘找手指下的键，松手按那个键（有动作的方向照旧出它的东西，见 slideTaps）。
+        // 合并键（qw）开着左右选字母时也一样（12-18 平板：仅长按下滑到 as 松手被吞）：左右有字母，sides 为假，
+        // 只有竖着滑出没有动作的上下边才算；九键拂动四个方向都有字母，不参与。
+        val sides = slideTapSides && actions.onLeft == null && actions.onRight == null
+        if (!slideTaps || ctrlTargets == null || flick != null ||
+            actions.onUp != null && actions.onDown != null && !sides) actions
         else actions.copy(
             slideOver = { p -> ctrlTargets.slideOver(Offset(slideOrigin[0] + p.x, slideOrigin[1] + p.y)) },
             slideRelease = { ctrlTargets.slideRelease() },
             slideCancel = { ctrlTargets.slideCancel() },
+            slideSides = sides,
         )
     })
+    // 门禁测试拿键上实际挂的手势和设置页算的比对（KeyGesturePlanGateTest）；平时是 null，不做事。
+    LocalKeyActionsProbe.current?.let { probe -> androidx.compose.runtime.SideEffect { probe(letterGroup ?: text, currentActions) } }
 
     // 同一组文字只建一次：手指移动时圆盘不因标签“换了个对象”而整个重画。
     val discLabels = if (flick == null && letters == null && !fourteenSingle) null else gestureActions.let { actions ->

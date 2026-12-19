@@ -44,4 +44,13 @@ class PenStrokeRulesTest {
         assertTrue(palm.rejectsTouch(2_100))
         assertFalse(palm.rejectsTouch(2_500))
     }
+
+    @Test fun penClaimThresholdCatchesShortFirstStrokesWithoutEatingTaps() {
+        // 5.5dp 接管阈值：短首笔（如 6dp 的点/撇）立即可起笔，微抖点按（2dp）仍算点键
+        assertTrue(PEN_CLAIM_DP in 4.5f..6.5f)
+        val density = 3f
+        val claim = PenStrokeClaim(claimPx = PEN_CLAIM_DP * density, holdMs = 300, startX = 100f, startY = 100f, downTime = 0)
+        assertFalse(claim.move(104f, 103f, 20))
+        assertTrue(claim.move(118f, 102f, 45))
+    }
 }

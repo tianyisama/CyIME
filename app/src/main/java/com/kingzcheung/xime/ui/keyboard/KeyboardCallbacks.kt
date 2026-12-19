@@ -216,6 +216,8 @@ data class KeyboardCallbacks(
     val onEmojiSearchSelect: ((String) -> Unit)? get() = clipboard.onEmojiSearchSelect
     val onClipboardTranslate: ((String) -> Unit)? get() = clipboard.onClipboardTranslate
     val clipboardTranslateAvailable: () -> Boolean get() = clipboard.clipboardTranslateAvailable
+    val onClipboardTranslateCopy: ((String) -> Unit)? get() = clipboard.onClipboardTranslateCopy
+    val onOpenTranslateSettings: (() -> Unit)? get() = clipboard.onOpenTranslateSettings
     val onClipboardPullRemote: (() -> Unit)? get() = clipboard.onClipboardPullRemote
     // ToolPanelCallbacks
     val onOpenToolPanel: ((pluginId: String) -> Unit)? get() = toolPanel.onOpenToolPanel
@@ -442,9 +444,13 @@ data class ClipboardCallbacks(
     /** 表情搜索：同一个搜索框（打开、关闭、回车同剪贴板搜索），[onEmojiSearchSelect] 上屏点中的表情。 */
     val onEmojiSearchOpen: (() -> Unit)? = null,
     val onEmojiSearchSelect: ((String) -> Unit)? = null,
-    /** 剪贴板长按「翻译」：用 AI 改写翻这条记录；[clipboardTranslateAvailable] 为 false 时菜单里没有这一项。 */
+    /** 剪贴板长按「翻译」：打开输入法自带的独立翻译面板；[clipboardTranslateAvailable] 为 false 时菜单里没有这一项。 */
     val onClipboardTranslate: ((String) -> Unit)? = null,
-    val clipboardTranslateAvailable: () -> Boolean = { false },
+    val clipboardTranslateAvailable: () -> Boolean = { true },
+    /** 剪贴板翻译面板「复制」：把译文写入系统剪贴板并提示。 */
+    val onClipboardTranslateCopy: ((String) -> Unit)? = null,
+    /** 剪贴板翻译面板「配置在线接口 / 接口设置」：跳转到翻译接口设置页。 */
+    val onOpenTranslateSettings: (() -> Unit)? = null,
     /**
      * 从剪贴板面板主动拉取远端剪贴板内容（仅剪贴板同步已启用时非空）。
      * 由剪贴板面板导航头的「拉取」按钮触发。

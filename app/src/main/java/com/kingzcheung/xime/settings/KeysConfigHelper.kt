@@ -798,22 +798,27 @@ object KeysConfigHelper {
         if (schemaId == _appliedLayoutSchemaId && section == _activeMergedSection) return
         _appliedLayoutSchemaId = schemaId
         _activeMergedSection = section
-        // 自建布局的拼音方案，或双拼在自建合并键布局上的版本：按那个布局的键和手势。
-        val custom = CustomKeyboardLayouts.forSchema(schemaId)
         _zhRows = getKeyRows(schemaId, false)
-        if (custom != null) {
-            _keyGestureConfig.value = custom.gestures(_keyGestureConfigZhBase)
-        } else if (section != null) {
-            // Japanese romaji types on the arrangement chosen for Japanese; its own section keeps the swipes.
-            val arranged = letterLayout(schemaId, false)
-            val gestures = _mergedGestureConfigs[section] ?: emptyMap()
-            _keyGestureConfig.value = arranged?.gestures(gestures) ?: gestures
-        } else {
-            // Double pinyin and code tables type on the arrangement chosen for them (QWJRTK, Colemak, the user's own …); pinyin has none.
-            val arranged = letterLayout(schemaId, false)
-            _keyGestureConfig.value = arranged?.gestures(_keyGestureConfigZhBase) ?: _keyGestureConfigZhBase
-        }
+        _keyGestureConfig.value = gesturesForSchema(schemaId, section)
     }
+
+    /** [schemaId] 的键盘上每个键的手势表（[section] 是它的键盘段，没有时按标准 26 键）。 */
+    private fun gesturesForSchema(schemaId: String, section: String? = mergedSectionForSchema(schemaId)): Map<String, KeyGestureConfig> {
+        // 自建布局的拼音方案，或双拼在自建合并键布局上的版本：按那个布局的键和手势。
+        CustomKeyboardLayouts.forSchema(schemaId)?.let { return it.gestures(_keyGestureConfigZhBase) }
+        // Japanese romaji types on the arrangement chosen for Japanese; its own section keeps the swipes.
+        // Double pinyin and code tables type on the arrangement chosen for them (QWJRTK, Colemak, the user's own …); pinyin has none.
+        val base = if (section != null) _mergedGestureConfigs[section] ?: emptyMap() else _keyGestureConfigZhBase
+        return letterLayout(schemaId, false)?.gestures(base) ?: base
+    }
+
+    /**
+     * 设置页举例用：[schemaId] 的键盘上 [key] 的手势，不切换正在用的键盘。和 [getKeyGesture] 同一套规则，
+     * 所以在 26 键上打字时看 14 键的设置，画的也是 14 键自己的角标（12-18）。
+     */
+    internal fun previewKeyGesture(schemaId: String, key: String, isAsciiMode: Boolean): KeyGestureConfig? =
+        if (isAsciiMode || InputProfiles.current(schemaId).language == InputLanguage.ENGLISH) getKeyGesture(key, true)
+        else keyGestureOn(schemaId, key, false, gesturesForSchema(schemaId), getKeyRows(schemaId, false))
 
     /**
      * 「ing 放在 Shift 键上」（默认关，[com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.doublePinyinSemicolonOnShift]）：
@@ -1988,9 +1993,9 @@ object KeysConfigHelper {
      * 字母语言键盘上的键（俄语 й、韩语 ㅂ、西班牙语 ñ、法语 AZERTY 的 a）：角标跟着位置走，取 26 键同一行同一格那个字母的角标；
      * 那一格超出 26 键的不带角标（ñ、х），a–z 超出时保留自己的（AZERTY 第二排末尾的 m）。QWERTY 排法的字母就在自己那一格，和以前一样。
      */
-    private fun cornerCellOwner(key: String, letters: LetterLanguage?, isAsciiMode: Boolean): String? {
+    private fun cornerCellOwner(key: String, letters: LetterLanguage?, isAsciiMode: Boolean, rows: List<List<String>>): String? {
         if (letters == null || isAsciiMode) return null
-        _zhRows.forEachIndexed { row, keys ->
+        rows.forEachIndexed { row, keys ->
             val column = keys.indexOf(key)
             if (column >= 0) return QwertySwipeSymbols.rows.getOrNull(row)?.getOrNull(column)?.toString() ?: key
         }
@@ -2051,18 +2056,23 @@ object KeysConfigHelper {
         return if (after === gesture.longPress) gesture else gesture.copy(longPress = after)
     }
 
-    private fun keyGestureBeforeEnglishLongPress(key: String, isAsciiMode: Boolean): KeyGestureConfig? {
+    private fun keyGestureBeforeEnglishLongPress(key: String, isAsciiMode: Boolean): KeyGestureConfig? =
+        keyGestureOn(_activeSchemaId, key, isAsciiMode, _keyGestureConfig.value, _zhRows)
+
+    /** [schemaId] 的键盘上 [key] 的手势；[zhGestures]、[zhRows] 是那个键盘非英文直输时的手势表和行。 */
+    private fun keyGestureOn(schemaId: String, key: String, isAsciiMode: Boolean,
+                             zhGestures: Map<String, KeyGestureConfig>, zhRows: List<List<String>>): KeyGestureConfig? {
         val normalized = key.lowercase()
-        val profile = InputProfiles.current(_activeSchemaId, isAsciiMode)
+        val profile = InputProfiles.current(schemaId, isAsciiMode)
         // 英文单词方案（cyime_english）不开 ascii 也是英文键盘：用英文的按键和角标，不套中文符号（11-12 反馈）。
         val englishKeyboard = isAsciiMode || profile.language == InputLanguage.ENGLISH
-        val config = if (englishKeyboard) _keyGestureConfigEn.value else _keyGestureConfig.value
+        val config = if (englishKeyboard) _keyGestureConfigEn.value else zhGestures
         val letters = LetterLanguage.of(profile.language)
         if (profile.language !in setOf(InputLanguage.CHINESE, InputLanguage.ENGLISH) && letters == null)
             return config[normalized]?.let { withoutNumberRowDigits(normalized, it) }
         // 西班牙、德、法、俄、韩语键盘用英文键盘的角标（同一位置同一个半角符号）。
         val english = englishKeyboard || letters != null
-        val custom = letterLayout(_activeSchemaId, isAsciiMode)
+        val custom = letterLayout(schemaId, isAsciiMode)
         // 所有字母布局的角标都由下面两条规则出，不再各布局各配一套（用户 10-30：模式太多难免疏忽，统一）。
         return when (profile.layout.kind) {
             // 单字母键：角标跟着位置走。换了字母排列或用自建布局，同一格还是 26 键那一格的上下角标，符号设置页改的也是这一格。
@@ -2070,7 +2080,7 @@ object KeysConfigHelper {
                 // 排列里的分号键本身就是符号，不带角标；它占的那一格给了被挤开的字母（见 positionLetter）。
                 if (custom != null && normalized == ";" && custom.hasSemicolon())
                     return config[normalized]?.copy(swipeUp = null, swipeDown = null)
-                val owner = custom?.positionLetter(normalized) ?: cornerCellOwner(normalized, letters, isAsciiMode) ?: normalized
+                val owner = custom?.positionLetter(normalized) ?: cornerCellOwner(normalized, letters, isAsciiMode, zhRows) ?: normalized
                 val variant = cornerVariant
                 QwertySwipeSymbols.apply(owner, config[normalized],
                     (if (english) symbolOverridesEn else symbolOverridesZh)[variant].orEmpty(),
@@ -2083,7 +2093,7 @@ object KeysConfigHelper {
                 if (profile.language != InputLanguage.CHINESE) return config[normalized]
                 val fourteen = profile.layout == InputLayout.MERGED14
                 val keys = if (fourteen) FourteenKeySymbols.keys
-                    else _zhRows.flatten().filter { cell -> cell.isNotEmpty() && cell.all { it in 'a'..'z' } }
+                    else zhRows.flatten().filter { cell -> cell.isNotEmpty() && cell.all { it in 'a'..'z' } }
                 val owner = MergedKeySymbols.ownerOf(keys, normalized)
                 if (owner !in keys) return config[normalized]
                 // 自建布局的手势表按旧的位置填过 swipe，不算用户写的；内置 14/17/18 键只认 xime.custom.yaml 写的。

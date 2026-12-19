@@ -80,6 +80,13 @@ internal object DirectWordLearning {
     private fun prefs(context: Context) = com.kingzcheung.xime.settings.SettingsPreferences.getPrefsPublic(context)
     private val loaded = java.util.concurrent.ConcurrentHashMap<String, WordPickCounts>()
 
+    fun isLearningPrefKey(key: String): Boolean = key.startsWith(PREFIX)
+
+    /** 备份恢复或回滚后清空内存表，避免下一次选词把恢复前的旧内存表写回设置文件。 */
+    fun clearCache() {
+        loaded.clear()
+    }
+
     fun counts(context: Context, language: String): WordPickCounts = loaded.getOrPut(language) {
         val text = runCatching {
             prefs(context).getString(PREFIX + language, null)

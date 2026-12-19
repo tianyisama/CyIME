@@ -142,8 +142,8 @@ t9:
     datetime: dt
     timestamp: ts
     lunar: nl
-    # 候选插入位置（默认 2，即第二位）
-    idx: 2
+    # 候选插入位置（默认 3，即第三位，保前两个普通词）
+    idx: 3
 
 # 停顿后的错字补查用的索引（构建时生成，见 tasks-chinese.gradle.kts）；门槛见上面 t9/digit_edit_margin。
 cyime_edit_schema: cyime_digit_edit

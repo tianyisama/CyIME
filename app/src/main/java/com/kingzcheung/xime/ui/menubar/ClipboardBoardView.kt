@@ -10,6 +10,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -49,9 +50,15 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.kingzcheung.xime.clipboard.*
+import com.kingzcheung.xime.tts.AppSpeech
+import com.kingzcheung.xime.tts.SpeechRequest
+import com.kingzcheung.xime.tts.SpeechSource
 import com.kingzcheung.xime.ui.keyboard.*
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+
+/** 剪贴板面板内点击按钮、分类标签、记录与片段时的按键音与振动反馈（同表情面板与主键盘）。 */
+internal val LocalClipboardFeedback = compositionLocalOf<(() -> Unit)?> { null }
 
 private data class ClipboardMenuAnchor(val bounds: Rect = Rect.Zero, val occupied: List<Rect> = emptyList(),
     val preferSide: Boolean = true, val corner: Dp = 8.dp)
@@ -70,7 +77,7 @@ internal fun ConnectedClipboardBoard(
     onAddPinned: (() -> Unit)? = null, onEditText: ((Long, String, String) -> Unit)? = null,
     onRecognizeDocument: (() -> Unit)? = null,
     onOpenSearch: (() -> Unit)? = null,
-    /** 长按菜单的「翻译」：交给 AI 改写的翻译；null（没装或没开 AI 改写）不显示这一项。 */
+    /** 长按菜单的「翻译」：打开输入法自带的独立翻译面板；null 时不显示这一项。 */
     onTranslateText: ((String) -> Unit)? = null,
     /** The search view above the keyboard hands its query on to the board when Enter is pressed. */
     keepQueryOnDispose: Boolean = false,
@@ -85,6 +92,8 @@ internal fun ConnectedClipboardBoard(
      * null 不画那一排（剪贴板搜索结果）。
      */
     onSelectPart: ((String, String) -> Unit)? = null,
+    /** 点击面板内按钮、标签与记录时的按键音与振动反馈。 */
+    onFeedback: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val store = remember(context) { ClipboardImages.getInstance(context) }
@@ -102,7 +111,40 @@ internal fun ConnectedClipboardBoard(
     var pendingTextPins by remember { mutableStateOf(emptyMap<Long, Boolean>()) }
     var pendingPinJobs by remember { mutableStateOf(emptyMap<Long, Job>()) }
     val scope = rememberCoroutineScope()
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { store.refresh() }
+    // 行数、图片高度、图片张数 12-07 起不再是设置，按面板大小自己算（见 clipboardAutoCardLines / clipboardAutoImageCount）。
+    var cardTextPercent by remember(prefs) { mutableIntStateOf(clipboardCardTextPercent(prefs.getInt(CLIPBOARD_CARD_TEXT_SIZE_KEY, 100))) }
+    // 平铺 / 列表，顶栏按钮切换，记住上次选的（用户 11-14）。选过旧「1 行」的人第一次打开换成列表。
+    var listLayout by remember(prefs) { mutableStateOf(migrateClipboardDisplayPrefs(prefs)) }
+    var listPreviewLines by remember(prefs) {
+        mutableIntStateOf(clipboardListPreviewLines(prefs.getInt(CLIPBOARD_LIST_PREVIEW_LINES_KEY, 1)))
+    }
+    var closeAfterPaste by remember(prefs) { mutableStateOf(clipboardClosesAfterPaste(prefs)) }
+    var showSnippets by remember(prefs) { mutableStateOf(clipboardShowsSnippets(prefs)) }
+    fun syncDisplayPrefs() {
+        cardTextPercent = clipboardCardTextPercent(prefs.getInt(CLIPBOARD_CARD_TEXT_SIZE_KEY, 100))
+        listLayout = prefs.getBoolean(CLIPBOARD_LIST_LAYOUT_KEY, false)
+        listPreviewLines = clipboardListPreviewLines(prefs.getInt(CLIPBOARD_LIST_PREVIEW_LINES_KEY, 1))
+        closeAfterPaste = clipboardClosesAfterPaste(prefs)
+        showSnippets = clipboardShowsSnippets(prefs)
+    }
+    DisposableEffect(prefs) {
+        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            when (key) {
+                CLIPBOARD_CARD_TEXT_SIZE_KEY -> cardTextPercent = clipboardCardTextPercent(prefs.getInt(CLIPBOARD_CARD_TEXT_SIZE_KEY, 100))
+                CLIPBOARD_LIST_LAYOUT_KEY -> listLayout = prefs.getBoolean(CLIPBOARD_LIST_LAYOUT_KEY, false)
+                CLIPBOARD_LIST_PREVIEW_LINES_KEY -> listPreviewLines = clipboardListPreviewLines(prefs.getInt(CLIPBOARD_LIST_PREVIEW_LINES_KEY, 1))
+                CLIPBOARD_CLOSE_AFTER_PASTE_KEY -> closeAfterPaste = clipboardClosesAfterPaste(prefs)
+                CLIPBOARD_SNIPPETS_KEY -> showSnippets = clipboardShowsSnippets(prefs)
+                null -> syncDisplayPrefs()
+            }
+        }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        store.refresh()
+        syncDisplayPrefs()
+    }
     LaunchedEffect(Unit) { store.refresh() }
     val manager = remember(context) { ClipboardManager.getInstance(context) }
     // 短信里点链接、电话「复制」时键盘可能一直没收起，监听又没读到：打开面板时补读那一条（用户 11-03）。
@@ -115,15 +157,6 @@ internal fun ConnectedClipboardBoard(
     val room by manager.room.collectAsState()
     // 手动开的无痕（不含密码框、剪贴板搜索自动生效的那种）：面板顶上说明新复制的为什么没进来。
     val incognito = com.kingzcheung.xime.ui.keyboard.rememberQuickToggleStates().incognito
-    // 行数、图片高度、图片张数 12-07 起不再是设置，按面板大小自己算（见 clipboardAutoCardLines / clipboardAutoImageCount）。
-    val cardTextPercent = remember(prefs) { clipboardCardTextPercent(prefs.getInt(CLIPBOARD_CARD_TEXT_SIZE_KEY, 100)) }
-    // 平铺 / 列表，顶栏按钮切换，记住上次选的（用户 11-14）。选过旧「1 行」的人第一次打开换成列表。
-    var listLayout by remember(prefs) { mutableStateOf(migrateClipboardDisplayPrefs(prefs)) }
-    val listPreviewLines = remember(prefs) {
-        clipboardListPreviewLines(prefs.getInt(CLIPBOARD_LIST_PREVIEW_LINES_KEY, 1))
-    }
-    var closeAfterPaste by remember(prefs) { mutableStateOf(clipboardClosesAfterPaste(prefs)) }
-    val showSnippets = remember(prefs) { clipboardShowsSnippets(prefs) }
     // A search submitted from the keyboard search bar shows only its matches (fixed records too).
     val boardQuery by manager.boardQuery.collectAsState()
     // 常用语、图片、表单返回和搜索都有明确的打开位置，不能被上次普通浏览覆盖，也不能反过来把常用语位置写成普通浏览记忆（#874）。
@@ -236,6 +269,7 @@ internal fun ConnectedClipboardBoard(
             prefs.edit().putBoolean(CLIPBOARD_CLOSE_AFTER_PASTE_KEY, value).apply()
         },
         groups = groups, initialTabKey = targetTab,
+        phrasesMissingGroup = phrases && showControls && groups.groups.isEmpty(),
         initialPosition = resume,
         newCopyAt = pendingCopy.takeIf { normalBoard && targetTab == null },
         onCopyLocated = manager::acknowledgeBoardCopy,
@@ -263,7 +297,8 @@ internal fun ConnectedClipboardBoard(
         onReorderPins = { keys ->
             pinOrder = keys
             prefs.edit().putString(CLIPBOARD_PIN_ORDER_KEY, encodePinOrder(keys)).apply()
-        })
+        },
+        onFeedback = onFeedback)
 }
 
 /** Closes the keyboard this board is in (it runs inside the input method service). */
@@ -415,6 +450,8 @@ internal fun ClipboardBoardView(
     groups: ClipboardGroupState = ClipboardGroupState(),
     /** Tab key to open on instead of 全部 / 图片 (back from the add / edit form). */
     initialTabKey: String? = null,
+    /** 工具栏点「常用语」打开但用户尚未建任何分组时，在「全部」顶上给一行新建分组提示（#1135）。 */
+    phrasesMissingGroup: Boolean = false,
     initialPosition: ClipboardBoardPosition? = null,
     newCopyAt: Long? = null,
     onCopyLocated: (Long) -> Unit = {},
@@ -438,9 +475,21 @@ internal fun ClipboardBoardView(
     onReorderPins: ((List<String>) -> Unit)? = null,
     /** Whether recent gallery photos are included in the screenshot feed. */
     galleryPhotosEnabled: Boolean = false,
+    /** 点击面板内按钮、标签与记录时的按键音与振动反馈。 */
+    onFeedback: (() -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     val appContext = LocalContext.current.applicationContext
+    val speaker = remember(appContext) { AppSpeech.get(appContext) }
+    // 正在朗读的剪贴板记录（它的 key）；别处的朗读或没在读为 null。
+    var speakingKey by remember(speaker) { mutableStateOf(speaker.speaking?.takeIf { it.source == SpeechSource.CLIPBOARD }?.tag) }
+    DisposableEffect(speaker) {
+        val main = android.os.Handler(android.os.Looper.getMainLooper())
+        val listening = speaker.listen {
+            main.post { speakingKey = speaker.speaking?.takeIf { it.source == SpeechSource.CLIPBOARD }?.tag }
+        }
+        onDispose { listening.close() }
+    }
     val tabs = remember(groups) { clipboardTabs(groups) }
     var chosenTab by remember(initialImages) { mutableStateOf<ClipboardTab>(
         tabs.firstOrNull { it.key == (initialTabKey ?: initialPosition?.tabKey) }
@@ -572,6 +621,7 @@ internal fun ClipboardBoardView(
     val addPinned = onAddPinned?.let { add -> { onFormOpen(tab, true); add() } }
     val editText = onEditText?.let { edit -> { id: Long, text: String, code: String -> onFormOpen(tab, false); edit(id, text, code) } }
     DisposableEffect(keyboard) { onDispose { keyboard?.attach(null) } }
+    CompositionLocalProvider(LocalClipboardFeedback provides onFeedback) {
     BoxWithConstraints(modifier.fillMaxSize().keyboardPanelBackground(colors.surface).testTag("clipboard-board")
         .onGloballyPositioned { boardCoordinates[0] = it }) {
         val menuDensity = LocalDensity.current
@@ -783,6 +833,7 @@ internal fun ClipboardBoardView(
                             .semantics { stateDescription = if (pinsActuallyExpanded) "已展开" else "已收起" }
                             .clickable(role = Role.Button,
                                 onClickLabel = if (pinsActuallyExpanded) "收起" else "展开全部 ${content.pinnedCount} 条固定内容") {
+                                onFeedback?.invoke()
                                 changePinsExpansion(!pinsExpanded)
                             }.testTag("clipboard-pins-toggle").padding(horizontal = 2.dp),
                             contentAlignment = Alignment.Center) {
@@ -885,6 +936,12 @@ internal fun ClipboardBoardView(
                     horizontalArrangement = Arrangement.spacedBy(6.dp), verticalItemSpacing = 6.dp) {
                     if (incognito) item(key = "incognito", span = StaggeredGridItemSpan.FullLine) {
                         ClipboardIncognitoNotice(onIncognitoOff)
+                    }
+                    if (phrasesMissingGroup && searchQuery == null && groups.groups.isEmpty() &&
+                        (tab as? ClipboardTab.Category)?.filter == ClipboardFilter.ALL) {
+                        item(key = "phrases-no-group", span = StaggeredGridItemSpan.FullLine) {
+                            ClipboardPhrasesNoGroupNotice(onManageGroups?.let { manage -> { manage(null) } })
+                        }
                     }
                     if (full) item(key = "full", span = StaggeredGridItemSpan.FullLine) {
                         Text("固定和分组的记录占满了剪贴板，新复制的内容存不下。删掉一些后恢复。",
@@ -1007,6 +1064,13 @@ internal fun ClipboardBoardView(
                     }) }
                     onTranslateText?.let { translate -> add(LongPressMenuEntry(Icons.Default.Translate, "翻译",
                         tag = "clipboard-item-translate") { translate(card.item.text) }) }
+                    // 朗读走全应用共用的系统 TTS 入口；正在读这一条时变成「停止朗读」。
+                    val reading = speakingKey == card.key
+                    add(LongPressMenuEntry(if (reading) Icons.Default.Stop else Icons.AutoMirrored.Filled.VolumeUp,
+                        if (reading) "停止朗读" else "朗读", tag = "clipboard-item-speak") {
+                        if (reading) speaker.stop(SpeechSource.CLIPBOARD)
+                        else AppSpeech.speakForUser(appContext, SpeechRequest(card.item.text, SpeechSource.CLIPBOARD, tag = card.key))
+                    })
                 }
                 add(LongPressMenuEntry(Icons.Default.DoneAll, "多选") {
                     selecting = true; selected = setOf(card.key)
@@ -1149,12 +1213,14 @@ internal fun ClipboardBoardView(
                 tag = "clipboard-delete-menu", surfaceTag = "clipboard-board-action-card")
         }
     }
+    }
 }
 
 @Composable
 private fun CompactClipboardFilter(label: String, isSelected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val colors = MaterialTheme.colorScheme
     val glass = LocalKeyboardInputPreferences.current.frostedGlass
+    val feedback = LocalClipboardFeedback.current
     val bringIntoView = remember { BringIntoViewRequester() }
     LaunchedEffect(isSelected) {
         if (isSelected) {
@@ -1166,7 +1232,7 @@ private fun CompactClipboardFilter(label: String, isSelected: Boolean, onClick: 
     Box(modifier.bringIntoViewRequester(bringIntoView).heightIn(min = PanelCategoryHeight).clip(RoundedCornerShape(6.dp))
         .background(if (isSelected) frostedKeyColor(colors.secondaryContainer, colors.onSurface, glass) else Color.Transparent)
         .semantics { selected = isSelected }
-        .clickable(role = Role.Tab, onClick = onClick)
+        .clickable(role = Role.Tab) { feedback?.invoke(); onClick() }
         .padding(horizontal = 6.dp, vertical = PanelCategoryVerticalPadding), contentAlignment = Alignment.Center) {
         Text(label, color = if (isSelected) colors.onSecondaryContainer else colors.onSurfaceVariant,
             fontSize = 13.sp, lineHeight = 18.sp, fontWeight = if (isSelected) FontWeight.Medium else FontWeight.Normal,
@@ -1190,6 +1256,7 @@ private fun ClipboardRecordCard(
 ) {
     val colors = MaterialTheme.colorScheme
     val glass = LocalKeyboardInputPreferences.current.frostedGlass
+    val feedback = LocalClipboardFeedback.current
     val highlighted = chosen || keyboardFocused
     val shape = RoundedCornerShape(clipboardCardCorner(previewHeight == ClipboardPinnedRowHeight))
     val oneLine = previewHeight == ClipboardPinnedRowHeight
@@ -1208,7 +1275,7 @@ private fun ClipboardRecordCard(
         .semantics { focused = keyboardFocused; if (selecting) selected = chosen }
         .testTag("clipboard-card:${card.key}")
         .combinedClickable(role = if (selecting) Role.Checkbox else Role.Button,
-            onClick = onClick, onLongClick = onLongClick,
+            onClick = { feedback?.invoke(); onClick() }, onLongClick = onLongClick,
             onLongClickLabel = if (selecting) "切换选择" else "更多操作")) {
         when (card) {
             is ClipboardCard.Text -> {
@@ -1314,12 +1381,13 @@ private fun ClipboardRecordCard(
 @Composable
 private fun ClipboardSnippetRow(snippets: List<String>, key: String, onSnippet: (String) -> Unit, modifier: Modifier = Modifier) {
     val colors = MaterialTheme.colorScheme
+    val feedback = LocalClipboardFeedback.current
     FlowRow(modifier.fillMaxWidth().testTag("clipboard-snippets:$key"), maxLines = 2,
         horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         snippets.forEachIndexed { index, part ->
             Box(Modifier.heightIn(min = 30.dp).widthIn(max = 220.dp).clip(RoundedCornerShape(8.dp))
                 .background(colors.onSurface.copy(alpha = .07f))
-                .clickable(role = Role.Button, onClickLabel = "只上屏这一段") { onSnippet(part) }
+                .clickable(role = Role.Button, onClickLabel = "只上屏这一段") { feedback?.invoke(); onSnippet(part) }
                 .padding(horizontal = 10.dp, vertical = 5.dp)
                 .testTag("clipboard-snippet:$key:$index"), contentAlignment = Alignment.CenterStart) {
                 Text(part, color = colors.onSurfaceVariant, fontSize = 13.sp, lineHeight = 18.sp,
@@ -1333,8 +1401,9 @@ private fun ClipboardSnippetRow(snippets: List<String>, key: String, onSnippet: 
 private fun CompactClipboardAction(icon: ImageVector, description: String, onClick: () -> Unit, tag: String,
     enabled: Boolean = true, label: String? = null, modifier: Modifier = Modifier) {
     val color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (enabled) 1f else .38f)
+    val feedback = LocalClipboardFeedback.current
     Row(modifier.heightIn(min = PanelCategoryHeight).widthIn(min = 28.dp).clip(RoundedCornerShape(6.dp))
-        .testTag(tag).clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+        .testTag(tag).clickable(enabled = enabled, role = Role.Button) { feedback?.invoke(); onClick() }
         .padding(horizontal = 4.dp), horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically) {
         Icon(icon, description, Modifier.size(16.dp), tint = color)

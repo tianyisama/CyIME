@@ -32,7 +32,7 @@ class XimeApplication : Application(), ImageLoaderFactory {
             }
             .diskCache {
                 DiskCache.Builder()
-                    .directory(cacheDir.resolve("coil_cache"))
+                    .directory(com.kingzcheung.xime.platform.DirectBoot.storageContext(this).cacheDir.resolve("coil_cache"))
                     .maxSizeBytes(32L * 1024 * 1024)
                     .build()
             }
@@ -44,6 +44,8 @@ class XimeApplication : Application(), ImageLoaderFactory {
     }
     
     private val applicationScope = CoroutineScope(Dispatchers.IO)
+    private var unlockedInitialized = false
+    private var cancelDirectBootUnlock: (() -> Unit)? = null
     
     override fun onCreate() {
         super.onCreate()
@@ -51,7 +53,6 @@ class XimeApplication : Application(), ImageLoaderFactory {
         FileLogger.fileHeader = com.kingzcheung.xime.platform.AndroidPlatform.diagnosticHeader(
             "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"
         )
-        FileLogger.init(this)
         // 语音、联想、文字识别进程也记崩溃：以前只有主进程登记，模型进程闪退时日志里什么都没有。
         val defaultHandler = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
@@ -69,16 +70,13 @@ class XimeApplication : Application(), ImageLoaderFactory {
         // same Rime directory or load the keyboard/plugin runtime a second time.
         val processName = getProcessName()
         if (processName != packageName) {
-            com.kingzcheung.xime.service.CpuUsageLog.registerChild(this, processName)
+            if (com.kingzcheung.xime.platform.DirectBoot.isUserUnlocked(this)) {
+                FileLogger.init(this)
+                com.kingzcheung.xime.service.CpuUsageLog.registerChild(this, processName)
+            }
             return
         }
-        SettingsPreferences.initializeIncognitoForVersion(this, BuildConfig.VERSION_CODE)
-        // 上次为什么结束（被划掉、被清理、崩溃）写进日志，见 LastProcessExit。问系统要走一次跨进程调用，放后台。
-        if (com.kingzcheung.xime.platform.AndroidPlatform.processExitReasons) applicationScope.launch {
-            com.kingzcheung.xime.platform.LastProcessExit.log(this@XimeApplication)
-        }
-        com.kingzcheung.xime.feedback.Feedbacks.init(this)
-        // 键盘和设置页都收起后把用完的 Java 堆还给系统（见 HeapReclaim）。
+        // 键盘和设置页都收起后把用完的 Java 堆还给系统（见 HeapReclaim）。仅注册纯内存回调，避免解锁补跑时重复注册。
         registerActivityLifecycleCallbacks(object : android.app.Application.ActivityLifecycleCallbacks {
             override fun onActivityStarted(activity: android.app.Activity) {
                 com.kingzcheung.xime.service.HeapReclaim.onActivityStarted()
@@ -95,6 +93,38 @@ class XimeApplication : Application(), ImageLoaderFactory {
             override fun onActivitySaveInstanceState(activity: android.app.Activity, outState: android.os.Bundle) = Unit
             override fun onActivityDestroyed(activity: android.app.Activity) = Unit
         })
+        if (!com.kingzcheung.xime.platform.DirectBoot.isUserUnlocked(this)) {
+            Log.w(TAG, "Direct Boot active: deferring credential-encrypted app startup until user unlock")
+            cancelDirectBootUnlock = com.kingzcheung.xime.platform.DirectBoot.registerUnlockOnce(this) {
+                ensureUnlockedInitialized()
+            }
+            return
+        }
+        ensureUnlockedInitialized()
+    }
+
+    /**
+     * 凭据加密区已解锁后执行的完整主进程初始化（幂等）：
+     * 常规已解锁启动在 [onCreate] 内同步执行；重启后锁屏首次唤起键盘时延后至 [android.content.Intent.ACTION_USER_UNLOCKED] 执行。
+     */
+    @Synchronized
+    internal fun ensureUnlockedInitialized() {
+        if (unlockedInitialized || !com.kingzcheung.xime.platform.DirectBoot.isUserUnlocked(this)) return
+        unlockedInitialized = true
+        cancelDirectBootUnlock?.invoke()
+        cancelDirectBootUnlock = null
+
+        FileLogger.init(this)
+        SettingsPreferences.initializeIncognitoForVersion(this, BuildConfig.VERSION_CODE)
+        // 上次为什么结束（被划掉、被清理、崩溃）写进日志，见 LastProcessExit。问系统要走一次跨进程调用，放后台。
+        if (com.kingzcheung.xime.platform.AndroidPlatform.processExitReasons) applicationScope.launch {
+            com.kingzcheung.xime.platform.LastProcessExit.log(this@XimeApplication)
+        }
+        applicationScope.launch {
+            com.kingzcheung.xime.platform.ImeEnableRecovery.recordAndCheck(this@XimeApplication)
+            com.kingzcheung.xime.platform.ImeEnableRecovery.publishRestoreShortcut(this@XimeApplication)
+        }
+        com.kingzcheung.xime.feedback.Feedbacks.init(this)
         // 先于任何下载、导入和词库准备列出上次中断的残留，后台删除。
         com.kingzcheung.xime.settings.StorageHousekeeping.sweepAtStartup(this, applicationScope)
         com.kingzcheung.xime.model.DeviceDefaults.initialize(this)

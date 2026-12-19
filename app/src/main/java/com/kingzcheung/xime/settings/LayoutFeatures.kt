@@ -33,15 +33,14 @@ enum class LayoutFeature(
     /** 中文滑行输入（字母键上划过一串字母出词）。 */
     CHINESE_GLIDE("中文滑行输入", PINYIN_FAMILY + InputScheme.EXTERNAL, setOf(LayoutNeed.ONE_KEY_PER_LETTER)),
     /** 键上滑动选了「笔画筛选」：打拼音时在键上划横竖撇点折筛字（12-13 按键盘选，见 ui/keyboard/KeySlides）。 */
-    KEY_SLIDE_STROKE("键上滑动：笔画筛选", PINYIN_FAMILY, setOf(LayoutNeed.LETTER_OR_DIGIT_KEYS)),
+    KEY_SLIDE_STROKE("打拼音时划笔画", PINYIN_FAMILY, setOf(LayoutNeed.LETTER_OR_DIGIT_KEYS)),
     /** 键上滑动选了「键盘手写」：在字母键上直接写字（12-13 起合并键也能，GitHub 1044）。 */
-    KEYBOARD_HANDWRITING("键上滑动：键盘手写", PINYIN_FAMILY, setOf(LayoutNeed.LETTER_KEYS)),
+    KEYBOARD_HANDWRITING("键上手写", PINYIN_FAMILY, setOf(LayoutNeed.LETTER_KEYS)),
     /**
      * 键盘上用笔写字（12-13 他「手指打字、笔写字，不用手动切换」）：笔划过就是写字，手指照常打字、照常做这个键盘的滑动。
-     * 只要键盘有键就行（26 键、九键、14 键、笔画、注音、自建都开）：笔写字只看笔走了多远，不看键上是什么。
-     * 手写板本来就用笔写，数字键盘点数字，所以要求键送编码。认出的是汉字，所以只管中文方案。
+     * 只要键盘有键就行（中/英/日 26 键、九键、14 键、笔画、注音、自建全开）：笔写字按当前语言调度识别，不限死中文。
      */
-    PEN_KEYBOARD_INK("键盘上用笔写字", CHINESE_SCHEMES, setOf(LayoutNeed.TYPED_KEYS)),
+    PEN_KEYBOARD_INK("键盘上用笔写字", ALL_SCHEMES, setOf(LayoutNeed.TYPED_KEYS)),
     /** 按住删除键连删以后下滑撤回，放回这次连删掉的字（12-07 长按优化）。每种布局都有删除键，什么都不要求。 */
     HELD_DELETE_UNDO("按住删除连删后下滑撤回", ALL_SCHEMES, emptySet()),
     /** 长按删除候选以后键盘顶上 3 秒「撤销」（12-07 长按优化）。候选栏各布局共用。 */
@@ -63,7 +62,8 @@ enum class LayoutFeature(
     CANDIDATE_EMOJI("候选里的表情（最多一个、最早第三、长按换肤色）",
         PINYIN_FAMILY + InputScheme.EXTERNAL + InputScheme.ZHUYIN, emptySet()),
     /**
-     * 空格上的布局名换布局后淡出（他 12-13）：每种布局的空格都是同一个 SpaceKeyButton，什么都不要求，所有布局都开。
+     * 空格上的布局名换布局后淡出（他 12-13）：每种布局的空格都是同一个 SpaceKeyButton，什么都不要求，所有布局都开
+     * （笔画键盘的空格 12-17 前写死「空格」，没接上；现在和九键一样传布局名）。
      * 开关在 KeyboardView 读这里（KeyboardInputPreferences.spaceNameFade）。
      */
     SPACE_NAME_FADE("空格上的布局名换布局后淡出", ALL_SCHEMES, emptySet()),
@@ -77,6 +77,12 @@ enum class LayoutFeature(
      * 26 键、各种排列、自建、合并键（每个字母各算）都开；数字跟着 26 键那一格走。开关在 KeysConfigHelper.getKeyGesture 读这里。
      */
     ENGLISH_LONG_PRESS_CHOICES("英文长按按分类选出什么", setOf(InputScheme.DIRECT, InputScheme.WORDS), setOf(LayoutNeed.LETTER_KEYS)),
+    /** 「键上手势 › 输入角标」（12-18）：上下滑不是打字本身的布局都能出角标。接在 ui/keyboard/KeySlides 的 featuresOn。 */
+    KEY_CORNERS("输入角标", ALL_SCHEMES, setOf(LayoutNeed.TYPED_KEYS, LayoutNeed.FREE_UP_DOWN)),
+    /** 「键上手势 › 左右滑移动光标」（12-18）：在字母键、九键上横扫。 */
+    KEY_CURSOR("左右滑移动光标", ALL_SCHEMES, setOf(LayoutNeed.LETTER_OR_DIGIT_KEYS, LayoutNeed.FREE_LEFT_RIGHT)),
+    /** 「键上手势 › 左右滑选字母 / 拂动选字母」（12-18）：一个键上有几个字母，滑出其中一个。 */
+    KEY_LETTER_SLIDE("键上滑出选字母", CHINESE_SCHEMES, setOf(LayoutNeed.SLIDE_OUT_LETTERS)),
 }
 
 private val PINYIN_FAMILY: Set<InputScheme> get() = setOf(InputScheme.PINYIN, InputScheme.DOUBLE_PINYIN)
@@ -96,6 +102,9 @@ enum class LayoutNeed(val text: String, val met: (LayoutTraits) -> Boolean) {
         { it.tap == TapCode.LOWERCASE_LETTER || it.tap == TapCode.MERGED_CAPITAL || it.tap == TapCode.DIGIT }),
     ONE_KEY_PER_LETTER("不是 26 个字母各占一个键", { it.oneKeyPerLetter }),
     TYPED_KEYS("键不送编码（手写板本来就用笔写，数字键盘点数字）", { it.tap != TapCode.NONE }),
+    SLIDE_OUT_LETTERS("键上没有几个字母可以滑出来选", { it.slideOutLetters || it.tap == TapCode.DIGIT }),
+    FREE_UP_DOWN("上下滑就是打字（假名）", { KeyDirection.UP !in it.baseSwipes && KeyDirection.DOWN !in it.baseSwipes }),
+    FREE_LEFT_RIGHT("左右滑就是打字（假名）", { KeyDirection.LEFT !in it.baseSwipes && KeyDirection.RIGHT !in it.baseSwipes }),
 }
 
 /** 点一下键，送进编码的是什么。 */
@@ -112,6 +121,16 @@ enum class TapCode {
     NONE,
 }
 
+/** 在键上滑的四个方向。 */
+enum class KeyDirection { UP, DOWN, LEFT, RIGHT }
+
+/**
+ * 打字本身占着的手势（12-18）：别的功能不能拿走，拿走了字就打不出来。
+ * [swipes] 是方向（假名九键上下左右拂出假名）；[longPress] 是长按（韩语 ㅃ、德语 ü、法语 é 只能长按打）。
+ * 用户自己开关的不算在内（九键拂动、合并键左右选字母），那些按 [LayoutFeature] 和冲突规则走。
+ */
+data class BaseInput(val swipes: Set<KeyDirection>, val longPress: Boolean)
+
 /** 一种布局在功能上有什么，全从键上实际送出的东西推出来。 */
 data class LayoutTraits(
     val layoutId: String,
@@ -122,6 +141,10 @@ data class LayoutTraits(
     /** 26 个字母各占一个键（26 键式，含 AZERTY、自建的单字母排列）。乱序十七只有 17 个字母键，不算。 */
     val oneKeyPerLetter: Boolean,
     val tap: TapCode,
+    /** 双字母键左右滑能滑出左边、右边的字母（14 键、自建合并键）。内置 17/18 键没接（见 [LayoutFeatures.exceptions]）。 */
+    val slideOutLetters: Boolean = false,
+    /** 打字本身占着的滑动方向，见 [BaseInput]。 */
+    val baseSwipes: Set<KeyDirection> = emptySet(),
 ) {
     companion object {
         /**
@@ -138,10 +161,12 @@ data class LayoutTraits(
                         capital -> TapCode.MERGED_CAPITAL
                         keys.tapsLowercaseLetters(layout.id) -> TapCode.LOWERCASE_LETTER
                         else -> TapCode.OTHER
-                    })
+                    }, slideOutLetters = capital || keys.slidesOutLetters(layout.id))
             }
             LayoutKind.T9 -> LayoutTraits(layout.id, letterKeys = false, mergedKeys = false, oneKeyPerLetter = false, tap = TapCode.DIGIT)
-            LayoutKind.ZHUYIN, LayoutKind.KANA_KEYPAD, LayoutKind.STROKE_KEYPAD ->
+            LayoutKind.KANA_KEYPAD -> LayoutTraits(layout.id, letterKeys = false, mergedKeys = false, oneKeyPerLetter = false,
+                tap = TapCode.OTHER, baseSwipes = KeyDirection.entries.toSet())
+            LayoutKind.ZHUYIN, LayoutKind.STROKE_KEYPAD ->
                 LayoutTraits(layout.id, letterKeys = false, mergedKeys = false, oneKeyPerLetter = false, tap = TapCode.OTHER)
             LayoutKind.HANDWRITING, LayoutKind.NUMBER ->
                 LayoutTraits(layout.id, letterKeys = false, mergedKeys = false, oneKeyPerLetter = false, tap = TapCode.NONE)
@@ -153,10 +178,14 @@ data class LayoutTraits(
 interface LayoutKeyProbe {
     fun tapsLowercaseLetters(layoutId: String): Boolean
     fun hasMergedKeys(layoutId: String): Boolean
+    /** 和键盘认的一样（ui/keyboard 的 letterSwipeAvailable）：自建布局有合并格就能左右滑选字母。 */
+    fun slidesOutLetters(layoutId: String): Boolean = false
 
     object Installed : LayoutKeyProbe {
         override fun tapsLowercaseLetters(layoutId: String) = KeysConfigHelper.tapsSingleLetters(layoutId)
         override fun hasMergedKeys(layoutId: String) = KeysConfigHelper.hasMergedKeys(layoutId)
+        override fun slidesOutLetters(layoutId: String) =
+            CustomKeyboardLayouts.find(layoutId)?.mergedGroups?.isNotEmpty() == true
     }
 }
 
@@ -205,7 +234,15 @@ object LayoutFeatures {
         },
         LayoutException(LayoutFeature.CHINESE_GLIDE, "有合并键的布局（14/17/18 键、自建十八键等）", LayoutExceptionKind.NOT_YET,
             "一个键上几个字母，滑过的轨迹要像九键滑行那样按键组解码，还没做") { t, _ -> t.mergedKeys },
+        LayoutException(LayoutFeature.KEY_LETTER_SLIDE, "内置 17/18 键、导入的合并键布局", LayoutExceptionKind.NOT_YET,
+            "这些方案的编码要么整条是原字母、要么整条换成每个键的代表字母，滑出的右边字母和别的键混在一个音节里对不上，引擎还没做") { t, _ ->
+            t.mergedKeys && !t.slideOutLetters
+        },
     )
+
+    /** [profile] 打字本身占着哪些手势。长按看语言：变音字母、韩语双辅音是这个语言的字母，换了排列也还在长按上。 */
+    fun baseInput(profile: InputProfile): BaseInput = BaseInput(LayoutTraits.of(profile.layout).baseSwipes,
+        LetterLanguage.of(profile.language)?.extraLetters?.isNotEmpty() == true)
 
     fun supports(feature: LayoutFeature, profile: InputProfile): Boolean =
         decide(feature, profile.scheme, LayoutTraits.of(profile.layout)).supported

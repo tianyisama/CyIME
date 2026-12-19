@@ -212,17 +212,18 @@ class CaptionController(context: Context) : CaptionInferenceClient.Listener {
     /**
      * Index into [FONT_SP]. 小 and 中 were added in front (user 2026-12-01: 「只有大 特大 没有小 中」), so
      * the size stored before ("font": 0 大, 1 特大, 2 巨大) moves up by two and nobody's size changes.
+     * Shared through [CaptionFontSize] so the background floating bar and call bar follow live.
      */
-    var fontLevel by mutableStateOf(
-        if (prefs.contains(KEY_FONT)) prefs.getInt(KEY_FONT, DEFAULT_FONT).coerceIn(0, FONT_SP.size - 1)
-        else (prefs.getInt("font", 1) + 2).coerceIn(0, FONT_SP.size - 1)); private set
+    val fontLevel: Int get() = CaptionFontSize.get(app)
     var darkTheme by mutableStateOf(prefs.getBoolean("dark", false)); private set
     /**
      * How the words are laid out, chosen by the reader (user 2026-11-30: not by turning the screen; the
-     * landscape lanes left a tablet almost empty). The old "timeline" flag never drove the page, so it is
-     * not read: everyone starts on 连续字幕.
+     * landscape lanes left a tablet almost empty). When 「区分说话人」 is off, only 连续字幕 applies so
+     * the page never shows fake 「说话的人」 bubbles while promising no speaker labels.
      */
-    var display by mutableStateOf(CaptionDisplay.fromKey(prefs.getString(KEY_DISPLAY, null))); private set
+    var display by mutableStateOf(
+        if (prefs.getBoolean(KEY_SEPARATE_SPEAKERS, false)) CaptionDisplay.fromKey(prefs.getString(KEY_DISPLAY, null))
+        else CaptionDisplay.CONTINUOUS); private set
     /**
      * 「几个人在说话」 (user 2026-12-01: 「区分说话人太碎了 远超实际说话人数」): 0 = find out (at most six),
      * else the speakers are grouped into exactly that many. Not remembered: the next conversation may
@@ -233,7 +234,12 @@ class CaptionController(context: Context) : CaptionInferenceClient.Listener {
         people = count.coerceIn(0, PEOPLE_MAX)
         io.execute { client.setPeopleCount(people) }
     }
-    fun chooseDisplay(next: CaptionDisplay) { display = next; prefs.edit().putString(KEY_DISPLAY, next.key).apply() }
+    fun chooseDisplay(next: CaptionDisplay) {
+        display = next
+        prefs.edit().putString(KEY_DISPLAY, next.key).apply()
+        // 分人对话 / 时间轴 rely on speaker separation: switching to either enables it automatically.
+        if (next != CaptionDisplay.CONTINUOUS && !separateSpeakers) chooseSeparateSpeakers(true)
+    }
     var speakerModelReady by mutableStateOf(speakerModelFile() != null); private set
     /**
      * 「区分说话人」 (user 2026-12-07: 「能不能手动关掉区分说话人以提高质量」), off unless chosen. Off, the
@@ -246,6 +252,11 @@ class CaptionController(context: Context) : CaptionInferenceClient.Listener {
         if (on == separateSpeakers) return
         separateSpeakers = on
         prefs.edit().putBoolean(KEY_SEPARATE_SPEAKERS, on).apply()
+        // Turning off speaker separation returns to 连续字幕 so 分人对话/时间轴 never run without speakers.
+        if (!on && display != CaptionDisplay.CONTINUOUS) {
+            display = CaptionDisplay.CONTINUOUS
+            prefs.edit().putString(KEY_DISPLAY, CaptionDisplay.CONTINUOUS.key).apply()
+        }
         // Without the model the download restarts the session itself once it is there.
         if (on && !speakerModelReady) { downloadSpeakerModel(); return }
         if (status == Status.Listening || status == Status.Starting) { pause(); start() }
@@ -1042,7 +1053,7 @@ class CaptionController(context: Context) : CaptionInferenceClient.Listener {
     }
 
     fun cycleFont() = chooseFont((fontLevel + 1) % FONT_SP.size)
-    fun chooseFont(level: Int) { fontLevel = level.coerceIn(0, FONT_SP.size - 1); prefs.edit().putInt(KEY_FONT, fontLevel).apply() }
+    fun chooseFont(level: Int) { CaptionFontSize.set(app, level) }
     fun toggleTheme() { darkTheme = !darkTheme; prefs.edit().putBoolean("dark", darkTheme).apply() }
 
     /**
@@ -1323,4 +1334,39 @@ internal fun startUnlessStale(current: () -> Boolean, start: () -> Boolean, stop
     val started = start()
     if (started && !current()) { stop(); return false }
     return started
+}
+
+/**
+ * Shared observable caption font size (0..[CaptionController.FONT_SP].lastIndex), backed by
+ * `"caption_mode"` preferences. Both the caption page and the background floating/call bar observe
+ * it so changing size anywhere updates every caption surface live.
+ */
+internal object CaptionFontSize {
+    private const val PREFS = "caption_mode"
+    private const val KEY = "font_size"
+    private const val LEGACY_KEY = "font"
+    private var cached by androidx.compose.runtime.mutableIntStateOf(-1)
+
+    fun get(context: Context): Int {
+        if (cached < 0) cached = read(context)
+        return cached
+    }
+
+    fun set(context: Context, level: Int) {
+        val value = level.coerceIn(0, CaptionController.FONT_SP.size - 1)
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putInt(KEY, value).apply()
+        cached = value
+    }
+
+    fun sp(context: Context): Int = CaptionController.FONT_SP[get(context)]
+
+    /** Test hook: clear in-memory cache so fresh SharedPreferences values are read. */
+    internal fun resetCache() { cached = -1 }
+
+    private fun read(context: Context): Int {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val raw = if (prefs.contains(KEY)) prefs.getInt(KEY, CaptionController.DEFAULT_FONT)
+        else prefs.getInt(LEGACY_KEY, 1) + 2
+        return raw.coerceIn(0, CaptionController.FONT_SP.size - 1)
+    }
 }

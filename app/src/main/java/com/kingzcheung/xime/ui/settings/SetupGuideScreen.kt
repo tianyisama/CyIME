@@ -71,7 +71,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * 按设备推荐配置：首次设置完成后出现一次，之后从设置首页「配置选择」进入。
+ * 按设备推荐配置：首次设置完成后出现一次，之后从设置首页「系统」组进入。
  * 先问打字习惯（全拼／双拼哪一种／五笔、26 键／14 键／九键、分不清的读音）和用法（语音、字幕），再按设备情况给出
  * 打字方式要改的几项和要留、要下载、可以删的模型，全部用白话说明；只有点了“按推荐设置”才改设置和删文件。
  *
@@ -807,7 +807,7 @@ internal fun SetupMoreContent(
 @Composable
 private fun MoreQuestions(facts: SetupMoreFacts, answers: SetupMoreChoices, onAnswers: (SetupMoreChoices) -> Unit) {
     // 用户 11-12：滑行、角标滑动还是长按、上下滑方向、候选栏取消按钮问的人最多，放最前面。
-    // 滑行先问：开了滑行的键盘滑动用来滑词、角标改长按；所有键盘都不用角标滑动时下面那题不问。
+    // 滑行先问：开了滑行的键盘滑动用来滑词、角标改长按；所有键盘的上下滑都给了别的功能时下面那题不问（SetupMore.cornerKeyboards）。
     // 问哪几题由 SetupMore.shown 定（12-13：选了不生效的题不问，门禁测试 SetupGuideEffectGateTest 按同一张表查）。
     val shown = SetupMore.shown(facts, answers)
     if (MoreQuestion.GLIDE !in shown) {
@@ -825,13 +825,13 @@ private fun MoreQuestions(facts: SetupMoreFacts, answers: SetupMoreChoices, onAn
 
     val upper = if (answers.reverseSwipe) "上滑" else "下滑"
     val lower = if (answers.reverseSwipe) "下滑" else "上滑"
-    if (!facts.cornerSymbolInput) {
+    if (!facts.cornerSymbolInput || !facts.keySlides.any(com.kingzcheung.xime.ui.keyboard.KeySlide.CORNER)) {
         GuideHeading("按键角标的符号和数字")
-        Text("「上下滑输入符号」已关闭，按键上滑动和长按都不输入角标。可在设置里搜索「上下滑输入符号」打开。",
+        Text("每种键盘的「输入角标」都关着，按键上滑动和长按都不输入角标。可在“设置 → 输入 → 按键与手势 → 键上手势”中打开。",
             style = GuideText.body(), color = MaterialTheme.colorScheme.onSurfaceVariant)
     } else if (MoreQuestion.CORNER !in shown) {
         GuideHeading("按键角标的符号和数字")
-        Text("每种键盘的「键上滑动」都选了别的功能（如滑行、键盘手写），角标都改为长按输入。可在“设置 → 输入 → 按键与手势 → 键上滑动”中把某种键盘改回「角标」。",
+        Text("开着「输入角标」的键盘上下滑都给了滑行或键上手写，角标临时只长按输入。关掉滑行或键上手写后自动回到你选的方式。",
             Modifier.testTag("setup-more-corner-long-press"),
             style = GuideText.body(), color = MaterialTheme.colorScheme.onSurfaceVariant)
     } else GuideQuestion("角标输入方式", com.kingzcheung.xime.ui.keyboard.CornerInputChoice.entries.map { choice ->
@@ -843,10 +843,10 @@ private fun MoreQuestions(facts: SetupMoreFacts, answers: SetupMoreChoices, onAn
     }, answers.corner, "setup-more-corner") { onAnswers(answers.copy(corner = it)) }
 
     GuideQuestion("上下滑的方向", listOf(
-        Triple(false, "下滑出上角标", "上滑出下角标；删除键" + if (facts.reverseDeleteSwipe) "上滑清空、下滑撤回" else "下滑清空、上滑撤回"),
-        Triple(true, "上滑出上角标", "下滑出下角标；删除键" + if (facts.reverseDeleteSwipe) "下滑清空、上滑撤回" else "上滑清空、下滑撤回"),
+        Triple(true, "同向", "上滑出上角标，下滑出下角标"),
+        Triple(false, "反向", "下滑出上角标，上滑出下角标"),
     ), answers.reverseSwipe, "setup-more-reverse",
-        note = "对应设置中的「反转上下滑方向」。") { onAnswers(answers.copy(reverseSwipe = it)) }
+        note = "对应设置中的「角标滑动方向」，所有键盘一样；删除键的方向另在「删除键」里设。") { onAnswers(answers.copy(reverseSwipe = it)) }
 
     // 「经典」时取消在右边那格 ×，左边不放「‹」，开关不起作用：不问，写明在哪取消（12-13 他：选了取消键没生效）。
     if (MoreQuestion.CANCEL_BUTTON in shown) GuideQuestion("是否显示候选栏左侧的取消键？", listOf(

@@ -182,4 +182,38 @@ class P0SafetyAuditTest {
             )
         )
     }
+
+    @Test
+    fun `inputMethodService declares directBootAware while application keeps CE components gated`() {
+        val manifestFile = listOf(
+            File("src/main/AndroidManifest.xml"),
+            File("app/src/main/AndroidManifest.xml"),
+        ).firstOrNull { it.isFile } ?: error("找不到 AndroidManifest.xml")
+
+        val androidNs = "http://schemas.android.com/apk/res/android"
+        val doc = javax.xml.parsers.DocumentBuilderFactory.newInstance().apply {
+            isNamespaceAware = true
+        }.newDocumentBuilder().parse(manifestFile)
+
+        val appNodes = doc.getElementsByTagName("application")
+        assertTrue("AndroidManifest.xml 缺少 <application>", appNodes.length == 1)
+        val appEl = appNodes.item(0) as org.w3c.dom.Element
+        assertFalse(
+            "<application> 不得全局开启 directBootAware=true，防止未适配凭据加密锁定的后台组件在首次解锁前被拉起崩溃",
+            appEl.getAttributeNS(androidNs, "directBootAware") == "true",
+        )
+
+        val services = doc.getElementsByTagName("service")
+        var imeDirectBootAware = false
+        for (i in 0 until services.length) {
+            val svc = services.item(i) as org.w3c.dom.Element
+            if (svc.getAttributeNS(androidNs, "name") == "com.kingzcheung.xime.service.XimeInputMethodService") {
+                imeDirectBootAware = svc.getAttributeNS(androidNs, "directBootAware") == "true"
+            }
+        }
+        assertTrue(
+            "XimeInputMethodService 必须声明 android:directBootAware=\"true\"，否则单输入法+复杂锁屏密码设备重启后无法弹出键盘解锁（P0-AND-09）",
+            imeDirectBootAware,
+        )
+    }
 }

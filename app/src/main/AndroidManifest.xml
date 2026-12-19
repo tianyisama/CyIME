@@ -34,6 +34,10 @@
             <action android:name="android.intent.action.SEND" />
             <data android:mimeType="image/*" />
         </intent>
+        <!-- 朗读：找手机上装的系统朗读引擎（Android 11 起不写这项看不到引擎）。 -->
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
     </queries>
     <!-- 本应用组件统一使用全限定类名：applicationId（com.cyletix.cyime）与 namespace
          （com.kingzcheung.xime）不同，相对类名的解析结果取决于 AGP 版本，
@@ -435,9 +439,11 @@
             </intent-filter>
         </service>
 
-        <!-- 输入法服务。名字直接写字面量：系统设置在应用更新途中读不到资源时会退回显示类名（2026-10-19 平板“默认键盘”显示成 XimeInputMethodService），打包器检查。 -->
+        <!-- 输入法服务。名字直接写字面量：系统设置在应用更新途中读不到资源时会退回显示类名（2026-10-19 平板“默认键盘”显示成 XimeInputMethodService），打包器检查。
+             directBootAware=true：重启后首次解锁前（复杂锁屏密码且手机无其他输入法）系统必须能拉起本服务输入密码解锁。 -->
         <service
             android:name="com.kingzcheung.xime.service.XimeInputMethodService"
+            android:directBootAware="true"
             android:exported="true"
             android:label="CyIME"
             android:permission="android.permission.BIND_INPUT_METHOD">

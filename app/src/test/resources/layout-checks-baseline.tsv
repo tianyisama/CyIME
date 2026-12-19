@@ -7,12 +7,13 @@
 contacts/ContactSuggestions.kt	5	编码换算+待迁移	联系人编码按键换（九键数字、14 键大写、自建合并键代表字母）；17/18 键没有换码，只按全拼查
 keyboard/KeyboardPanelLaunch.kt	6	设置页	设置页预览挑示例键盘（字母/小键盘/双拼）
 model/SetupGuide.kt	4	设置页	新手引导按键盘给说明
-rime/PinyinEditBuffer.kt	2	编码换算	九键编码显示；14 键代表字母分组（电脑 main 12-07 新合入）
+rime/PinyinEditBuffer.kt	3	编码换算	九键编码显示；14 键代表字母分组（电脑 main 12-07 新合入）；删改后按键序列比对（12-17）
 rime/RimeConfigHelper.kt	1	布局专属	手写方案不走引擎
 rime/RimeEngine.kt	4	编码换算	九键、14 键、合并键的编码条读音
 rime/T9DisplayHelper.kt	1	编码换算	九键双拼显示
 service/AuxCodeController.kt	8	编码换算	双拼尾码按合并键组换算与14键大写码区分（开不开在 LayoutFeatures.AUX_CODE）
 service/CustomMergedSwipe.kt	1	布局专属	自建合并键左右滑出第二个字母
+service/HardwareLetterSchema.kt	3	编码换算	实体键盘打字时合并键（九键、14 键、自建合并）换同方案的 26 键方案，字母照字面送（12-17）
 service/ImeDistanceBackspace.kt	1	编码换算	九键数字的拖删
 service/ImeKeyRouter.kt	7	编码换算+待迁移	九键数字是编码不是选词键；按下预计算区分九键与字母键盘（12-08，12-15 按键盘状态认九键）
 service/ImeKeyboardCallbacks.kt	1	编码换算	14 键合并键送大写代表字母

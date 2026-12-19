@@ -492,7 +492,7 @@ fun SpaceKeyButton(
             }
         } else if (cursorActive) {
             SpaceCursorHint(textColor, maxWidth.value, maxHeight.value, density.fontScale, !settings.hideFunctionKeyHints)
-        } else if (SpaceLanguageFlash.alwaysShowsName(settings.hideFunctionKeyHints, settings.spaceNameFade) &&
+        } else if (SpaceLanguageFlash.alwaysShowsName(settings.spaceNameFade) &&
             SpaceLanguageFlash.isLanguageName(displayName) && labelSize >= 8f) {
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                 Text(displayName, color = textColor,
@@ -503,7 +503,7 @@ fun SpaceKeyButton(
             }
         } else Box(contentAlignment = Alignment.Center) {
             // 键太矮时方案名会被压成看不清的小点，这时只留空格图标。
-            // 「功能键不显示提示字」或「空格上的布局名换布局后淡出」开着时空格只留图标（GitHub #11，他 12-13）；
+            // 「空格上的布局名换布局后淡出」开着时空格只留图标（GitHub #11 #1115，他 12-13；12-17 起只归这一个开关管）；
             // 刚换语言/布局时名字占图标的位置，再淡回图标。
             Icon(Icons.Default.SpaceBar, contentDescription = "空格", tint = textColor,
                 modifier = Modifier.size(iconSize.dp).graphicsLayer { alpha = 1f - flashAlpha.value })

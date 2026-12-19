@@ -620,12 +620,14 @@ class TranscribeEngineService : Service() {
                         stage = SegmentStage.DRAFT,
                         modelBadge = "SenseVoice",
                     )
-                    task = task.copy(
-                        completedDrafts = segments.size,
-                        segments = segments.toList(),
-                        updatedAt = System.currentTimeMillis(),
+                    task = TranscribeStore.saveTaskPreservingEdits(
+                        this,
+                        task.copy(
+                            completedDrafts = segments.size,
+                            segments = segments.toList(),
+                            updatedAt = System.currentTimeMillis(),
+                        ),
                     )
-                    TranscribeStore.saveTask(this, task)
                 }
             } finally {
                 runCatching { senseRecognizer.release() }
@@ -643,8 +645,10 @@ class TranscribeEngineService : Service() {
                 )
             }
             // 没有 SenseVoice 时也要先把占位段落盘，否则精修找不到段、整篇结果是空的。
-            task = task.copy(segments = segments.toList(), updatedAt = System.currentTimeMillis())
-            TranscribeStore.saveTask(this, task)
+            task = TranscribeStore.saveTaskPreservingEdits(
+                this,
+                task.copy(segments = segments.toList(), updatedAt = System.currentTimeMillis()),
+            )
         }
 
         // 第二遍：Qwen3-ASR 0.6B INT8 逐块深度精修（若已下载）
@@ -862,7 +866,7 @@ class TranscribeEngineService : Service() {
             }
             if (preview != null) add(preview)
         }
-        TranscribeStore.saveTask(
+        TranscribeStore.saveTaskPreservingEdits(
             this,
             TranscribeTask(
                 id = taskId,

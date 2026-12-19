@@ -114,13 +114,24 @@ object ImportManager {
                     append("「$title」只含配套文件，没有可启用的 .schema.yaml 方案")
                 else append("已安装「$title」，正在应用，稍等就能在键盘上用")
                 if (install.parseFailures.isNotEmpty()) append("\n" + install.parseFailures.joinToString("\n"))
+                if (install.notes.isNotEmpty()) append("\n" + install.notes.joinToString("\n"))
                 append(RimeDependencyResolver.missingFilesNote(install.unresolvedDeps))
                 if (install.keptExistingFiles.isNotEmpty())
                     append("\n保留了已有的 " + install.keptExistingFiles.joinToString("、") + "，没有覆盖，要换请单独导入这个文件")
             })
-            install.conflicts.isNotEmpty() -> ImportResult.Content(true, installedDirect = false,
-                pendingPackageId = packageId, pendingName = title,
-                message = "「$title」里有和已装方案同名的文件，确认后再安装")
+            install.conflicts.isNotEmpty() -> {
+                val hasUserConfigConflict = install.conflicts.any {
+                    SchemaManifestManager.isImportableUserConfig(it.fileName)
+                }
+                ImportResult.Content(
+                    true,
+                    installedDirect = false,
+                    pendingPackageId = packageId,
+                    pendingName = title,
+                    message = if (hasUserConfigConflict) "「$title」会覆盖已有个人配置或同名文件，确认后再安装"
+                    else "「$title」里有和已装方案同名的文件，确认后再安装",
+                )
+            }
             else -> {
                 runCatching { SchemaManager.getMarketDir(context, packageId).deleteRecursively() }
                 ImportResult.Content(false, installedDirect = false,

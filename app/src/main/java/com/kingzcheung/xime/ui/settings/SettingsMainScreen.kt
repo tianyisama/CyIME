@@ -219,7 +219,9 @@ fun SettingsMainContent(
                     else onNavigateToRoute(entry.target)
                 }
             }
-            item {
+            // 「配置选择」只在输入法还没启用或没选中时出现在最上面；两项都好了就让出第一屏（群友 12-16：引导不该常驻）。
+            // 系统里被关掉、被换成别的输入法时，0.5 秒一次的状态刷新会让它自己回来。「按设备推荐配置」常年在「系统」组。
+            if (!entryStatus.imeEnabled || !entryStatus.imeSelected) item {
                 SettingsSection(title = stringResource(R.string.section_setup), searchKey = "配置选择", content = {
                     SettingsItem(
                         icon = Icons.TwoTone.AppSettingsAlt,
@@ -248,18 +250,6 @@ fun SettingsMainContent(
                                 as InputMethodManager
                             imm.showInputMethodPicker()
                         }
-                    )
-                    HorizontalDivider(
-                        modifier = Modifier.padding(start = 56.dp),
-                        thickness = 0.5.dp,
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-                    )
-                    SettingsItem(
-                        icon = Icons.TwoTone.Tune,
-                        title = stringResource(R.string.item_setup_guide_title), searchKey = "按设备推荐配置",
-                        subtitle = stringResource(R.string.item_setup_guide_summary),
-                        onClick = { onNavigateToRoute(SettingsRoutes.SetupGuide) },
-                        showArrow = true
                     )
                 })
             }
@@ -422,6 +412,18 @@ fun SettingsMainContent(
                         title = stringResource(R.string.item_extensions_title), searchKey = "扩展",
                         subtitle = stringResource(R.string.item_extensions_summary),
                         onClick = onNavigateToMarket,
+                        showArrow = true
+                    )
+                    HorizontalDivider(
+                        modifier = Modifier.padding(start = 56.dp),
+                        thickness = 0.5.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                    )
+                    SettingsItem(
+                        icon = Icons.TwoTone.Tune,
+                        title = stringResource(R.string.item_setup_guide_title), searchKey = "按设备推荐配置",
+                        subtitle = stringResource(R.string.item_setup_guide_summary),
+                        onClick = { onNavigateToRoute(SettingsRoutes.SetupGuide) },
                         showArrow = true
                     )
                     HorizontalDivider(

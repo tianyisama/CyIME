@@ -44,10 +44,15 @@ class RoundThreeImeTest {
         var previousAscii = false
         var previousSavedAscii = false
         lateinit var editor: EditText
+        val previousAutofill = instrumentation.suspendAutofillService()
+        // 后面要切 japanese_kana：日语默认关，不先打开就切不过去（26ui3 上方案列表里没有日语，30 秒等不到假名键）。
+        val restoreLanguages = turnJapaneseOn(context)
         try {
             // Written for a portrait phone (portrait settings, 九键末行 gap): turn a landscape tablet portrait.
             instrumentation.freezeOrientation(landscape = false)
             SettingsPreferences.setShowCandidateCancelButton(context, true)
+            // 工具栏用固定的一组（toolbar_buttons 测完还原）：不随设备上存的工具栏变，也不放「语音」（语音转文本关着时它不出现）。
+            SettingsPreferences.setToolbarButtons(context, listOf("schema", "emoji", "edit", "clipboard", "handwriting_lookup"))
             val (userDir, sharedDir) = RimeConfigHelper.initializeRimeDataAsync(context)
             engine.initialize(userDir, sharedDir)
             assertTrue(RimeConfigHelper.ensureDeployment(context))
@@ -64,7 +69,7 @@ class RoundThreeImeTest {
             shell("ime enable $ime")
             shell("ime set $ime")
             rule.setContent {
-                AndroidView(factory = { EditText(it).withoutAutofill().also { view -> editor = view; view.hint = "真实输入法回归输入框" } },
+                AndroidView(factory = { EditText(it).also { view -> editor = view; view.hint = "真实输入法回归输入框" } },
                     modifier = Modifier.fillMaxWidth().height(80.dp))
             }
             val density = context.resources.displayMetrics.density
@@ -104,13 +109,23 @@ class RoundThreeImeTest {
             assertTrue("浮动拖条必须在系统导航栏上方",
                 bottomBar.positionOnScreen.y + bottomBar.size.height <= physicalBottom - navInset + 1)
             screenshot("round3-floating-bottom")
+            // 11-10 起卡片到底后手指还得再往下顶（≥8dp）才准备变回固定，横着拖不会出恢复框；顶住等渐变走完（ready）再量。
             rule.onNodeWithTag("floating-drag-bar").performTouchInput {
-                down(center); moveBy(androidx.compose.ui.geometry.Offset(24f * density, 0f))
+                down(center); moveBy(androidx.compose.ui.geometry.Offset(0f, 24f * density))
             }
-            rule.waitUntil(3000) { rule.onAllNodesWithTag("floating-dock-preview").fetchSemanticsNodes().isNotEmpty() }
-            val dockPreview = rule.onNodeWithTag("floating-dock-preview").fetchSemanticsNode()
-            assertEquals("恢复框底边必须贴导航栏上沿", (physicalBottom - navInset).toFloat(),
-                dockPreview.positionOnScreen.y + dockPreview.size.height, 2f)
+            val dockReady = hasTestTag("floating-dock-preview") and hasStateDescription("ready")
+            rule.waitUntil(3000) { rule.onAllNodes(dockReady).fetchSemanticsNodes().isNotEmpty() }
+            val dockPreview = rule.onNode(dockReady).fetchSemanticsNode()
+            // 键盘按「输入法窗口自己」收到的底部系统区让位（ImeWindowInsets 取 navigationBars、tappableElement 里大的）。
+            // 测试应用窗口看到的不一样：12-15 模拟器平板上应用窗口 nav=64px，输入法窗口 nav=64、tappable=96（底部 48dp
+            // 是系统的可点区），所以按应用窗口算差 32px。这里改按输入法窗口自己的 insets 和窗口坐标量。
+            val imeView = (dockPreview.root as androidx.compose.ui.platform.ViewRootForTest).view
+            val imeInsets = imeView.rootWindowInsets
+            val imeNav = imeInsets.getInsets(android.view.WindowInsets.Type.navigationBars()).bottom
+            val imeTappable = imeInsets.getInsets(android.view.WindowInsets.Type.tappableElement()).bottom
+            val dockLine = imeView.rootView.height - maxOf(imeNav, imeTappable)
+            assertEquals("恢复框底边必须贴输入法窗口的系统区上沿（nav=$imeNav tappable=$imeTappable 窗口高=${imeView.rootView.height}）",
+                dockLine.toFloat(), dockPreview.boundsInWindow.bottom, 2f)
             screenshot("audit-bottom-dock-preview")
             rule.onNodeWithTag("floating-drag-bar").performTouchInput { cancel() }
 
@@ -184,7 +199,9 @@ class RoundThreeImeTest {
 
             assertTrue("本回归需先安装市场手写模型", com.kingzcheung.xime.handwriting.HandwritingEngine.hasModel(context))
             val toolbarTop = rule.onNodeWithContentDescription("手写").fetchSemanticsNode().positionOnScreen.y
-            val stableToolbarLabels = listOf("输入方案", "表情", "编辑", "剪贴板", "手写", "语音")
+            // 按钮的说明就是 ToolbarButton 的 label；原来写的「输入方案」，按钮上一直是「输入方式」（26ui5 :202 找不到）。
+            val stableToolbarLabels = listOf(com.kingzcheung.xime.keyboard.ToolbarButton.SCHEMA, com.kingzcheung.xime.keyboard.ToolbarButton.EMOJI, com.kingzcheung.xime.keyboard.ToolbarButton.EDIT, com.kingzcheung.xime.keyboard.ToolbarButton.CLIPBOARD,
+                com.kingzcheung.xime.keyboard.ToolbarButton.HANDWRITING_LOOKUP).map { it.label }
             val beforeHandwritingToolbar = stableToolbarLabels.map {
                 rule.onNodeWithContentDescription(it).fetchSemanticsNode().boundsInRoot
             }
@@ -397,7 +414,7 @@ class RoundThreeImeTest {
             rule.onNodeWithTag("keyboard-overlay").assertDoesNotExist()
 
             // 真实服务回调保存顺序，关闭重开后仍显示同一顺序。
-            rule.onNodeWithContentDescription("输入方案").performClick()
+            rule.onNodeWithContentDescription(com.kingzcheung.xime.keyboard.ToolbarButton.SCHEMA.label).performClick()
             rule.onAllNodesWithContentDescription("返回").assertCountEquals(1)
             rule.onNodeWithTag("profile-more").performClick()
             rule.onNodeWithText("组合顺序").performClick()
@@ -445,15 +462,15 @@ class RoundThreeImeTest {
             rule.onAllNodesWithContentDescription("返回").assertCountEquals(1)
             rule.onNodeWithContentDescription("关闭菜单").assertDoesNotExist()
             rule.onNodeWithContentDescription("展开菜单").assertDoesNotExist()
-            rule.onNodeWithTag("menu-item:表情").assertIsDisplayed()
+            rule.onNodeWithTag("menu-item:${com.kingzcheung.xime.keyboard.ToolbarButton.EMOJI.id}").assertIsDisplayed()
             Thread.sleep(2200) // 等高度调整Toast退场，截图完整显示两排菜单。
             screenshot("menu-compact-grid")
-            rule.onNodeWithTag("menu-item:输入方案").performClick()
+            rule.onNodeWithTag("menu-item:${com.kingzcheung.xime.keyboard.ToolbarButton.SCHEMA.id}").performClick()
             screenshot("audit-short-schema-grid")
             rule.onNodeWithContentDescription("返回").performClick()
-            rule.onNodeWithTag("menu-item:输入方案").assertIsDisplayed()
+            rule.onNodeWithTag("menu-item:${com.kingzcheung.xime.keyboard.ToolbarButton.SCHEMA.id}").assertIsDisplayed()
             rule.onNodeWithTag("menu-pages", useUnmergedTree = true).performTouchInput { swipeLeft() }
-            rule.onNodeWithTag("menu-item:设置").assertIsDisplayed()
+            rule.onNodeWithTag("menu-item:${com.kingzcheung.xime.keyboard.ToolbarButton.SETTINGS.id}").assertIsDisplayed()
             screenshot("menu-settings-page")
             rule.onNodeWithContentDescription("返回").performClick()
             rule.onNodeWithTag("keyboard-overlay").assertDoesNotExist()
@@ -490,6 +507,8 @@ class RoundThreeImeTest {
             throw failure
         } finally {
             instrumentation.unfreezeOrientation()
+            instrumentation.restoreAutofillService(previousAutofill)
+            restoreLanguages()
             if (previousSchema.isNotEmpty()) {
                 engine.switchSchema(previousSchema)
                 engine.setOption("ascii_mode", previousAscii)

@@ -123,16 +123,16 @@ class KeyboardInputPreferencesTest {
         val chinese = KeyboardInputPreferences.read(context)
         assertEquals(true, chinese.chineseGlideTyping)
         assertEquals(true, chinese.glideTyping)
-        // 12-13：中文滑行只是中文字母键盘「键上滑动」选了滑行；英文键盘照旧（英文滑行），合并键、九键不受影响，没有锁。
-        assertEquals(KeySlide.GLIDE, chinese.keySlides.chineseLetters)
-        assertEquals(KeySlide.GLIDE, chinese.keySlides.otherLetters)
-        assertEquals(KeySlide.KEY_LETTERS, chinese.keySlides.merged)
-        assertEquals(KeySlide.CORNER, chinese.keySlides.t9)
-        // 角标方式不被锁成长按；只在中文字母键盘上改长按弹出。
-        val onlyChinese = KeyboardInputPreferences(chineseGlideTyping = true)
-        assertEquals(CornerInputChoice.SWIPE, CornerInputChoice.of(CornerInputChoice.SWIPE.applyTo(onlyChinese)))
-        assertTrue(chinese.forSlideKeyboard(SlideKeyboard.CHINESE_LETTERS).cornersOnLongPress)
-        assertFalse(chinese.forSlideKeyboard(SlideKeyboard.T9).cornersOnLongPress)
+        // 中文滑行只是中文字母键盘「键上手势」开了滑行（输入角标留着，上下滑被占时临时只长按）；英文键盘照旧（英文滑行），
+        // 合并键、九键不受影响，没有锁。
+        assertEquals(setOf(KeySlide.CORNER, KeySlide.GLIDE), chinese.keySlides.chineseLetters)
+        assertEquals(setOf(KeySlide.CORNER, KeySlide.GLIDE), chinese.keySlides.otherLetters)
+        assertEquals(setOf(KeySlide.CORNER, KeySlide.KEY_LETTERS), chinese.keySlides.merged)
+        assertEquals(setOf(KeySlide.CORNER), chinese.keySlides.t9)
+        // 存着的角标方式不改；只有中文字母键盘（上下滑给了滑行）临时只长按。
+        assertEquals(CornerModes.all(CornerMode.SWIPE), chinese.cornerModes)
+        assertEquals(CornerMode.LONG_ONLY, chinese.effectiveCornerMode(SlideKeyboard.CHINESE_LETTERS))
+        assertEquals(CornerMode.SWIPE, chinese.effectiveCornerMode(SlideKeyboard.T9))
     }
 
     @Test fun `comma and period keys are both on by default and the old saved period default does not turn it off`() {
@@ -258,15 +258,16 @@ class KeyboardInputPreferencesTest {
         assertEquals(false, before.reverseDeleteSwipe)
         assertEquals(100f, before.clearSwipePercent, 0.001f)
         assertEquals(80f, before.clearSwipeDistanceDp, 0.001f)
-        assertEquals(before.reverseSymbolSwipe, before.deleteSwipeReversed)
+        assertEquals(false, before.deleteSwipeReversed)
         before.copy(reverseDeleteSwipe = true, clearSwipePercent = 70f).save(context)
         val after = KeyboardInputPreferences.read(context)
         assertEquals(true, after.reverseDeleteSwipe)
         assertEquals(56f, after.clearSwipeDistanceDp, 0.001f)
         assertEquals(before, after.copy(reverseDeleteSwipe = false, clearSwipePercent = 100f))
-        // 单独反向在「反转上下滑方向」之上再对调
+        // 12-18 起删除键只看「删除键单独反向」，和角标滑动方向无关。
         assertEquals(true, KeyboardInputPreferences(reverseDeleteSwipe = true).deleteSwipeReversed)
-        assertEquals(false, KeyboardInputPreferences(reverseSymbolSwipe = true, reverseDeleteSwipe = true).deleteSwipeReversed)
+        assertEquals(true, KeyboardInputPreferences(reverseSymbolSwipe = true, reverseDeleteSwipe = true).deleteSwipeReversed)
+        assertEquals(false, KeyboardInputPreferences(reverseSymbolSwipe = true).deleteSwipeReversed)
         assertTrue(KeyboardInputPreferences.REVERSE_DELETE_SWIPE_KEY in KeyboardInputPreferences.watchedKeys)
         assertTrue(KeyboardInputPreferences.CLEAR_SWIPE_PERCENT_KEY in KeyboardInputPreferences.watchedKeys)
     }
@@ -286,6 +287,77 @@ class KeyboardInputPreferencesTest {
         assertTrue(SlideKeyboard.entries.all { it.prefKey in values })
     }
 
+    /**
+     * 12-18 他：1.16.12、1.16.13 选过「关」的人长按要照旧弹角标。存着的「关」读进来是输入角标开 +「仅长按」：
+     * 滑动不出角标（滑出键松手按那个键）、长按弹两格；单选存法和多选存法都一样，存回去再读不变。
+     */
+    @Test fun `stored off keyboards keep their feel after upgrade`() {
+        for (sets in listOf(false, true)) {
+            listOf(CornerModes.MIGRATED_KEY, KeySlides.SETS_KEY).forEach { values.remove(it) }
+            SlideKeyboard.entries.forEach { values.remove(CornerModes.prefKey(it)); values[it.prefKey] = KeySlide.OFF.name }
+            if (sets) values[KeySlides.SETS_KEY] = true
+            val read = KeyboardInputPreferences.read(context)
+            assertEquals("$sets", KeySlides(setOf(KeySlide.CORNER), setOf(KeySlide.CORNER), setOf(KeySlide.CORNER), setOf(KeySlide.CORNER)),
+                read.keySlides)
+            assertEquals("$sets", CornerModes.all(CornerMode.LONG_ONLY), read.cornerModes)
+            for (kb in SlideKeyboard.entries) {
+                assertTrue("$sets $kb 长按弹两格", read.forSlideKeyboard(kb).cornersOnLongPress)
+                assertFalse("$sets $kb 滑动不出角标", read.forSlideKeyboard(kb).cornerSwipeActive)
+            }
+            read.save(context)
+            assertEquals("$sets", "CORNER", values[SlideKeyboard.T9.prefKey])
+            assertEquals("$sets", CornerMode.LONG_ONLY.name, values[CornerModes.prefKey(SlideKeyboard.T9)])
+            assertEquals("$sets", read, KeyboardInputPreferences.read(context))
+        }
+    }
+
+    /**
+     * 旧版本存的「长按」（symbol_input_mode=LONG_PRESS）：勾着角标、开着滑行的键盘都是「滑动＋长按」；
+     * 1.16.13 内部版把四个键盘的角标都去掉存过（多选存法、长按、一个都没勾）：也换回输入角标开 +「滑动＋长按」。
+     */
+    @Test fun `stored long press corners become swipe plus long press on every keyboard`() {
+        values["symbol_input_mode"] = SymbolInputMode.LONG_PRESS.name
+        values[KeySlides.SETS_KEY] = true
+        values[SlideKeyboard.CHINESE_LETTERS.prefKey] = "CORNER+CURSOR"
+        values[SlideKeyboard.MERGED.prefKey] = "CORNER+KEY_LETTERS"
+        values[SlideKeyboard.T9.prefKey] = "CORNER"
+        values[SlideKeyboard.OTHER_LETTERS.prefKey] = "GLIDE"
+        val read = KeyboardInputPreferences.read(context)
+        assertEquals(setOf(KeySlide.CORNER, KeySlide.CURSOR), read.keySlides.chineseLetters)
+        assertEquals(setOf(KeySlide.CORNER, KeySlide.KEY_LETTERS), read.keySlides.merged)
+        assertEquals(setOf(KeySlide.CORNER), read.keySlides.t9)
+        assertEquals(setOf(KeySlide.CORNER, KeySlide.GLIDE), read.keySlides.otherLetters)
+        assertEquals(CornerModes.all(CornerMode.SWIPE_LONG), read.cornerModes)
+        for (kb in listOf(SlideKeyboard.CHINESE_LETTERS, SlideKeyboard.MERGED, SlideKeyboard.T9)) {
+            assertFalse("$kb", read.forSlideKeyboard(kb).cornersOnLongPress)
+            assertEquals("$kb", SymbolInputMode.LONG_PRESS, read.forSlideKeyboard(kb).symbolInputMode)
+        }
+        assertEquals(CornerMode.LONG_ONLY, read.effectiveCornerMode(SlideKeyboard.OTHER_LETTERS))
+        read.save(context)
+        assertEquals("CORNER+CURSOR", values[SlideKeyboard.CHINESE_LETTERS.prefKey])
+        assertEquals(read, KeyboardInputPreferences.read(context))
+        // 1.16.13 去掉角标的存法。
+        values.remove(CornerModes.MIGRATED_KEY)
+        SlideKeyboard.entries.forEach { values.remove(CornerModes.prefKey(it)) }
+        values[SlideKeyboard.CHINESE_LETTERS.prefKey] = "CURSOR"
+        values[SlideKeyboard.MERGED.prefKey] = "KEY_LETTERS"
+        values[SlideKeyboard.T9.prefKey] = "OFF"
+        values[SlideKeyboard.OTHER_LETTERS.prefKey] = "GLIDE"
+        val stripped = KeyboardInputPreferences.read(context)
+        assertTrue(SlideKeyboard.entries.all { KeySlide.CORNER in stripped.keySlides[it] })
+        assertEquals(CornerModes.all(CornerMode.SWIPE_LONG), stripped.cornerModes)
+        // 1.16.12 的单选存法（没有 key_slide_sets）加长按：光标、笔画升级时补回角标，方式「滑动＋长按」。
+        values.remove(KeySlides.SETS_KEY)
+        values.remove(CornerModes.MIGRATED_KEY)
+        SlideKeyboard.entries.forEach { values.remove(CornerModes.prefKey(it)) }
+        values[SlideKeyboard.CHINESE_LETTERS.prefKey] = KeySlide.STROKE.name
+        values[SlideKeyboard.T9.prefKey] = KeySlide.CORNER.name
+        val single = KeyboardInputPreferences.read(context)
+        assertEquals(setOf(KeySlide.CORNER, KeySlide.STROKE), single.keySlides.chineseLetters)
+        assertEquals(setOf(KeySlide.CORNER), single.keySlides.t9)
+        assertEquals(CornerMode.SWIPE_LONG, single.cornerModes.chineseLetters)
+    }
+
     /** 12-14 查重复：键上滑动只存 key_slide_* 一份，旧开关 save() 只删不写；旧备份里的旧开关读一次就并进来。 */
     @Test fun `key slides are stored once and old switches are folded in then removed`() {
         values["glide_typing_v2"] = true
@@ -295,16 +367,16 @@ class KeyboardInputPreferencesTest {
         assertEquals(true, upgraded.glideTyping)
         upgraded.save(context)
         assertTrue(KeyboardInputPreferences.LEGACY_SLIDE_KEYS.none { it in values })
-        assertEquals(KeySlide.GLIDE.name, values[SlideKeyboard.OTHER_LETTERS.prefKey])
+        assertEquals("CORNER+GLIDE", values[SlideKeyboard.OTHER_LETTERS.prefKey])
         assertEquals(upgraded.keySlides, KeyboardInputPreferences.read(context).keySlides)
         // 「移动光标」记在 key_slide_*，cursor_gesture_mode 只存长按空格那一层
         val cursor = upgraded.toggleKeySlide(SlideKeyboard.OTHER_LETTERS, KeySlide.CURSOR, true)
         cursor.save(context)
         assertTrue(values["cursor_gesture_mode"] != CursorGestureMode.KEYBOARD.name)
-        assertEquals(KeySlide.CURSOR, KeyboardInputPreferences.read(context).keySlides[SlideKeyboard.OTHER_LETTERS])
-        // 恢复一份旧备份：只带旧开关，按旧开关算
+        assertEquals(setOf(KeySlide.CORNER, KeySlide.CURSOR), KeyboardInputPreferences.read(context).keySlides[SlideKeyboard.OTHER_LETTERS])
+        // 恢复一份旧备份：只带旧开关，按旧开关算（滑行和光标冲突，光标关掉；输入角标留着）
         values["glide_typing_v2"] = true
-        assertEquals(KeySlide.GLIDE, KeyboardInputPreferences.read(context).keySlides[SlideKeyboard.OTHER_LETTERS])
+        assertEquals(setOf(KeySlide.CORNER, KeySlide.GLIDE), KeyboardInputPreferences.read(context).keySlides[SlideKeyboard.OTHER_LETTERS])
     }
 
     private val context = mock<Context>()
@@ -460,9 +532,10 @@ class KeyboardInputPreferencesTest {
         val hold = KeyboardInputPreferences(symbolInputMode = SymbolInputMode.LONG_PRESS,
             spaceHold = SpaceHoldAction.VOICE_TOGGLE, cursorGesture = CursorGestureMode.KEYBOARD, showPressBubble = true)
         hold.save(context)
-        // 键盘面板滑动光标（cursorGesture=KEYBOARD）= 四类键盘的键上滑动都选「移动光标」（12-13），存了读回就是那样。
+        // 键盘面板滑动光标（cursorGesture=KEYBOARD）= 四类键盘都加上「移动光标」，输入角标留着；存了读回就是那样。
         val back = KeyboardInputPreferences.read(context)
-        assertTrue(SlideKeyboard.entries.all { back.keySlides[it] == KeySlide.CURSOR })
+        assertTrue(SlideKeyboard.entries.all { back.keySlides[it] == setOf(KeySlide.CORNER, KeySlide.CURSOR) })
+        assertEquals(SymbolInputMode.LONG_PRESS, back.symbolInputMode)
         assertEquals(hold.copy(keySlides = back.keySlides, fourteenLetterSwipe = false), back)
         hold.copy(symbolInputMode = SymbolInputMode.SWIPE_UP).save(context)
         assertEquals(SymbolInputMode.SWIPE_UP, KeyboardInputPreferences.read(context).symbolInputMode)

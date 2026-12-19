@@ -101,6 +101,98 @@ int main() {
   for (const char* s : {"xld", "xnld", "zgld", "xiaxld"}) ExpectPinyin(s);
   // 太短、带分隔或大写：不管。
   for (const char* s : {"ld", "a", "xiao'ld", "xiaoLD", "xiao;ld"}) ExpectPinyin(s);
+
+  // 12-17 多字直接辅助与词尾词辅测试（FindShapePlans）：
+  {
+    auto spelling = [&](const std::string& in) {
+      return [&, in](size_t pos, size_t len) { return syllables.count(in.substr(pos, len)) != 0; };
+    };
+    auto starts = [&](const std::string& code) {
+      for (const auto& s : syllables)
+        if (s.compare(0, code.size(), code) == 0) return true;
+      return false;
+    };
+    // 小 xiao/ld、好 hao/nz、鹤 he/dn、时 shi/oc、间 jian/mr。
+    auto aux_fits_for = [&](const std::string& in) {
+      return [&, in](size_t pos, size_t len, const std::string& code) {
+        const std::string syl = in.substr(pos, len);
+        if (syl == "xiao") return code == "l" || code == "ld";
+        if (syl == "hao") return code == "n" || code == "nz";
+        if (syl == "he") return code == "d" || code == "dn";
+        if (syl == "shi") return code == "o" || code == "oc";
+        if (syl == "jian") return code == "m" || code == "mr";
+        return false;
+      };
+    };
+    auto has_plan = [](const std::vector<cyime::full_pinyin_aux::ShapePlan>& plans,
+                       const std::string& trimmed,
+                       const std::vector<std::pair<size_t, std::string>>& rules,
+                       bool phrase_tail) {
+      for (const auto& p : plans) {
+        if (p.trimmed != trimmed || p.is_phrase_tail_aux != phrase_tail || p.rules.size() != rules.size()) continue;
+        bool ok = true;
+        for (size_t i = 0; i < rules.size(); ++i) {
+          if (p.rules[i].trimmed_offset != rules[i].first || p.rules[i].code != rules[i].second) {
+            ok = false;
+            break;
+          }
+        }
+        if (ok) return true;
+      }
+      return false;
+    };
+
+    // 1. 多字逐字 2 码辅助：xiaoldhaonz -> xiao(ld) + hao(nz)
+    {
+      const std::string in = "xiaoldhaonz";
+      const auto plans = cyime::full_pinyin_aux::FindShapePlans(in, spelling(in), starts, aux_fits_for(in));
+      if (!has_plan(plans, "xiaohao", {{4, "ld"}, {7, "nz"}}, false)) {
+        std::printf("FAIL xiaoldhaonz: missing 2-char aux plan\n");
+        ++failures;
+      }
+    }
+    // 2. 句首 2 码辅助继续打次字：xiaoldhao -> xiao(ld) + hao
+    {
+      const std::string in = "xiaoldhao";
+      const auto plans = cyime::full_pinyin_aux::FindShapePlans(in, spelling(in), starts, aux_fits_for(in));
+      if (!has_plan(plans, "xiaohao", {{4, "ld"}}, false)) {
+        std::printf("FAIL xiaoldhao: missing mid-word aux plan\n");
+        ++failures;
+      }
+    }
+    // 3. 句中 2 码辅助继续打尾字：nihaonzma -> ni + hao(nz) + ma
+    {
+      const std::string in = "nihaonzma";
+      const auto plans = cyime::full_pinyin_aux::FindShapePlans(in, spelling(in), starts, aux_fits_for(in));
+      if (!has_plan(plans, "nihaoma", {{5, "nz"}}, false)) {
+        std::printf("FAIL nihaonzma: missing mid-sentence aux plan\n");
+        ++failures;
+      }
+    }
+    // 4. 全拼词尾词辅：xiaoheld -> xiao(l)+he(d)，shijianom -> shi(o)+jian(m)
+    {
+      const std::string in1 = "xiaoheld";
+      const auto p1 = cyime::full_pinyin_aux::FindShapePlans(in1, spelling(in1), starts, aux_fits_for(in1));
+      if (!has_plan(p1, "xiaohe", {{4, "l"}, {6, "d"}}, true)) {
+        std::printf("FAIL xiaoheld: missing full-pinyin phrase-tail aux plan\n");
+        ++failures;
+      }
+      const std::string in2 = "shijianom";
+      const auto p2 = cyime::full_pinyin_aux::FindShapePlans(in2, spelling(in2), starts, aux_fits_for(in2));
+      if (!has_plan(p2, "shijian", {{3, "o"}, {7, "m"}}, true)) {
+        std::printf("FAIL shijianom: missing full-pinyin phrase-tail aux plan\n");
+        ++failures;
+      }
+    }
+    // 5. 普通全拼与打字中音节前缀绝不误触发。
+    for (const std::string in : {"nihao", "xiaohao", "xiaozh", "zhongguo", "shijian"}) {
+      const auto plans = cyime::full_pinyin_aux::FindShapePlans(in, spelling(in), starts, aux_fits_for(in));
+      if (!plans.empty()) {
+        std::printf("FAIL %s: ordinary full pinyin must return 0 shape plans\n", in.c_str());
+        ++failures;
+      }
+    }
+  }
   if (failures == 0) std::printf("OK full_pinyin_aux\n");
   return failures == 0 ? 0 : 1;
 }

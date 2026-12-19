@@ -33,17 +33,17 @@ class CaptionInferenceClient(context: Context) {
     @Volatile private var listener: Listener? = null
 
     private val connection = object : ServiceConnection {
-        override fun onServiceConnected(name: ComponentName, binder: IBinder) {
+        override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
             service = ICaptionService.Stub.asInterface(binder)
             latch.countDown()
             FileLogger.i(TAG, "connected")
         }
-        override fun onServiceDisconnected(name: ComponentName) {
+        override fun onServiceDisconnected(name: ComponentName?) {
             service = null
             FileLogger.w(TAG, "disconnected")
             listener?.onLost()
         }
-        override fun onBindingDied(name: ComponentName) {
+        override fun onBindingDied(name: ComponentName?) {
             service = null
             latch.countDown()
             listener?.onLost()

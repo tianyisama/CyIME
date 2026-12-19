@@ -27,6 +27,9 @@ internal class AuxCodeSession {
 
     fun conditions(): List<Condition> = conditions.toList()
 
+    /** 只有键上划下 / 笔画行点下的笔画（横竖撇点折），没开着补码：辅助码开关都关着时也要留到上屏。 */
+    fun strokesOnly(): Boolean = openOffset == null && conditions.all { c -> c.codes.all { it in "HSPNZ" } }
+
     fun reset() { conditions.clear(); snapshot = ""; openOffset = null; autoClosedOffset = null }
 
     /** 输入变了：去掉够不着或前面改过的条件。返回有没有变化。 */

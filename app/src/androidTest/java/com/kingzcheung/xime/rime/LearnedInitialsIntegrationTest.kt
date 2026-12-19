@@ -57,6 +57,65 @@ class LearnedInitialsIntegrationTest {
         }
     }
 
+    @Test fun repeatedExplicitPicksBelongOnlyToTheTypedInitials() = runBlocking {
+        org.junit.Assume.assumeTrue(InstrumentationRegistry.getArguments().getString("disposableIme") == "true")
+        val app = InstrumentationRegistry.getInstrumentation().targetContext
+        val engine = RimeEngine.getInstance()
+        assertTrue(RimeConfigHelper.prepareEngine(app))
+        assertTrue(engine.ensureSession())
+        val schema = engine.getCurrentSchema()
+        val ascii = engine.isAsciiMode()
+        assertTrue(engine.switchSchema("rime_ice"))
+        engine.setOption("ascii_mode", false)
+        val backup = File(app.cacheDir, "before-initial-picks.txt")
+        val saved = File(app.cacheDir, "after-initial-picks.txt")
+        assertTrue(engine.exportUserDict(backup.absolutePath))
+        fun menu(keys: String): List<String> {
+            engine.clearQueuedComposition()
+            for (c in keys) engine.processQueuedLetterKeyAndGetResult(c.code, 0, "")
+            return engine.getAllCandidates(256).map { it.text }
+        }
+        fun pick(keys: String, text: String, explicit: Boolean = true) {
+            val index = menu(keys).indexOf(text)
+            assertTrue("$keys missing $text", index >= 0)
+            val result = engine.selectCandidateAtRevision(index, engine.currentCandidateRevision(),
+                global = true, explicitChoice = explicit)
+            assertEquals(text, result?.committedText)
+        }
+        try {
+            val original = menu("zsh").first()
+            val preferred = if (original == "早上好") "真是" else "早上好"
+            repeat(3) { pick("zsh", preferred, explicit = false) }
+            assertNotEquals(preferred, menu("zsh").first())
+            repeat(3) { pick("zsh", preferred) }
+            assertEquals(preferred, menu("zsh").first())
+            engine.clearQueuedComposition()
+            assertTrue(engine.exportUserDict(saved.absolutePath))
+            repeat(6) { pick("zhishi", "只是") }
+            repeat(3) { pick("zheshiwode", "这是我的") }
+            assertEquals(preferred, menu("zsh").first())
+            engine.setIncognito(true)
+            repeat(4) { pick("zsh", original) }
+            engine.setIncognito(false)
+            assertEquals(preferred, menu("zsh").first())
+            pick("zsh", original)
+            assertEquals(preferred, menu("zsh").first())
+            repeat(2) { pick("zsh", original) }
+            assertEquals(original, menu("zsh").first())
+            engine.clearQueuedComposition()
+            assertTrue(engine.restoreUserDict(saved.absolutePath) >= 0)
+            assertEquals(preferred, menu("zsh").first())
+            repeat(3) { pick("wsh", "晚上好") }
+            assertEquals("晚上好", menu("wsh").first())
+        } finally {
+            engine.clearQueuedComposition()
+            engine.setIncognito(false)
+            assertTrue(engine.restoreUserDict(backup.absolutePath) >= 0)
+            if (schema.isNotEmpty()) engine.switchSchema(schema)
+            engine.setOption("ascii_mode", ascii)
+        }
+    }
+
     @Test fun learnedWordsAreFoundAcrossAmbiguousInitialsAndStayAheadOfAutomaticMixedInput() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         assertTrue(RimeConfigHelper.prepareEngine(context))

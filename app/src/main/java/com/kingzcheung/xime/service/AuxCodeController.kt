@@ -179,6 +179,14 @@ internal class AuxCodeController(private val service: XimeInputMethodService) {
          * - 已选字母形码表（小鹤/自然码）且当前布局支持敲字母/合并字母（26 键、14 键、自建合并键）时走键面形码，不弹小键盘；
          * - 仅在开启「笔画与声调辅助」且（未选形码表，或当前为九键无法敲字母形码）时弹小键盘。
          */
+        /**
+         * 辅助码开关都关着时，进键前要不要清掉会话。键上划的笔画（只开了「键上滑动：笔画」）要一笔一笔累加到上屏，
+         * 不能每个键都清（12-18 他：划一笔能筛，再划就「停了没反应」，每笔都只剩最后一笔）。
+         */
+        internal fun dropsWhenAuxOff(session: AuxCodeSession, open: Boolean, padOpen: Boolean,
+                                     strokeFilterAvailable: Boolean): Boolean =
+            open || padOpen || (!session.isEmpty && !(strokeFilterAvailable && session.strokesOnly()))
+
         internal fun shouldUsePad(
             hardware: Boolean,
             strokeToneEnabled: Boolean,
@@ -534,7 +542,7 @@ internal class AuxCodeController(private val service: XimeInputMethodService) {
 
     fun prepareDirect(refresh: Boolean = false) {
         val state = service.uiState.value
-        if (!available() && (!session.isEmpty || open || padOpen)) reset()
+        if (!available() && dropsWhenAuxOff(session, open, padOpen, strokeFilterAvailable())) reset()
         val schema = if (state.isAsciiMode) "" else state.currentSchemaId
         // 换方案、换键盘、中英切换：上一个键盘的辅助码不带过来（N1：26 键的「辅 一」跟到 14 键、小鹤）。
         if (directSchema != null && schema != directSchema) reset()

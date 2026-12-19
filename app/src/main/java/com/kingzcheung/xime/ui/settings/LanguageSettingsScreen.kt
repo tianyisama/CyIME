@@ -41,7 +41,7 @@ import kotlinx.coroutines.withContext
 @Composable
 fun LanguageSettingsContent(onOpenSchemaResources: () -> Unit = {}, onOpenDoublePinyin: () -> Unit = {},
     onOpenAuxCode: () -> Unit = {},
-    onOpenChineseInput: () -> Unit = {}, onOpenEnglishInput: () -> Unit = {}, onImportSchema: () -> Unit = {},
+    onOpenChineseInput: () -> Unit = {}, onOpenEnglishInput: () -> Unit = {}, onOpenJapaneseInput: () -> Unit = {}, onImportSchema: () -> Unit = {},
     onBack: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -244,6 +244,11 @@ fun LanguageSettingsContent(onOpenSchemaResources: () -> Unit = {}, onOpenDouble
                         onClick = onOpenChineseInput, showArrow = true)
                     SettingsItem(Icons.TwoTone.Abc, "英文输入", "自动切英文、自动加空格、邮箱后缀",
                         onClick = onOpenEnglishInput, showArrow = true)
+                    if (InputLanguage.JAPANESE in languages) {
+                        HorizontalDivider()
+                        SettingsItem(Icons.TwoTone.Translate, "日语输入", "假名直出、长音键、手写笔顺容错、查词读音",
+                            onClick = onOpenJapaneseInput, showArrow = true)
+                    }
                 }
             }
             // 语言键切换方式放在输入设置后面收尾，不再夹在方案和输入设置中间。

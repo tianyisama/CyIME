@@ -68,7 +68,9 @@ import androidx.compose.ui.platform.LocalContext
 import com.kingzcheung.xime.settings.SettingsPreferences
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.layout.positionInWindow
+import com.kingzcheung.xime.ui.theme.liveWindowPosition
 import androidx.compose.ui.layout.positionOnScreen
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
@@ -255,10 +257,13 @@ internal fun FloatingKeyboardContainer(
             val left = leftDp.dp
             val right = rightDp.dp
             // 让开的那条只铺键盘底色；分体挖着中缝时这层底色也挖掉中缝，不然中缝被它填上。
-            var origin by remember { mutableStateOf(Offset.Zero) }
+            val safeLoc = remember { IntArray(2) }
+            var rootOrigin by remember { mutableStateOf(Offset.Zero) }
             if (left > 0.dp || right > 0.dp) Box(Modifier.fillMaxSize()
-                .onGloballyPositioned { origin = it.positionInWindow() }
-                .clipSplitGapColumn(splitGap?.takeIf { it.cutsKeyboard }?.gapX(), splitGap) { origin }
+                .onGloballyPositioned { rootOrigin = it.positionInRoot() }
+                .clipSplitGapColumn(splitGap?.takeIf { it.cutsKeyboard }?.gapX(), splitGap) {
+                    hostView.liveWindowPosition(rootOrigin, safeLoc)
+                }
                 .keyboardPanelBackground(backgroundColor))
             Box(Modifier.fillMaxSize().absolutePadding(left = left, right = right)) { content() }
         }

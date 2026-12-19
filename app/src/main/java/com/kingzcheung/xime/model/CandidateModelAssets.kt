@@ -72,6 +72,17 @@ internal object CandidateModelAssets {
         }
     }
 
+    fun hasPendingInstall(context: Context, models: List<ModelInfo> = catalog()): Boolean {
+        val runtime = File(context.filesDir, "rime")
+        for (model in models) {
+            if (SettingsPreferences.getPrefsPublic(context).getBoolean(disabledKey(model.id), false)) continue
+            val source = ModelStorage.getModelDir(context, model.id)
+            val version = model.versions.firstOrNull { hasDownloadedModelFiles(source, it) } ?: continue
+            if (!hasDownloadedModelFiles(runtime, version)) return true
+        }
+        return false
+    }
+
     fun installAvailable(context: Context, models: List<ModelInfo> = catalog()) {
         for (model in models) {
             if (SettingsPreferences.getPrefsPublic(context).getBoolean(disabledKey(model.id), false)) continue

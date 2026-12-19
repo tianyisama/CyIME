@@ -1,5 +1,6 @@
 package com.kingzcheung.xime.keyboard
 
+import androidx.compose.material.icons.outlined.Gesture
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Test
@@ -7,7 +8,8 @@ import org.junit.Test
 /**
  * 工具栏/菜单里能同时出现的两个按钮，图标不能一样（用户 12-14「滑行输入和手写的图标完全一样」：
  * 两个都用了 Material 的 Gesture 波浪线，看图标分不出是哪个功能）。
- * 规矩：手写一律用笔（Material Draw），滑行一律用 [GlideTypingIcon]。新加按钮撞了图标，这里会失败。
+ * 规矩：手写一律用笔（Material Draw），滑行保留原来的 Gesture 波浪线（他 12-18：滑行原来那张好看，只要手写和它分开，
+ * 不要 12-14 换上的划过三个键的轨迹图）。新加按钮撞了图标，这里会失败。
  */
 class ToolbarIconDistinctTest {
     /**
@@ -20,8 +22,7 @@ class ToolbarIconDistinctTest {
 
     @Test fun handwritingAndGlideLookDifferent() {
         assertNotEquals(ToolbarButton.HANDWRITING_LOOKUP.icon.name, ToolbarButton.GLIDE.icon.name)
-        assertEquals("GlideTyping", ToolbarButton.GLIDE.icon.name)
-        assertEquals(GlideTypingIcon, ToolbarButton.GLIDE.icon)
+        assertEquals(androidx.compose.material.icons.Icons.Outlined.Gesture.name, ToolbarButton.GLIDE.icon.name)
     }
 
     @Test fun noTwoButtonsShareAnIconUnlessListed() {

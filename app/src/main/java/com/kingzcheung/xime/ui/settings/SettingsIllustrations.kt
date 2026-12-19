@@ -1,5 +1,6 @@
 package com.kingzcheung.xime.ui.settings
 
+import com.kingzcheung.xime.ui.keyboard.planKeyGestures
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -182,20 +183,6 @@ internal fun SettingsKeyFace(
             fontSize = cornerSize * 0.9f, color = primary, fontWeight = FontWeight.Medium)
         if (!finals.isNullOrEmpty()) Text(finals, Modifier.align(Alignment.BottomEnd).padding(end = 4.dp, bottom = 2.dp),
             fontSize = cornerSize * 0.9f, color = primary)
-    }
-}
-
-/** 选择卡片里的迷你按键：[SettingsKeyFace] 的 44×50 一格。 */
-@Composable
-private fun MiniKey(main: String, top: String?, bottom: String?, highlight: Color? = null) =
-    SettingsKeyFace(main, top, bottom, Modifier.size(width = 44.dp, height = 50.dp), highlight = highlight)
-
-@Composable
-private fun GestureLine(gesture: String, symbol: String) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(gesture, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
-        Text("→", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
-        Text(symbol, fontSize = 14.sp, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold, maxLines = 1)
     }
 }
 
@@ -427,47 +414,6 @@ private fun LegendChip(lead: String, words: String, highlight: Boolean = false) 
 @Composable
 private fun LegendNote(text: String) {
     Text(text, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f), maxLines = 1)
-}
-
-/**
- * 角标输入方式三选一：键上的两个角标各用什么手势输入，长按做什么。
- * 随「反转上下滑方向」和「上方／下方角标提示」变化（用户 11-08）：关掉的角标键上不画，对应那一行也不列；
- * 角标提示只管显示，手势照样能输入，这句写在卡片下面的说明里。长按输入卡不再列「→ 无」那一行。
- */
-@Composable
-internal fun CornerInputIllustration(
-    choice: com.kingzcheung.xime.ui.keyboard.CornerInputChoice,
-    reversed: Boolean,
-    upHint: Boolean = true,
-    downHint: Boolean = true,
-    /** 画哪个键、它的上下两个角标：自定义按键页里传这一套里真实的符号，和上面的键盘图对得上。 */
-    sample: Triple<String, String, String> = Triple("a", "@", "1"),
-) {
-    val (key, upperSymbol, lowerSymbol) = sample
-    val down = "↓下滑"
-    val up = "↑上滑"
-    val top = if (reversed) up else down
-    val bottom = if (reversed) down else up
-    MiniKey(key, upperSymbol.takeIf { upHint }, lowerSymbol.takeIf { downHint })
-    Spacer(Modifier.height(6.dp))
-    Column(verticalArrangement = Arrangement.spacedBy(2.dp), horizontalAlignment = Alignment.Start) {
-        when (choice) {
-            com.kingzcheung.xime.ui.keyboard.CornerInputChoice.SWIPE -> {
-                if (upHint) GestureLine(top, upperSymbol)
-                if (downHint) GestureLine(bottom, lowerSymbol)
-                GestureLine("长按", "无")
-            }
-            com.kingzcheung.xime.ui.keyboard.CornerInputChoice.SWIPE_BUBBLE -> {
-                if (upHint) GestureLine(top, upperSymbol)
-                if (downHint) GestureLine(bottom, lowerSymbol)
-                GestureLine("长按", "A á")
-            }
-            com.kingzcheung.xime.ui.keyboard.CornerInputChoice.LONG_PRESS -> {
-                if (upHint) GestureLine("长按", upperSymbol)
-                if (downHint) GestureLine(bottom, lowerSymbol)
-            }
-        }
-    }
 }
 
 /** 长按空格三选一：移动光标、连续空格、按住说话。 */

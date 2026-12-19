@@ -44,6 +44,11 @@ internal object BackupRestoreTransaction {
         limits: RestoreLimits = RestoreLimits(), freeSpace: () -> Long = { filesDir.usableSpace }): Result<Unit> =
         begin(filesDir, preferences, bytes, limits, freeSpace).map { it.discard() }
 
+    private val DISCARD_OUTPUT = object : java.io.OutputStream() {
+        override fun write(b: Int) {}
+        override fun write(b: ByteArray, off: Int, len: Int) {}
+    }
+
     /** 读一条，最多 [limit] 字节；超了直接失败，不先整条读进内存。 */
     private fun java.io.InputStream.copyBounded(out: java.io.OutputStream, limit: Long, what: String, total: LongArray, totalLimit: Long): Long {
         val chunk = ByteArray(64 * 1024)
@@ -158,6 +163,9 @@ internal object BackupRestoreTransaction {
                                 }
                                 changes += destination to staged
                             }
+                        } else {
+                            // 跳过不直接落盘的元数据条目（如剪贴板/打字统计）也要计入总解压字节上限，防止超限绕过。
+                            input.copyBounded(DISCARD_OUTPUT, limits.maxEntryBytes, name, unpacked, limits.maxTotalBytes)
                         }
                     }
                     count++

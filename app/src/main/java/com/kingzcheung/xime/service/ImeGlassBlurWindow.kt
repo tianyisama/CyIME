@@ -337,18 +337,25 @@ internal class ImeGlassBlurWindow(
         val maxCorner = minOf(bounds.width(), bounds.height()) / 2f
         val corner = cornerRadiusPx.coerceAtMost(maxCorner)
         val clampedRadii = cornerRadiiPx?.let { src -> FloatArray(8) { i -> src[i].coerceAtMost(maxCorner) } }
-        val cornerChanged = appliedCornerRadius != corner || !appliedCornerRadii.contentEquals(clampedRadii)
+        val useSamsung = !blurAvailable && SamsungWindowBlur.usableFor(context)
+        val effectiveCorner = if (useSamsung) corner else aospBlurCornerRadius(corner, clampedRadii)
+        val effectiveRadii = if (useSamsung) clampedRadii else null
+        val cornerChanged = appliedCornerRadius != effectiveCorner || !appliedCornerRadii.contentEquals(effectiveRadii)
         if (cornerChanged) {
-            if (clampedRadii != null) {
-                background?.cornerRadii = clampedRadii
+            if (effectiveRadii != null) {
+                background?.cornerRadii = effectiveRadii
             } else {
-                background?.cornerRadius = corner
+                // Standard Android Window.setBackgroundBlurRadius reads Outline.getRadius() from
+                // DecorView's background drawable. GradientDrawable.cornerRadii puts Outline into
+                // MODE_PATH (getRadius() == -1), causing DecorView to drop blur corners to 0 (sharp
+                // rectangle). Assigning uniform cornerRadius clears mRadiusArray and keeps MODE_ROUND_RECT.
+                background?.cornerRadius = effectiveCorner
             }
             window.decorView.invalidateOutline()
-            appliedCornerRadius = corner
-            appliedCornerRadii = clampedRadii
+            window.decorView.invalidate()
+            appliedCornerRadius = effectiveCorner
+            appliedCornerRadii = effectiveRadii
         }
-        val useSamsung = !blurAvailable && SamsungWindowBlur.usableFor(context)
         if (appliedBlurRadius != blurRadiusPx || appliedSamsungBlur != useSamsung ||
             (useSamsung && cornerChanged)) {
             // DecorView itself listens for cross-window blur availability changes and switches
@@ -400,3 +407,60 @@ internal class ImeGlassBlurWindow(
 /** How far the measuring view moved inside the IME window since the region was measured. */
 internal fun blurAnchorShift(measuredAt: IntOffset?, now: IntOffset?): IntOffset =
     if (measuredAt == null || now == null) IntOffset.Zero else now - measuredAt
+
+/**
+ * Uniform corner radius for Android's standard `Window.setBackgroundBlurRadius`, which only reads
+ * `Outline.MODE_ROUND_RECT` (`GradientDrawable.cornerRadius`). Using the maximum requested corner
+ * radius ensures blur never leaks past any rounded keyboard corner as a sharp rectangle (#1053).
+ */
+internal fun aospBlurCornerRadius(cornerRadiusPx: Float, cornerRadiiPx: FloatArray?): Float {
+    if (cornerRadiiPx == null || cornerRadiiPx.size < 8) {
+        return cornerRadiusPx.takeIf { it.isFinite() }?.coerceAtLeast(0f) ?: 0f
+    }
+    var maxRadius = 0f
+    for (i in 0 until 8) {
+        val v = cornerRadiiPx[i]
+        if (v.isFinite() && v > maxRadius) maxRadius = v
+    }
+    return maxRadius
+}
+
+/**
+ * When a fixed keyboard has square bottom corners and sits flush above an equal-width navigation
+ * strip, merging both into one blur rect removes the separate bottom blur layer and boundary seam.
+ */
+internal fun mergeFlushNavigationBlur(
+    card: Rect,
+    cardOrigin: IntOffset?,
+    nav: Rect?,
+    navOrigin: IntOffset?,
+): Rect? {
+    if (nav == null || nav.isEmpty || card.isEmpty) return null
+    val merged = mergeFlushNavigationBlur(
+        androidx.compose.ui.unit.IntRect(card.left, card.top, card.right, card.bottom),
+        cardOrigin,
+        androidx.compose.ui.unit.IntRect(nav.left, nav.top, nav.right, nav.bottom),
+        navOrigin,
+    ) ?: return null
+    return Rect(merged.left, merged.top, merged.right, merged.bottom)
+}
+
+internal fun mergeFlushNavigationBlur(
+    card: androidx.compose.ui.unit.IntRect,
+    cardOrigin: IntOffset?,
+    nav: androidx.compose.ui.unit.IntRect?,
+    navOrigin: IntOffset?,
+): androidx.compose.ui.unit.IntRect? {
+    if (nav == null || nav.isEmpty || card.isEmpty) return null
+    val shift = blurAnchorShift(navOrigin, cardOrigin)
+    val navLeft = nav.left + shift.x
+    val navTop = nav.top + shift.y
+    val navRight = nav.right + shift.x
+    val navBottom = nav.bottom + shift.y
+    if (kotlin.math.abs(navLeft - card.left) > 2 ||
+        kotlin.math.abs(navRight - card.right) > 2 ||
+        kotlin.math.abs(navTop - card.bottom) > 2 ||
+        navBottom <= card.bottom
+    ) return null
+    return androidx.compose.ui.unit.IntRect(card.left, card.top, card.right, navBottom)
+}

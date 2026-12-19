@@ -33,6 +33,9 @@ class LandscapeImeWorkflowTest {
         val previousIme = Settings.Secure.getString(context.contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD)
         val engine = RimeEngine.getInstance()
         lateinit var editor: EditText
+        val previousAutofill = instrumentation.suspendAutofillService()
+        // 后面要切 japanese（26 键日语）：日语默认关，不先打开就切不过去，只会留在中文 26 键上。
+        val restoreLanguages = turnJapaneseOn(context)
         try {
             instrumentation.freezeOrientation(landscape = true)
             val (user, shared) = RimeConfigHelper.initializeRimeDataAsync(context)
@@ -62,7 +65,7 @@ class LandscapeImeWorkflowTest {
             assertEquals(landscapeFloor, SettingsPreferences.getKeyboardHeightDp(context, true))
             shell("ime enable ${context.packageName}/com.kingzcheung.xime.service.XimeInputMethodService")
             shell("ime set ${context.packageName}/com.kingzcheung.xime.service.XimeInputMethodService")
-            rule.setContent { AndroidView(factory = { EditText(it).withoutAutofill().also { editor = it; it.hint = "横屏悬浮输入回归" } }, modifier = Modifier.fillMaxWidth().height(60.dp)) }
+            rule.setContent { AndroidView(factory = { EditText(it).also { editor = it; it.hint = "横屏悬浮输入回归" } }, modifier = Modifier.fillMaxWidth().height(60.dp)) }
             val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
             rule.runOnUiThread { editor.requestFocus(); imm.restartInput(editor); imm.showSoftInput(editor, InputMethodManager.SHOW_IMPLICIT) }
             rule.waitUntil(30000) { rule.onAllNodesWithTag("floating-drag-bar").fetchSemanticsNodes().isNotEmpty() }
@@ -75,26 +78,49 @@ class LandscapeImeWorkflowTest {
             screenshot("landscape-t9")
             rule.onNodeWithTag("toolbar-leading").performClick()
             rule.waitForIdle()
-            if (rule.onAllNodesWithTag("menu-item:键盘调节").fetchSemanticsNodes().isEmpty()) {
-                rule.onNodeWithTag("menu-pages", useUnmergedTree = true).performTouchInput { swipeLeft() }
+            // 菜单格子按入口 id 标记（menu-item:float），不按显示的字；不在这一页就往后翻。
+            val resizeItem = "menu-item:${com.kingzcheung.xime.keyboard.ToolbarButton.FLOAT.id}"
+            repeat(3) {
+                if (rule.onAllNodesWithTag(resizeItem).fetchSemanticsNodes().isEmpty()) {
+                    rule.onNodeWithTag("menu-pages", useUnmergedTree = true).performTouchInput { swipeLeft() }
+                    rule.waitForIdle()
+                }
             }
-            rule.onNodeWithTag("menu-item:键盘调节").performClick()
+            rule.onNodeWithTag(resizeItem).performClick()
             rule.onNodeWithTag("keyboard-opacity-slider").assertIsDisplayed()
             val before = rule.onNodeWithContentDescription("确认").fetchSemanticsNode().positionOnScreen
-            rule.onNodeWithTag("floating-drag-bar").performTouchInput { down(center); moveBy(Offset(-65f, -30f) * density); up() }
+            // 调节面板开着时没有底部拖动条（FloatingKeyboardContainer：previewRect 不为空就不画 DragBar），
+            // 移动悬浮键盘是拖调节框的内部（它的说明就是「拖动内部移动悬浮键盘」）。
+            // 调节框铺满整个输入法窗口，框的正中不一定在卡片上；按在卡片外不算移动（KeyboardResizeOverlay「框外不是移动区域」），
+            // 卡片正中又是调节面板。按在卡片左侧、躲开边角热区（36dp）的地方。
+            // 用系统的 input swipe 拖（屏幕坐标），和 12-15 模拟器上的手动试验同一种注入：那次卡片和「确认」一起移了约 86px，
+            // 拖动条对照组约 88px；同样的位置用 Compose 的 performTouchInput 分步拖，卡片 701→701 一点不动（26ui4b）。
+            // positionOnScreen 是每次读都现算的属性（SemanticsNode 的 getter），留着节点拖完再读，读到的是拖完的位置。
+            // 26ui6 就是这样：按在 1054 = 拖前 958 + 96，断言里「拖前」却读成拖完的 844，把移了 114px 报成没动。所以先把数取出来。
+            val cardNode = rule.onNodeWithTag("floating-keyboard-card", useUnmergedTree = true).fetchSemanticsNode()
+            val cardBefore = cardNode.positionOnScreen
+            val grabX = (cardBefore.x + 48f * density).toInt()
+            val grabY = (cardBefore.y + cardNode.size.height / 2f).toInt()
+            shell("input swipe $grabX $grabY ${grabX - (65f * density).toInt()} ${grabY - (30f * density).toInt()} 600")
+            rule.waitForIdle()
             val after = rule.onNodeWithContentDescription("确认").fetchSemanticsNode().positionOnScreen
-            assertTrue("调节面板必须随键盘左右移动", kotlin.math.abs(after.x - before.x) > 10 * density)
+            val cardAfter = rule.onNodeWithTag("floating-keyboard-card", useUnmergedTree = true).fetchSemanticsNode().positionOnScreen
+            // 分开报：卡片没动 = 拖动没被认出来；卡片动了面板没跟 = 产品问题。
+            assertTrue("拖调节框内部要能移动悬浮卡片：卡片 x ${cardBefore.x} → ${cardAfter.x}，按在屏幕 ($grabX,$grabY)",
+                kotlin.math.abs(cardAfter.x - cardBefore.x) > 10 * density)
+            assertTrue("调节面板必须随键盘左右移动：确认 x ${before.x} → ${after.x}，卡片 x ${cardBefore.x} → ${cardAfter.x}",
+                kotlin.math.abs(after.x - before.x) > 10 * density)
             val confirm = rule.onNodeWithContentDescription("确认").fetchSemanticsNode()
             val bitmap = instrumentation.uiAutomation.takeScreenshot()
             val nav = editor.rootWindowInsets.getInsets(android.view.WindowInsets.Type.navigationBars()).bottom
             assertTrue("确认不被导航栏挡住", confirm.positionOnScreen.y + confirm.size.height < bitmap.height - nav)
             bitmap.recycle()
             screenshot("landscape-resize-moved")
+            // 调节面板里没有拖动条：切回悬浮后看悬浮卡片在（同 ResizeTransactionImeTest，26 上已过）。
             rule.onNodeWithContentDescription("悬浮键盘").performClick()
-            rule.onNodeWithTag("floating-drag-bar").assertDoesNotExist()
             rule.onNodeWithTag("keyboard-opacity-slider").assertIsDisplayed()
             rule.onNodeWithContentDescription("悬浮键盘").performClick()
-            rule.onNodeWithTag("floating-drag-bar").assertIsDisplayed()
+            rule.onNodeWithTag("floating-keyboard-card", useUnmergedTree = true).assertExists()
             rule.onNodeWithContentDescription("确认").performClick()
             assertTrue(engine.switchSchema("japanese"))
             SettingsPreferences.setCurrentSchema(context, "japanese")
@@ -105,6 +131,8 @@ class LandscapeImeWorkflowTest {
         } catch (t: Throwable) { screenshot("landscape-failure"); throw t }
         finally {
             instrumentation.unfreezeOrientation()
+            instrumentation.restoreAutofillService(previousAutofill)
+            restoreLanguages()
             engine.clearComposition()
             prefs.edit().clear().also { edit -> saved.forEach { (k,v) -> when(v) { is String -> edit.putString(k,v); is Int -> edit.putInt(k,v); is Float -> edit.putFloat(k,v); is Long -> edit.putLong(k,v); is Boolean -> edit.putBoolean(k,v); is Set<*> -> edit.putStringSet(k,v.filterIsInstance<String>().toSet()) } } }.commit()
             if (!previousIme.isNullOrBlank()) shell("ime set $previousIme")

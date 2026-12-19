@@ -65,7 +65,7 @@ internal fun keyTipGroups(settings: KeyboardInputPreferences): List<KeyTipGroup>
             if (!settings.t9MergeZeroIntoEnter) {
                 add(KeyTip("长按「下一项」", "同按住 Shift，候选换成英文。"))
                 add(KeyTip("从「下一项」拖到候选上松手", "这条候选有英文就上屏英文。"))
-            } else if (settings.cornerSymbolInput) {
+            } else if (com.kingzcheung.xime.ui.keyboard.KeySlide.CORNER in settings.keySlides[com.kingzcheung.xime.ui.keyboard.SlideKeyboard.T9]) {
                 add(KeyTip("回车${if (settings.reverseSymbolSwipe) "上拉" else "下拉"}", "打 0，打字选词时不接。0 键已去掉，见「九键与 14 键 › 去掉 0 键，回车加高」。",
                     listOf("九键与 14 键 › 去掉 0 键，回车加高")))
             }

@@ -10,11 +10,14 @@ import com.kingzcheung.xime.ui.keyboard.CandidateEdgeRules
 import com.kingzcheung.xime.ui.keyboard.CornerInputChoice
 import com.kingzcheung.xime.ui.keyboard.CursorChoices
 import com.kingzcheung.xime.ui.keyboard.KeySlide
+import com.kingzcheung.xime.ui.keyboard.KeySlides
 import com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences
 import com.kingzcheung.xime.ui.keyboard.SlideKeyboard
 import com.kingzcheung.xime.ui.keyboard.forSlideKeyboard
 import com.kingzcheung.xime.ui.keyboard.toggleKeySlide
+import com.kingzcheung.xime.ui.keyboard.withLegacyFromSlides
 import com.kingzcheung.xime.ui.keyboard.withKeySlide
+import com.kingzcheung.xime.ui.keyboard.effectiveCornerMode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
@@ -60,11 +63,13 @@ class SetupGuideEffectGateTest {
         MoreQuestion.GLIDE -> Probe<GlideChoice>({ SetupMore.glideChoices(it.current.glide) }, { c, v -> c.copy(glide = v) }, { it.glide },
             { val k = keys(); GlideChoice.of(k.forSlideKeyboard(SlideKeyboard.OTHER_LETTERS).englishGlideActive,
                 k.forSlideKeyboard(SlideKeyboard.CHINESE_LETTERS).chineseGlideActive) })
-        // 角标方式在哪些键盘上真的照它输入：角标符号开着、这个键盘的角标没被改成长按（cornersOnLongPress）。
+        // 角标方式在哪些键盘上真的照它输入：开着输入角标、上下滑没被占着的键盘，各自存着的方式（12-18 每个键盘单独存）。
         // 一个都没有却问了这题，效果是空集合，失败。
         MoreQuestion.CORNER -> Probe<CornerInputChoice>({ CornerInputChoice.entries }, { c, v -> c.copy(corner = v) }, { it.corner },
-            { val k = keys(); if (!k.cornerSymbolInput) emptySet() else SlideKeyboard.entries.map { kb -> k.forSlideKeyboard(kb) }
-                .filterNot { it.cornersOnLongPress }.map { CornerInputChoice.of(it) }.toSet() },
+            { val k = keys(); SetupMore.cornerKeyboards(k.keySlides).map { kb -> when (k.effectiveCornerMode(kb)) {
+                com.kingzcheung.xime.ui.keyboard.CornerMode.SWIPE -> CornerInputChoice.SWIPE
+                com.kingzcheung.xime.ui.keyboard.CornerMode.SWIPE_BUBBLE -> CornerInputChoice.SWIPE_BUBBLE
+                else -> CornerInputChoice.LONG_PRESS } }.toSet() },
             { setOf(it) })
         MoreQuestion.REVERSE_SWIPE -> Probe<Boolean>({ listOf(false, true) }, { c, v -> c.copy(reverseSwipe = v) }, { it.reverseSwipe },
             { keys().reverseSymbolSwipe })
@@ -73,9 +78,8 @@ class SetupGuideEffectGateTest {
             { CandidateEdgeRules.typingCancelAtLeft(SettingsPreferences.shouldShowCandidateCancelButton(it),
                 SettingsPreferences.isCandidateSwipeExpand(it), SettingsPreferences.isCandidateCloseOnRight(it)) })
         MoreQuestion.SPACE_HOLD -> Probe<com.kingzcheung.xime.ui.keyboard.SpaceHoldAction>({ CursorChoices.spaceHoldChoices }, { c, v -> c.copy(spaceHold = v) }, { it.spaceHold },
-            // 键盘上读的是各键盘那一份（forSlideKeyboard）：选了「移动光标」键上滑动的键盘，空格长按让给滑动；其余键盘都要照选的做。
-            { val k = keys(); SlideKeyboard.entries.filter { k.keySlides[it] != KeySlide.CURSOR }
-                .map { k.forSlideKeyboard(it).effectiveSpaceHold }.toSet().ifEmpty { setOf(k.effectiveSpaceHold) } },
+            // 键盘上读的是各键盘那一份（forSlideKeyboard）：不管该键盘是否开了「键上滑动 → 移动光标」，长按空格都必须照选的做。
+            { val k = keys(); (SlideKeyboard.entries + null).map { k.forSlideKeyboard(it).effectiveSpaceHold }.toSet() },
             { setOf(it) })
         // 键盘每次按退格现读（ImeKeyRouter）。
         MoreQuestion.DELETE_SKIPS_ASSOCIATION -> Probe<Boolean>({ listOf(false, true) }, { c, v -> c.copy(deleteSkipsAssociation = v) },
@@ -103,15 +107,18 @@ class SetupGuideEffectGateTest {
         "默认" to {},
         "候选栏右侧「经典」" to { SettingsPreferences.setCandidateRightKey(context, CandidateRightKey.CLOSE) },
         "候选栏右侧「右侧收起」" to { SettingsPreferences.setCandidateRightKey(context, CandidateRightKey.HIDE) },
-        "角标符号关" to { keys().copy(cornerSymbolInput = false).save(context) },
+        "四个键盘输入角标都关" to { keys().let { k -> k.copy(keySlides = SlideKeyboard.entries.fold(k.keySlides) { acc, kb ->
+            acc.without(kb, KeySlide.CORNER) }).withLegacyFromSlides() }.save(context) },
         // 只改旧开关的写法（工具栏、旧备份）：save() 按「新打开的说了算」换算进各键盘。
         "键盘手写开" to { keys().copy(keyboardHandwriting = true).save(context) },
         "中英文滑行开" to { keys().copy(glideTyping = true, chineseGlideTyping = true).save(context) },
-        "中文字母键盘手写、其余键盘都不用角标" to { keys().withKeySlide(SlideKeyboard.CHINESE_LETTERS, KeySlide.HANDWRITING)
-            .withKeySlide(SlideKeyboard.MERGED, KeySlide.STROKE).withKeySlide(SlideKeyboard.T9, KeySlide.GLIDE)
-            .withKeySlide(SlideKeyboard.OTHER_LETTERS, KeySlide.CURSOR).save(context) },
-        "只有中文字母键盘用角标" to { keys().withKeySlide(SlideKeyboard.MERGED, KeySlide.STROKE)
-            .withKeySlide(SlideKeyboard.T9, KeySlide.GLIDE).withKeySlide(SlideKeyboard.OTHER_LETTERS, KeySlide.GLIDE).save(context) },
+        // 每个键盘只开一样（KeySlides.single）：这样「不用角标」是真没开角标，不是和别的一起开着。
+        "中文字母键盘手写、其余键盘都不用角标" to { keys().copy(keySlides = KeySlides.single(chineseLetters = KeySlide.HANDWRITING,
+            merged = KeySlide.STROKE, t9 = KeySlide.GLIDE, otherLetters = KeySlide.CURSOR)).withLegacyFromSlides().save(context) },
+        "只有中文字母键盘用角标" to { keys().copy(keySlides = KeySlides.single(merged = KeySlide.STROKE,
+            t9 = KeySlide.GLIDE, otherLetters = KeySlide.GLIDE)).withLegacyFromSlides().save(context) },
+        "角标、光标、笔画一起开" to { keys().withKeySlide(SlideKeyboard.CHINESE_LETTERS, KeySlide.CURSOR)
+            .withKeySlide(SlideKeyboard.CHINESE_LETTERS, KeySlide.STROKE).withKeySlide(SlideKeyboard.MERGED, KeySlide.STROKE).save(context) },
         "长按空格=语音" to { CursorChoices.withSpaceHold(keys(), com.kingzcheung.xime.ui.keyboard.SpaceHoldAction.VOICE_TOGGLE).save(context) },
     )
 
@@ -191,11 +198,11 @@ class SetupGuideEffectGateTest {
 
     /**
      * 滑行和设置页「英文滑行」「中文滑行」同一个写法（toggleKeySlide）：只改英文键盘、中文字母键盘，
-     * 合并键、九键的键上滑动不动（12-13 起每类键盘各选一种，不再互相锁）。
+     * 合并键、九键的键上滑动不动（每类键盘各管各的，不再互相锁）。
      */
     @Test fun glideWritesLikeSettingsPage() {
-        keys().withKeySlide(SlideKeyboard.CHINESE_LETTERS, KeySlide.HANDWRITING).withKeySlide(SlideKeyboard.MERGED, KeySlide.HANDWRITING)
-            .withKeySlide(SlideKeyboard.T9, KeySlide.KEY_LETTERS).save(context)
+        keys().copy(keySlides = KeySlides.single(chineseLetters = KeySlide.HANDWRITING, merged = KeySlide.HANDWRITING,
+            t9 = KeySlide.KEY_LETTERS)).withLegacyFromSlides().save(context)
         for (glide in listOf(GlideChoice.ENGLISH, GlideChoice.BOTH, GlideChoice.OFF, GlideChoice.CHINESE)) {
             val before = keys()
             val settingsPage = before.toggleKeySlide(SlideKeyboard.OTHER_LETTERS, KeySlide.GLIDE, glide.english)
@@ -203,7 +210,7 @@ class SetupGuideEffectGateTest {
             val from = SetupGuide.readMoreChoices(context)
             SetupGuide.applyMore(context, from, from.copy(glide = glide))
             assertEquals("$glide", settingsPage, keys().keySlides)
-            assertEquals("$glide", SetupMore.slidesAfter(before.keySlides, glide, before.cornerSymbolInput), keys().keySlides)
+            assertEquals("$glide", SetupMore.slidesAfter(before.keySlides, glide), keys().keySlides)
             assertEquals("$glide", before.keySlides.merged, keys().keySlides.merged)
             assertEquals("$glide", before.keySlides.t9, keys().keySlides.t9)
         }

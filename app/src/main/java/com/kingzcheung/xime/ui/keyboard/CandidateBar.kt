@@ -10,6 +10,7 @@ import com.kingzcheung.xime.ui.theme.VisualStyles
 import com.kingzcheung.xime.ui.theme.visualMaterial
 import com.kingzcheung.xime.ui.theme.drawUnderTopFeather
 import com.kingzcheung.xime.ui.theme.liquidGlassEdge
+import com.kingzcheung.xime.ui.theme.liveWindowPosition
 import com.kingzcheung.xime.ui.theme.withSharedBackdropMotion
 
 import com.kingzcheung.xime.service.PredictionManager
@@ -95,6 +96,7 @@ import kotlinx.coroutines.flow.collectLatest
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.layout.FirstBaseline
 import kotlin.math.roundToInt
@@ -565,8 +567,10 @@ fun CandidateBar(
     val splitGapX = splitGap?.gapX()?.takeIf {
         joining?.joined != true && state !is CandidateBarState.ClipboardDisplay && autofillChips.isEmpty()
     }
-    var barOrigin by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
-    var barTopInWindow by remember { mutableStateOf<Float?>(null) }
+    val barView = LocalView.current
+    val barWindowLoc = remember { IntArray(2) }
+    var barRootOrigin by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
+    var barMeasured by remember { mutableStateOf(false) }
     // 候选栏连内边距的整宽＝键盘卡片宽：「键盘顶上一行」要和卡片一样宽。
     var barWidthPx by remember { mutableStateOf(0) }
     // 根布局坐标：Shift 拖线和候选位置都用这个坐标系。
@@ -592,7 +596,12 @@ fun CandidateBar(
     val stripHoldsText = stripRowHeight > 0.dp && ((stripInRow && pinyinTabMode) || inlinePreeditEditor != null)
     val stripHeightPx = with(LocalDensity.current) { stripRowHeight.roundToPx().toFloat() }
     val gapTopInsetPx = if (stripHoldsText) stripHeightPx else 0f
-    SideEffect { splitGap?.reportBarTop(if (splitGapX != null) barTopInWindow?.plus(gapTopInsetPx) else null) }
+    SideEffect {
+        val liveTop = if (splitGapX != null && barMeasured) {
+            barView.liveWindowPosition(barRootOrigin, barWindowLoc).y + gapTopInsetPx
+        } else null
+        splitGap?.reportBarTop(liveTop)
+    }
     // 「拼音显示声调」（11-20）：按高亮候选的读音给拼音标调，只改这里画出来的字，上屏和编辑还是原来的字母。
     val toneData = LocalPreeditToneData.current
     val toneCandidate = (state as? CandidateBarState.ChineseCandidates)?.let { it.candidates.getOrNull(it.highlightIndex) }
@@ -606,13 +615,13 @@ fun CandidateBar(
             .then(if (state is CandidateBarState.ClipboardDisplay) Modifier.heightIn(min = 44.dp + stripRowHeight)
                 else Modifier.height(44.dp + stripRowHeight))
             .onGloballyPositioned {
-                barOrigin = it.positionInWindow()
-                barTopInWindow = barOrigin.y
+                barRootOrigin = it.positionInRoot()
+                barMeasured = true
                 if (barWidthPx != it.size.width) barWidthPx = it.size.width
                 barDragOrigin = dragSpace.point(it)
             }
             .shiftDragOverlay({ barDragOrigin }, protectedVisuals.accentColor)
-            .clipSplitGapColumn(splitGapX, splitGap, gapTopInsetPx) { barOrigin }
+            .clipSplitGapColumn(splitGapX, splitGap, gapTopInsetPx) { barView.liveWindowPosition(barRootOrigin, barWindowLoc) }
             .background(if (glassEnabled) Color.Transparent else protectedVisuals.backgroundColor)
             .then(if (stripBoost > 0f) Modifier.glassStripBoost(stripBoost) else Modifier)
             // Glass rails inherit the keyboard background; only individual controls get a material.
@@ -724,7 +733,7 @@ fun CandidateBar(
         // 只在有留白时才读栏的位置，平常（含悬浮拖动）不因栏移动重排。
         val splitOuterX = splitGap?.outerX?.takeIf { joining?.joined != true }
         val outerInsets = if (splitOuterX == null) 0f to 0f
-            else splitBarOuterInsets(splitOuterX, barOrigin.x, barWidthPx.toFloat())
+            else splitBarOuterInsets(splitOuterX, barView.liveWindowPosition(barRootOrigin, barWindowLoc).x, barWidthPx.toFloat())
         androidx.compose.runtime.CompositionLocalProvider(
             LocalCandidateRowHeight provides candidateRowHeight,
             LocalArrangingToolbar provides ((page as? KeyboardPage.Overlay)?.route == OverlayRoute.ToolbarCustomize),
@@ -741,7 +750,7 @@ fun CandidateBar(
                 // 只淡这一行的图标和字，不淡栏底色，候选从第一帧起就能点。
                 // 「候选出现动效」默认关（他 12-13 嫌晃）：关着时直接换。
                 .then(if (directEnglishInput || !LocalKeyboardInputPreferences.current.candidateMotionEnabled) Modifier
-                    else Modifier.cySwapFadeIn(state is CandidateBarState.Idle)),
+                    else Modifier.cySwapFadeIn(state is CandidateBarState.Idle, slideDp = 8.dp)),
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (cancelAtLeft && strokeFilterLabel.isNotEmpty()) {
@@ -2011,21 +2020,25 @@ internal fun frostedCandidateStripOpacity(
 @Composable
 private fun Modifier.glassStripBoost(alpha: Float): Modifier {
     val shared = com.kingzcheung.xime.ui.theme.LocalSharedKeyboardBackdrop.current
-    val root = LocalView.current.rootView
+    val view = LocalView.current
+    val root = view.rootView
     val backdrop = shared?.takeIf { it.windowRoot === root }
+    val useRoot = backdrop?.composeRoot === view
     val feather = com.kingzcheung.xime.ui.theme.LocalGlassTopFeather.current?.takeIf { it.windowRoot === root }
     val fallback = backdrop?.fallback ?: com.kingzcheung.xime.ui.theme.LocalMaterialPalette.current?.surface
     var origin by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
+    val windowLoc = remember { IntArray(2) }
     val surfaceKey = remember { Any() }
     if (backdrop != null) DisposableEffect(backdrop.reportSurfaceTop, surfaceKey) {
         onDispose { backdrop.reportSurfaceTop(surfaceKey, null) }
     }
     if (fallback == null) return this
     return onGloballyPositioned {
-        origin = it.positionInWindow()
+        origin = if (useRoot) it.positionInRoot() else it.positionInWindow()
         backdrop?.reportSurfaceTop?.invoke(surfaceKey, origin.y)
     }.then(com.kingzcheung.xime.ui.theme.motionRedrawIsolation(backdrop?.motion)).drawBehind {
-        drawUnderTopFeather(feather?.top?.value?.minus(origin.y), feather?.heightPx ?: 0f) {
+        val windowY = if (useRoot) view.liveWindowPosition(origin, windowLoc).y else origin.y
+        drawUnderTopFeather(feather?.top?.value?.minus(windowY), feather?.heightPx ?: 0f) {
             val image = backdrop?.image?.takeIf { backdrop.frame.size.width > 0 && backdrop.frame.size.height > 0 }
             if (image == null) drawRect(fallback.copy(alpha = 1f), alpha = alpha)
             else {

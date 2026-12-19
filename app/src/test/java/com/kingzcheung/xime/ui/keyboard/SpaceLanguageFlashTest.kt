@@ -54,12 +54,11 @@ class SpaceLanguageFlashTest {
     }
 
     @Test
-    fun `either switch keeps the name off the space bar except right after a switch`() {
-        // 他 12-13：默认「换布局后淡出」开，平时只留图标；两个开关都关才一直写名字。
-        assertEquals(true, SpaceLanguageFlash.alwaysShowsName(hideFunctionKeyHints = false, spaceNameFade = false))
-        assertEquals(false, SpaceLanguageFlash.alwaysShowsName(hideFunctionKeyHints = false, spaceNameFade = true))
-        assertEquals(false, SpaceLanguageFlash.alwaysShowsName(hideFunctionKeyHints = true, spaceNameFade = false))
-        assertEquals(false, SpaceLanguageFlash.alwaysShowsName(hideFunctionKeyHints = true, spaceNameFade = true))
+    fun `only the fade switch decides whether the space bar keeps the name`() {
+        // 他 12-13：默认「换布局后淡出」开，平时只留图标；关掉就一直写名字。
+        // 12-17 他：「这个设置是不生效的」：以前「功能键不显示提示字」开着时这个开关拨了没反应，现在只看它自己。
+        assertEquals(true, SpaceLanguageFlash.alwaysShowsName(spaceNameFade = false))
+        assertEquals(false, SpaceLanguageFlash.alwaysShowsName(spaceNameFade = true))
     }
 
     @Test

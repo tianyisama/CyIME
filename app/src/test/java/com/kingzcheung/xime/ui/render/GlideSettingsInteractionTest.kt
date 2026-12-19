@@ -25,7 +25,8 @@ import com.kingzcheung.xime.ui.keyboard.AppFonts
 import com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences
 import com.kingzcheung.xime.ui.keyboard.LocalKeyboardInputPreferences
 import com.kingzcheung.xime.ui.keyboard.NumberKeyboardLayout
-import com.kingzcheung.xime.ui.settings.KeySlideModeToggles
+import com.kingzcheung.xime.ui.settings.KeyGestureSettingsSections
+import androidx.compose.foundation.verticalScroll
 import com.kingzcheung.xime.ui.settings.LayoutInputSettingsContent
 import com.kingzcheung.xime.ui.settings.LayoutInputCategory
 import com.kingzcheung.xime.ui.theme.KeyboardThemes
@@ -62,9 +63,11 @@ class GlideSettingsInteractionTest {
 
     @Test fun gesturesOfferNoSecondGlideSwitch() {
         setup()
-        rule.setContent { MaterialTheme { KeySlideModeToggles(KeyboardInputPreferences()) {} } }
-        for (title in listOf("中文字母键盘滑动", "合并键键盘滑动", "九键滑动", "英文及其他语言键盘滑动")) rule.onNodeWithText(title).assertExists()
-        rule.onAllNodesWithText("滑行输入").assertCountEquals(0)
+        rule.setContent { MaterialTheme { androidx.compose.foundation.layout.Column(
+            Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState())) { KeyGestureSettingsSections() } } }
+        for (title in listOf("中文 26 键", "14 键、17/18 键", "中文九键", "英文及其他语言")) rule.onNodeWithText(title).assertExists()
+        // 12-18：选中的键盘一项一个开关，滑行输入只出现一次。
+        rule.onAllNodesWithText("滑行输入").assertCountEquals(1)
         capture("gesture-switches")
     }
 

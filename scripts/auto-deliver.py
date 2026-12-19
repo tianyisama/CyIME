@@ -26,7 +26,7 @@ SOURCE_PATHS = ["app/src/main", "app/build.gradle.kts", "app/build-logic",
                 "gradlew", "gradlew.bat", ".gitmodules", ".gitattributes", "scripts", "tools"]
 HELPERS = {"scripts/auto-deliver.py", "scripts/test_auto_deliver.py"}
 GRADLE_ARGS = ["--max-workers=1", "--no-parallel", "--no-daemon", "--console=plain",
-               "-Dorg.gradle.jvmargs=-Xmx2g -XX:MaxMetaspaceSize=512m -Dfile.encoding=UTF-8",
+               "-Dorg.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8",
                "-Pkotlin.compiler.execution.strategy=in-process"]
 
 class DeliveryError(RuntimeError):

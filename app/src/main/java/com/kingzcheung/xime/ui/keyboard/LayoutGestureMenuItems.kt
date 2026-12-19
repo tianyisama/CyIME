@@ -49,13 +49,14 @@ internal fun ToolbarButton.keySlideTarget(chinese: Boolean = false, nine: Boolea
 }
 
 /**
- * 滑行、拂动、左右选字母：读存着的设置，只改这一个键盘的「键上滑动」（开 = 换成它，关 = 退回角标），别的键盘不动，没有锁。
+ * 滑行、拂动、左右选字母：读存着的设置，只改这一个键盘的「键上滑动」（开 = 加上它、冲突的关掉，关 = 拿掉它，一样不剩退回角标），
+ * 别的键盘不动，没有锁。
  * 其余开关只改这一项的键，避免用整份偏好覆盖其他设置刚写入的值。
  */
 internal fun ToolbarButton.flipGesture(context: Context, prefs: KeyboardInputPreferences, chinese: Boolean = false, nine: Boolean = false) {
     keySlideTarget(chinese, nine)?.let { (keyboard, slide) ->
         val stored = KeyboardInputPreferences.read(context)
-        stored.toggleKeySlide(keyboard, slide, stored.keySlides[keyboard] != slide).save(context)
+        stored.toggleKeySlide(keyboard, slide, slide !in stored.keySlides[keyboard]).save(context)
         return
     }
     val next = !gestureOn(prefs, chinese, nine)

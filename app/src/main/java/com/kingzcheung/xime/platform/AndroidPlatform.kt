@@ -31,6 +31,8 @@ enum class PlatformFeature(val minSdk: Int, val label: String) {
     CURSOR_ANCHOR_LINES(Build.VERSION_CODES.UPSIDE_DOWN_CAKE, "读可见行边界和文字字号"),
     STYLUS_HANDWRITING(Build.VERSION_CODES.TIRAMISU, "输入框上直接用笔写（系统手写接口；系统默认开是 Android 14 起）"),
     EDITOR_TOOL_TYPE(Build.VERSION_CODES.UPSIDE_DOWN_CAKE, "知道输入框是用笔还是手指点开的（用笔点自动进手写）"),
+    HANDWRITING_GESTURES(Build.VERSION_CODES.UPSIDE_DOWN_CAKE, "输入框直写编辑手势（划掉删除、竖线分合、插入符插字、弧线合词、圈选）"),
+    CONNECTIONLESS_STYLUS_HANDWRITING(Build.VERSION_CODES.VANILLA_ICE_CREAM, "未聚焦输入框直接用笔写字"),
 
     // —— 外观 ——
     WINDOW_BLUR(Build.VERSION_CODES.S, "跨窗口模糊（玻璃背景）"),
@@ -166,6 +168,10 @@ object AndroidPlatform {
     val stylusHandwriting: Boolean = has(PlatformFeature.STYLUS_HANDWRITING)
     @get:ChecksSdkIntAtLeast(api = Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
     val editorToolType: Boolean = has(PlatformFeature.EDITOR_TOOL_TYPE)
+    @get:ChecksSdkIntAtLeast(api = Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+    val handwritingGestures: Boolean = has(PlatformFeature.HANDWRITING_GESTURES)
+    @get:ChecksSdkIntAtLeast(api = Build.VERSION_CODES.VANILLA_ICE_CREAM)
+    val connectionlessStylusHandwriting: Boolean = has(PlatformFeature.CONNECTIONLESS_STYLUS_HANDWRITING)
 
     // —— 外观 ——
     @get:ChecksSdkIntAtLeast(api = Build.VERSION_CODES.S)

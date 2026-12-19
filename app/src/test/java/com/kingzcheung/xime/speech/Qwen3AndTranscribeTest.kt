@@ -285,4 +285,47 @@ class Qwen3AndTranscribeTest {
         assertEquals("Thank you.", gate.refine("Thank you.", "").text)
         assertFalse(ThirdPassGate.isNoiseWord("Claude说的"))
     }
+
+    @Test
+    fun `file import draft saves preserve already edited segments on disk`() {
+        val dir = Files.createTempDirectory("cyime_transcribe_edit_preserve").toFile()
+        try {
+            val seg0 = TranscribeSegment(index = 0, startMs = 0L, endMs = 5_000L, text = "初稿第一段", stage = SegmentStage.DRAFT)
+            val seg1 = TranscribeSegment(index = 1, startMs = 5_000L, endMs = 10_000L, text = "初稿第二段", stage = SegmentStage.DRAFT)
+            val initial = TranscribeTask(
+                id = "t1",
+                title = "会议录音",
+                sourceKind = "file",
+                createdAt = 1_000L,
+                phase = TaskPhase.DRAFTING,
+                completedDrafts = 1,
+                totalSegments = 2,
+                segments = listOf(seg0),
+            )
+            TranscribeStore.saveTaskPreservingEditsToDir(dir, initial)
+
+            // 用户在初稿仍生成后续段时手改了第一段
+            val edited = TranscribeStore.updateSegmentTextInDir(dir, "t1", 0, "人工校订第一段")
+            assertNotNull(edited)
+            assertEquals(SegmentStage.EDITED, edited!!.segments[0].stage)
+
+            // 后台服务拿着内存里的旧 seg0 + 新 seg1 落盘时，第一段手改内容和 EDITED 标记必须保留
+            val saved = TranscribeStore.saveTaskPreservingEditsToDir(
+                dir,
+                initial.copy(completedDrafts = 2, segments = listOf(seg0, seg1)),
+            )
+            assertEquals(2, saved.segments.size)
+            assertEquals("人工校订第一段", saved.segments[0].text)
+            assertEquals(SegmentStage.EDITED, saved.segments[0].stage)
+            assertEquals("初稿第二段", saved.segments[1].text)
+            assertEquals(SegmentStage.DRAFT, saved.segments[1].stage)
+
+            val reloaded = TranscribeStore.loadTaskFromFile(File(dir, "t1.json"))
+            assertNotNull(reloaded)
+            assertEquals("人工校订第一段", reloaded!!.segments[0].text)
+            assertEquals(SegmentStage.EDITED, reloaded.segments[0].stage)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
 }

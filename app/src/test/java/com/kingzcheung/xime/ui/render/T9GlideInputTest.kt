@@ -237,9 +237,9 @@ class T9GlideInputTest {
             val prefs = KeyboardInputPreferences.read(rule.activity)
             org.junit.Assert.assertTrue(prefs.t9GlideTyping)
             org.junit.Assert.assertFalse(prefs.chineseGlideTyping)
-            // 12-13：只改九键这一行，没有锁。
-            org.junit.Assert.assertEquals(KeySlide.GLIDE, prefs.keySlides.t9)
-            org.junit.Assert.assertEquals(KeySlide.CORNER, prefs.keySlides.chineseLetters)
+            // 只改九键这一行，没有锁。
+            org.junit.Assert.assertEquals(setOf(KeySlide.CORNER, KeySlide.GLIDE), prefs.keySlides.t9)
+            org.junit.Assert.assertEquals(setOf(KeySlide.CORNER), prefs.keySlides.chineseLetters)
         }
     }
 }

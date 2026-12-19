@@ -141,6 +141,10 @@ tools/emoji/build_emoji_words.py from the Unicode CLDR Chinese emoji annotations
 Copyright (c) 1991-2026 Unicode, Inc., Unicode License v3:
 https://www.unicode.org/license.txt
 The emoji panel is checked against Unicode emoji-test.txt 18.0 (same license).
+Emoji shown after candidate words (rime_ice/opencc/cyime_emoji.txt, emoji/emoji_candidates_*.tsv,
+rime_chinese/opencc/cyime_emoji_en.txt and cyime_emoji_ja.txt) are only those at or above the median of
+the Unicode Emoji Frequency ranking (https://www.unicode.org/emoji/frequency.html,
+app/data/emoji_frequency_unicode.tsv; same license).
 app/src/main/assets/emoji/emoji_candidates_<language>.tsv (en, es, de, fr, it, ru, vi, ms, ko)
 are built by tools/emoji/build_emoji_candidates.py from the Unicode CLDR emoji annotations
 of those languages (release-49, common/annotations/<language>.xml, same license).
@@ -182,3 +186,27 @@ Context candidate models (optional downloads):
 - shenmin/cassotis-ime character language model and inference code, GPL-3.0.
 Full licenses and data attribution: licenses/context-models/.
 Context inference includes SIMDe (MIT) and nlohmann/json (MIT); copyright and license notices are retained in their headers.
+
+================================================================================
+Japanese handwriting visual templates, kanji readings, and offline dictionary
+================================================================================
+
+handwriting/japanese_visual_v1.bin and handwriting/japanese_shinjitai_och.* are built
+by tools/handwriting_training/build_japanese_handwriting_v2.py from:
+- KanjiVG (r20260714), Copyright (C) 2009-2026 Ulrich Apel, Creative Commons
+  Attribution-Share Alike 3.0 Unported (CC BY-SA 3.0): https://kanjivg.tagaini.net/
+- KANJIDIC2 (Electronic Dictionary Research and Development Group, EDRDG),
+  Creative Commons Attribution-ShareAlike 4.0 International (CC BY-SA 4.0):
+  https://www.edrdg.org/wiki/index.php/KANJIDIC_Project
+
+handwriting/japanese_kanji_readings.tsv (Japanese kanji readings, stroke counts, and
+meanings) is built from KANJIDIC2 (EDRDG, CC BY-SA 4.0).
+
+gloss/japanese_core_dict.tsv.gz (offline Japanese word readings) is built by
+tools/dictionaries/japanese/build_japanese_core_dict.py from JMdict via rime-jaroomaji
+(EDRDG, CC BY-SA 4.0): https://www.edrdg.org/jmdict/j_jmdict.html
+
+CyInk-Ja optional Japanese neural handwriting models (handwriting-japanese-neural,
+not bundled in the base APK) are trained on stroke trajectories from KanjiVG (CC BY-SA 3.0),
+AnimCJK (Arphic Public License), Make Me a Hanzi (Arphic Public License), CyIME community
+handwriting contributions (CC0-1.0), and Japanese frequency priors from KANJIDIC2 / JMdict.

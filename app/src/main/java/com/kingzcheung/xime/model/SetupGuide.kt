@@ -288,7 +288,7 @@ object SetupGuide {
             }.getOrNull(),
             reverseDeleteSwipe = keys.reverseDeleteSwipe,
             glideLock = glideLock(keys),
-            cornerSymbolInput = keys.cornerSymbolInput,
+            cornerSymbolInput = keys.keySlides.any(com.kingzcheung.xime.ui.keyboard.KeySlide.CORNER),
             keySlides = keys.keySlides,
             candidateRightKey = SettingsPreferences.candidateRightKey(context),
         )
@@ -308,13 +308,8 @@ object SetupGuide {
             feedback = SetupMore.feedbackOf(SettingsPreferences.isSoundEnabled(context), SettingsPreferences.isVibrationEnabled(context)),
             glass = glass,
             autoPunctuation = SettingsPreferences.isSttAutoPunctuation(context),
-            // 存着的角标方式：键上滑动选「角标」的键盘照它输入角标；选了别的功能的键盘角标改为长按（KeySlides）。
-            corner = when {
-                keys.symbolInputMode == com.kingzcheung.xime.ui.keyboard.SymbolInputMode.LONG_PRESS ->
-                    com.kingzcheung.xime.ui.keyboard.CornerInputChoice.LONG_PRESS
-                keys.letterLongPressMenu -> com.kingzcheung.xime.ui.keyboard.CornerInputChoice.SWIPE_BUBBLE
-                else -> com.kingzcheung.xime.ui.keyboard.CornerInputChoice.SWIPE
-            },
+            // 存着的角标方式（12-18 每个键盘单独存，这题照中文 26 键那一份显示）。
+            corner = com.kingzcheung.xime.ui.keyboard.CornerInputChoice.of(keys),
             reverseSwipe = keys.reverseSymbolSwipe,
             glide = GlideChoice.of(keys.glideTyping, keys.chineseGlideTyping),
             cancelButton = SettingsPreferences.shouldShowCandidateCancelButton(context),

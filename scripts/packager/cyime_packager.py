@@ -72,6 +72,15 @@ def ime_label_ok(manifest_tree: str) -> bool:
     return bool(re.search(r'android:label\([^)]*\)="CyIME"', service))
 
 
+def ime_direct_boot_ok(manifest_tree: str) -> bool:
+    """P0-AND-09: XimeInputMethodService must declare android:directBootAware=true for lockscreen password unlock."""
+    part = manifest_tree.split('XimeInputMethodService"', 1)
+    if len(part) < 2:
+        return False
+    service = manifest_tree[:len(part[0])].rsplit("E: service", 1)[-1] + part[1].split("E: ", 1)[0]
+    return bool(re.search(r"android:directBootAware\([^)]*\)=\(type 0x12\)(?:0xffffffff|0x1)\b", service))
+
+
 def friend_violations(names: list[str], t9_sha256: str | None, public_sha256: str | None,
                       private_sha256: str | None, manifest_tree: str) -> list[str]:
     """Friend package (docs/development/friend-pack-spec.md): normal app, all models bundled, public T9 model only."""
@@ -624,6 +633,7 @@ def public_violations(names: list[str], texts: dict[str, bytes]) -> list[str]:
 
 P0_SAFETY_TEST_CLASSES = (
     "com.kingzcheung.xime.safety.P0SafetyAuditTest",
+    "com.kingzcheung.xime.service.DirectBootGateTest",
     "com.kingzcheung.xime.service.HardwareKeyboardSystemGateTest",
     "com.kingzcheung.xime.ui.render.ExtremeGeometryFuzzTest",
     "com.kingzcheung.xime.ui.render.OneHandedSideRailRenderTest",
@@ -972,6 +982,8 @@ class Packager(ad.Delivery):
         manifest = self.r.run([self.aapt, "dump", "xmltree", path, "AndroidManifest.xml"])
         if not ime_label_ok(manifest):
             raise DeliveryError("输入法服务没有写死的名字“CyIME”，系统设置可能显示成类名。")
+        if not ime_direct_boot_ok(manifest):
+            raise DeliveryError("P0-AND-09：输入法服务缺少 android:directBootAware=true，重启未解锁时无法输入复杂锁屏密码。")
         import zipfile
         with zipfile.ZipFile(path) as apk:
             names = apk.namelist()

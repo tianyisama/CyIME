@@ -24,6 +24,7 @@ class FakeRunner:
         self.slow, self.measured = slow, measured
         self.calls = []
         self.dumps = 0
+        self.default_ime = 'other.ime/.Service'
 
     def run(self, args, timeout=600, check=True, cwd=None):
         args = [str(a) for a in args]
@@ -36,7 +37,12 @@ class FakeRunner:
         elif args[0] == 'adb' and 'shell' in args:
             cmd = args[args.index('shell') + 1:]
             if cmd[:2] == ['settings', 'get']:
-                out = 'other.ime/.Service\n'
+                out = self.default_ime + '\n'
+            elif cmd[:2] == ['ime', 'set']:
+                self.default_ime = cmd[2]
+            elif cmd[:2] == ['am', 'force-stop']:
+                # 三星系统：默认输入法被强行停止后，默认自动切回系统自带的。
+                self.default_ime = 'other.ime/.Service'
             elif cmd[:2] == ['ime', 'list']:
                 out = 'other.ime/.Service\ncom.cyletix.cyime/com.kingzcheung.xime.service.XimeInputMethodService\n'
             elif cmd[0] == 'cat':

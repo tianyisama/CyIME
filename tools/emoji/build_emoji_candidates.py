@@ -8,6 +8,9 @@
 - 有表情的读名（type="tts"）正好是这个词：取它（dog → 🐕）；几个都是时取 emoji-test 顺序里最前的。
 - 只认读名，不认关键词：关键词表里 that、at、do、work 都挂着表情（🫹 🫵 📋 💦），打这些常用词出表情只会乱，
   宁可少出也不乱出（12-14 看过英文常用前 3000 词的结果后定）。
+- 只给常用表情（12-16 Cyletix：中文打 xuanfu 出 🕴，「不常用的全滚蛋」）：和中文候选同一条门槛、同一份数据，
+  Unicode 表情使用频率排名（app/data/emoji_frequency_unicode.tsv）第 0–10 档（中位数以上）；排名里没有的（最冷门的、
+  2017 年后的新表情）没有常用的证据，也不给。肤色、性别、男女职业算同一个表情。几个都常用时取更常用的。
 每行「词<TAB>表情」，词是小写。
 """
 import argparse
@@ -29,6 +32,8 @@ RIME_JSON = """{
 }
 """
 LANGUAGES = ["en", "es", "de", "fr", "it", "ru", "vi", "ms", "ko"]
+FREQUENCY = ROOT / "app/data/emoji_frequency_unicode.tsv"
+COMMON_GROUP = 10
 ANNOTATION = re.compile(r'<annotation cp="([^"]+)"( type="tts")?(?: draft="[^"]*")?>([^<]*)</annotation>')
 
 
@@ -51,6 +56,36 @@ def order() -> dict:
     return rank
 
 
+def usage_groups() -> dict:
+    usage = {}
+    for line in FREQUENCY.read_text(encoding="utf-8").splitlines():
+        if line and not line.startswith("#"):
+            group, emoji = line.split("\t")
+            usage.setdefault(normalize(emoji), int(group))
+    assert len(usage) == 1467 and usage["\U0001F602"] == 0, "emoji frequency table changed"
+    return usage
+
+
+USAGE = usage_groups()
+
+
+def usage_group(emoji: str):
+    """频率排名里的档；肤色、性别、男/女/人的同一职业按排名里合并后的那个表情算。没有就是 None。"""
+    plain = normalize(emoji)
+    untoned = "".join(c for c in plain if not 0x1F3FB <= ord(c) <= 0x1F3FF)
+    neutral = re.sub("\u200d[\u2640\u2642]", "", untoned)
+    for form in (plain, untoned, neutral, neutral.replace("\U0001F468", "\U0001F469"), neutral.replace("\U0001F9D1", "\U0001F469")):
+        if form in USAGE:
+            return USAGE[form]
+    return None
+
+
+def common_first(emojis: list, rank: dict):
+    """常用的里最常用的一个（同档取 emoji-test 顺序最前的）；一个常用的都没有就是 None。"""
+    common = [e for e in emojis if (g := usage_group(e)) is not None and g <= COMMON_GROUP]
+    return min(common, key=lambda e: (usage_group(e), rank[e])) if common else None
+
+
 def build(xml: str, rank: dict) -> dict:
     tts, keywords = {}, {}
     ok = lambda w: w and " " not in w and all(ch.isalpha() or ch in "'’-" for ch in w)
@@ -70,8 +105,8 @@ def build(xml: str, rank: dict) -> dict:
     for word in sorted(set(tts) | set(keywords)):
         if len(word) < 2:
             continue
-        if word in tts:
-            out[word] = min(tts[word], key=rank.get)
+        if word in tts and (emoji := common_first(tts[word], rank)):
+            out[word] = emoji
     return out
 
 
@@ -89,7 +124,9 @@ def write_rime_japanese(xml: str, rank: dict) -> None:
         word = name[:-2] if name.endswith("の顔") else name
         if not word or " " in word or not all(ch.isalpha() or ch == "ー" for ch in word):
             continue
-        emoji = min(emojis, key=rank.get)
+        emoji = common_first(emojis, rank)
+        if not emoji:
+            continue
         # 读名正好是这个词的优先于「词の顔」。
         if word not in table or name == word:
             table[word] = emoji

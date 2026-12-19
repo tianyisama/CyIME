@@ -131,4 +131,36 @@ class BackupP0SafetyTest {
         val huge = json(PortableBackup.MAX_BYTES + 1, "\"schema\":1,\"phrases\":[]")
         assertNull(BackupManager.probeJsonBackupKind(huge.inputStream()))
     }
+
+    @Test
+    fun `剪贴板和统计等跳过的元数据条目也计入解压总量上限`() {
+        val base = archive()
+        val withClipboard = archive(mapOf(BackupManager.CLIPBOARD_ENTRY to ByteArray(200) { 'x'.code.toByte() }))
+        val filesOk = tmp.newFolder("files-clip-ok")
+        assertTrue(BackupRestoreTransaction.restore(filesOk, store, base, RestoreLimits(maxTotalBytes = 120)).isSuccess)
+        val filesBlocked = tmp.newFolder("files-clip-blocked")
+        val blocked = BackupRestoreTransaction.restore(filesBlocked, store, withClipboard, RestoreLimits(maxTotalBytes = 120))
+        assertTrue("带大剪贴板条目的 ZIP 超总量必须拒绝", blocked.isFailure)
+        assertFalse(File(filesBlocked, "rime/default.custom.yaml").exists())
+    }
+
+    @Test
+    fun `关闭个人学习导出时剔除英文直上屏学习键且保留普通设置`() {
+        val raw = """{"theme":{"t":"s","v":"dark"},"direct_word_learning_en":{"t":"s","v":"hello\t3"},"direct_word_learning_ko":{"t":"s","v":"안녕\t2"}}"""
+        val stripped = BackupManager.stripPersonalLearningPrefs(raw)
+        assertTrue(stripped.contains("\"theme\""))
+        assertFalse(stripped.contains("direct_word_learning_en"))
+        assertFalse(stripped.contains("direct_word_learning_ko"))
+    }
+
+    @Test
+    fun `回滚后重部署失败时不再误报键盘照旧可用`() {
+        val okMsg = BackupManager.rollbackFailureMessage("输入方案重新部署失败", Result.success(Unit), rollbackDeployed = true)
+        assertTrue(okMsg.contains("键盘照旧可用"))
+        val deployFailedMsg = BackupManager.rollbackFailureMessage("输入方案重新部署失败", Result.success(Unit), rollbackDeployed = false)
+        assertFalse(deployFailedMsg.contains("键盘照旧可用"))
+        assertTrue(deployFailedMsg.contains("重新部署未完成"))
+        val undoFailedMsg = BackupManager.rollbackFailureMessage("输入方案重新部署失败", Result.failure(IllegalStateException("io")), rollbackDeployed = false)
+        assertTrue(undoFailedMsg.contains("退回恢复前的设置也没成功"))
+    }
 }
