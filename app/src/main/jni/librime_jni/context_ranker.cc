@@ -193,6 +193,9 @@ bool CaptureContextRanking(rime::Context* ctx, const std::string& schema) {
   request.signature = Signature(head);
   const auto correction = first ? first->correction_marks() : "";
   const auto code = pins::ActiveCode(ctx);
+  // Only an explicit majority for these exact initials can reserve a slot.
+  // Ordinary full-pinyin frequency must still allow contextual alternatives.
+  const auto preferred = segment.start == 0 ? ctx->get_property("_cyime_initial_choice") : std::string();
   // Optional explicit continuation signal from the native menu. Absent on stock schemas.
   const auto choices = segment.start == 0 ? ctx->get_property("cyime_context_choices") :
       ctx->get_property("cyime_segment_text") == pinyin_selection::ConfirmedText(*ctx)
@@ -211,6 +214,8 @@ bool CaptureContextRanking(rime::Context* ctx, const std::string& schema) {
     // Without surrounding text the native first learned reading already reflects actual
     // choices and recency. Keep that slot; an available context can still change the reading.
     if (request.prefix.empty() && phrase == first && phrase->entry().commit_count > 0) continue;
+    if (!preferred.empty() && phrase->type() == "user_phrase" &&
+        preferred == ctx->input() + "\n" + head[i]->text()) continue;
     // The native filter already found the matching reading. Keep it in its displayed slot
     // across async scoring, including when a manual pin occupies the first position.
     if (request.slots.empty() && !choices.empty() && !phrase->fuzzy_spelling() &&
