@@ -5,3 +5,6 @@ app/src/main/assets/rime_japanese/README.md -whitespace
 app/src/main/assets/rime_japanese/LICENSE -whitespace
 # OCR 字符表按字节和目录 sha256 一致；Windows 上不能换成 CRLF (安装包直接打工作区文件)。
 app/src/main/assets/ocr/ppocr-v5/* -text
+# Keep blank unified-diff context lines valid on Windows as well as Linux.
+patches/cyime-librime.patch text eol=lf
+app/src/main/jni/cmake/RimeDictionary.patch text eol=lf

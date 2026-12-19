@@ -2467,7 +2467,8 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                                 selectAssociation(spaceSnapshot.focusedT9AssociationIndex ?: return@withEditor)
                             }
                         } else if (!withEditor { commitHeldCandidateEnglish(spaceSnapshot, spaceSnapshot.highlightedCandidateIndex) }) {
-                            selectCandidateAsync(spaceSnapshot.highlightedCandidateIndex, snapshot = spaceSnapshot)
+                            selectCandidateAsync(spaceSnapshot.highlightedCandidateIndex, snapshot = spaceSnapshot,
+                                explicitChoice = spaceSnapshot.highlightedCandidateIndex > 0)
                         }
                         return@command
                     }
@@ -2492,7 +2493,8 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                         if (candState.candidates.isNotEmpty()) {
                             val index = candState.spaceCandidateIndex(state.inputProfile)
                             if (hardwareEvent != null || !withEditor { commitHeldCandidateEnglish(candState, index) }) {
-                                selectCandidateAsync(index, snapshot = candState)
+                                selectCandidateAsync(index, snapshot = candState,
+                                    explicitChoice = index > 0 && index == candState.highlightedCandidateIndex)
                             }
                         } else {
                             val input = candState.inputText
