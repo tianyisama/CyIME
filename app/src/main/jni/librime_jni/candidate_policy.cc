@@ -1145,13 +1145,16 @@ class PolicyTranslation : public Translation {
     auto eligible = [&](const an<Candidate>& c) -> an<Phrase> {
       auto p = As<Phrase>(Candidate::GetGenuineCandidate(c));
       if (!p || c->start() || c->end() != end_ || !p->is_exact_match() || p->fuzzy_spelling() ||
-          Learned(c) || HanCharacters(c->text()).size() < 2 || c->type() == "cyime_omission" ||
+          HanCharacters(c->text()).size() < 2 || c->type() == "cyime_omission" ||
           c->type() == "cyime_spelling_edit") return nullptr;
       auto sentence = As<Sentence>(p);
       if (sentence && std::any_of(sentence->components().begin(), sentence->components().end(),
           [](const auto& part) { return part.commit_count > 0; })) return nullptr;
       return p;
     };
+    // Preserve the user's current leader. An exact neighbour explicitly
+    // picked before still qualifies for the same tap on the next word.
+    if (Learned(head_.front())) return;
     const auto first = eligible(head_.front());
     if (!first || Corrected(first)) return;
     const bool sentence = static_cast<bool>(As<Sentence>(first));

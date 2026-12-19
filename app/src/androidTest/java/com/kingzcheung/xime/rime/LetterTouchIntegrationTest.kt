@@ -60,6 +60,22 @@ class LetterTouchIntegrationTest {
             assertNotEquals("火焰完了", literal)
             assertEquals(literal, sentence("huoganwanle", 'g', 'y'))
             assertEquals("先把能做的做了", sentence("xianbanengsuodezuole", 's', 'z'))
+            if (InstrumentationRegistry.getArguments().getString("disposableIme") == "true") {
+                val backup = java.io.File(app.cacheDir, "before-neighbour-pick.userdb.txt")
+                engine.clearQueuedComposition()
+                assertTrue(engine.exportUserDict(backup.absolutePath))
+                try {
+                    val index = type(.5f).indexOf("你好")
+                    assertTrue(index >= 0)
+                    val selection = engine.selectCandidateAtRevision(index, engine.currentCandidateRevision(), global = true)
+                    assertEquals("你好", selection?.committedText)
+                    assertEquals("你好", type(.03f).first())
+                    assertEquals("你好", type(.03f, speculate = true).first())
+                } finally {
+                    engine.clearQueuedComposition()
+                    assertTrue(engine.restoreUserDict(backup.absolutePath) >= 0)
+                }
+            }
         } finally {
             engine.clearQueuedComposition()
             engine.setNeighborMap("")
