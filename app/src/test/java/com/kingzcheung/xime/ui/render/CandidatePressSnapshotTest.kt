@@ -12,6 +12,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onChild
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.unit.dp
@@ -92,7 +93,7 @@ class CandidatePressSnapshotTest {
         cell.performTouchInput { down(center) }
         rule.runOnIdle { revision.value = 2L }
         rule.waitForIdle()
-        cell.assertTextContains("点点你的", substring = true)
+        cell.onChild().assertTextContains("点点你的", substring = true)
         cell.performTouchInput { up() }
         rule.runOnIdle { assertEquals(listOf(1L to "点点你的"), selected) }
     }
