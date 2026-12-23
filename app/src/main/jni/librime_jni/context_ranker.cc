@@ -221,7 +221,7 @@ bool CaptureContextRanking(rime::Context* ctx, const std::string& schema) {
     // Without surrounding text the native first learned reading already reflects actual
     // choices and recency. Keep that slot; an available context can still change the reading.
     if (request.prefix.empty() && phrase == first && phrase->entry().commit_count > 0) continue;
-    if (!preferred.empty() && phrase->type() == "user_phrase" &&
+    if (!preferred.empty() &&
         preferred == ctx->input() + "\n" + head[i]->text()) continue;
     // The native filter already found the matching reading. Keep it in its displayed slot
     // across async scoring, including when a manual pin occupies the first position.
@@ -294,7 +294,9 @@ bool ApplyContextRanking(rime::Context* ctx, const std::string& schema, const st
   // candidate can be several places down when English or pinned rows intervene.
   if (order.size() > 1 && request.slots[supported.front()] == 0 && order.front() != supported.front()) {
     const auto first = std::find(order.begin(), order.end(), supported.front());
-    const size_t keep = request.slots[supported[1]] == 1 ? 1 : 0;
+    // A new native menu after a pause may have a different first word.
+    // Never rotate it back over the older, already visible one.
+    const size_t keep = !visible_first.empty() || request.slots[supported[1]] == 1 ? 1 : 0;
     if (first > order.begin() + keep) std::rotate(order.begin() + keep, first, first + 1);
   }
   const auto original = head;
