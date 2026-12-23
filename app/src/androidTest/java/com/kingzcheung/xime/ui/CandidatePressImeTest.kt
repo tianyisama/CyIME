@@ -74,18 +74,25 @@ class CandidatePressImeTest {
             rule.waitUntil(30_000) { rule.onAllNodesWithTag("qwerty-key:w").fetchSemanticsNodes().isNotEmpty() }
             for (letter in "jiu") rule.onNodeWithTag("qwerty-key:$letter").performTouchInput { click() }
             rule.waitUntil(10_000) { engine.getInput() == "jiu" && engine.getCandidates().isNotEmpty() }
-            val pressedWord = engine.getCandidates().first()
-            assertEquals("Native fixture", "就", pressedWord)
-            val first = rule.onNodeWithTag("bar-candidate:0")
-            first.assertTextContains(pressedWord, substring = true)
-            first.performTouchInput { down(center) }
+            // Enable inference after the menu has settled. The leading word must now stay
+            // fixed, so exercise the actual position that a late prediction can replace.
+            rule.waitUntil(5_000) { rule.onAllNodesWithTag("bar-candidate:1").fetchSemanticsNodes().isNotEmpty() }
+            Thread.sleep(120)
+            val before = engine.getCandidates()
+            assertEquals("Native fixture", "就", before.first())
+            val pressedWord = before[1]
+            assertNotEquals("The prediction must have room to move", "究", pressedWord)
+            val second = rule.onNodeWithTag("bar-candidate:1")
+            second.assertTextContains(pressedWord, substring = true)
+            second.performTouchInput { down(center) }
             ContextPrediction.select(context, ContextModelCatalog.STANDARD)
             rule.waitUntil(30_000) {
                 ModelRuntime.isLoaded(ContextModelCatalog.STANDARD) &&
-                    engine.getCandidates().firstOrNull()?.let { it != pressedWord } == true
+                    engine.getCandidates().getOrNull(1) == "究"
             }
-            val visible = first.fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.Text].joinToString { it.text }
-            first.performTouchInput { up() }
+            assertEquals("就", engine.getCandidates().first())
+            val visible = second.fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.Text].joinToString { it.text }
+            second.performTouchInput { up() }
             // Native selection clears the code before InputConnection posts the commit.
             // Await the first completed edit, then check its value independently.
             var committed = ""
