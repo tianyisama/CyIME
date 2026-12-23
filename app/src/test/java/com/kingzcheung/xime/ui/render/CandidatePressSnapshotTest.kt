@@ -39,7 +39,11 @@ import org.robolectric.annotation.GraphicsMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class CandidatePressSnapshotTest {
     @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
-    @Before fun prepare() { KeyboardThemes.initFromConfig(ApplicationProvider.getApplicationContext<Context>()) }
+    @Before fun prepare() {
+        val app = ApplicationProvider.getApplicationContext<Context>()
+        KeyboardThemes.initFromConfig(app)
+        com.kingzcheung.xime.ui.keyboard.AppFonts.initialize(app)
+    }
 
     private fun tap(reorder: Boolean, invalidate: Boolean = false, remove: Boolean = false) {
         val rows = mutableStateOf(listOf("你们", "他们", "我们", "她们", "它们", "你俩", "他俩", "我俩", "大家", "个人"))
