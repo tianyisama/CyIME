@@ -241,10 +241,11 @@ class PredictionManager(
         learn(text, learningHistory.accept(_lastCommittedText, text))
     }
 
-    fun recordAssociationSelection(prefix: String, text: String) {
+    fun recordAssociationSelection(prefix: String, text: String): String? {
         if (com.kingzcheung.xime.settings.IncognitoState.active || !SettingsPreferences.isSmartPredictionEnabled(context) ||
-            prefix.isEmpty() || _lastCommittedText != (prefix + text).takeLast(MAX_CONTEXT_LENGTH)) return
+            prefix.isEmpty() || _lastCommittedText != (prefix + text).takeLast(MAX_CONTEXT_LENGTH)) return null
         rememberSelection(prefix, text)
+        return learningHistory.takePrevious(text)?.takeIf { prefix.endsWith(it) }
     }
 
     internal fun recordPinyinSelection(text: String) {
@@ -374,6 +375,7 @@ internal data class LearningNeighbours(val preceding: String, val previous: Stri
  * 粘贴和移动光标只更新显示，下一次更新时须切断此前的接续，即使两段恰好同字结尾。
  */
 internal class LearningHistory {
+    private var pairPrefix = ""
     private var typedTail = ""
     var choicePrefix = ""
         private set
@@ -383,6 +385,7 @@ internal class LearningHistory {
     private var pending = false
 
     fun clear() {
+        pairPrefix = ""
         typedTail = ""
         choicePrefix = ""
         tail = ""
@@ -392,8 +395,15 @@ internal class LearningHistory {
     }
 
     fun contextUpdated() {
+        pairPrefix = ""
         if (pending) clear()
         pending = true
+    }
+
+    fun takePrevious(suffix: String): String? {
+        val previous = pairPrefix
+        pairPrefix = ""
+        return previous.takeIf { it.isNotEmpty() && previousWord == suffix }
     }
 
     fun accept(context: String, text: String): LearningNeighbours {
@@ -413,6 +423,7 @@ internal class LearningHistory {
         tail = if (text.length >= 2) text.takeLast(2) else (preceding + text).takeLast(2)
         previousWord = if (text.length <= 2 * TypedPhraseTable.MAX_LENGTH) text else ""
         wordPair = TypedPhraseTable.wordContext(previous, previousWord)
+        pairPrefix = previous
         return LearningNeighbours(preceding, previous, wordContext)
     }
 }

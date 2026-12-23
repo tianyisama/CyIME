@@ -19,7 +19,7 @@ class PortableUserDbTest {
     @Test fun portableExportStripsOnlyValidatedPhoneInitials() {
         val legacy = db().let { it.copy(snapshot = it.snapshot.replace("t=18", "t=18 l=2.75")
             .replace("东京", "东京 i=literal").replace("\n", "\r\n")) }
-        val rich = legacy.copy(snapshot = legacy.snapshot.replace("l=2.75", "l=2.75 i=dj:18,dj:2,dj:0"))
+        val rich = legacy.copy(snapshot = legacy.snapshot.replace("l=2.75", "l=2.75 i=dj:18,@:12,+:9,dj:2,dj:0"))
         assertEquals(listOf(rich), PortableUserDb.validate(listOf(rich)))
         assertEquals(listOf(legacy), PortableUserDb.forExport(listOf(rich)))
         assertEquals(listOf(legacy), PortableUserDb.forExport(listOf(legacy)))

@@ -2054,6 +2054,7 @@ class RimeEngine {
     private external fun nativeT9Forget(text: String, pinyin: String): Boolean
     private external fun nativeUnlearn(rows: String): Int
     private external fun nativeLearn(rows: String): Int
+    private external fun nativeLearnAssociation(prefix: String, suffix: String): Boolean
     private external fun nativeExportUserDict(file: String): Boolean
     private external fun nativeExportUserDictForUndo(file: String): Boolean
     private external fun nativeRestoreUserDict(file: String): Int
@@ -2299,6 +2300,16 @@ class RimeEngine {
         if (!isInitialized || !nativeHasSession() || nativeIsMaintaining()) return@locked -1
         candidateRevision.incrementAndGet()
         nativeUnlearn(rows)
+    }
+
+    /** Extend the preceding native pick only after the editor accepted a Chinese association. */
+    internal fun learnAssociation(prefix: String, suffix: String): Boolean = locked {
+        if (!isInitialized || !nativeHasSession() || nativeIsMaintaining() || learningOff ||
+            prefix.isEmpty() || suffix.isEmpty() || (prefix + suffix).let { word ->
+                word.codePointCount(0, word.length) !in 2..12 ||
+                    !word.codePoints().allMatch { Character.UnicodeScript.of(it) == Character.UnicodeScript.HAN }
+            }) return@locked false
+        nativeLearnAssociation(prefix, suffix)
     }
 
     /** Developer tool: teaches words the user wrote elsewhere (rows "text<TAB>pin yin<TAB>commits") to the current schema's user dictionary. */

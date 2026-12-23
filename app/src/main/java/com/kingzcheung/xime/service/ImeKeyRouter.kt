@@ -3444,8 +3444,17 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         if (!accepted) return false
         if (!state.isDeletionRecovery && !state.isShowingRecentClipboard && !emailSuffix && !nextWordPick &&
             state.pendingEnglishText.isEmpty() && service.isChineseMode && !service.isSecretEditor() &&
-            !service.uiState.value.inputTarget.isInternal && picked != null)
-            service.predictionManager.recordAssociationSelection(associationContext, picked)
+            !service.uiState.value.inputTarget.isInternal && picked != null &&
+            (service.currentInputEditorInfo?.imeOptions ?: 0) and
+                android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING == 0) {
+            val previous = service.predictionManager.recordAssociationSelection(associationContext, picked)
+            if (previous != null && service.uiState.value.currentSchemaId == "rime_ice") {
+                postRimeJob("learn_association") {
+                    if (!com.kingzcheung.xime.settings.IncognitoState.active)
+                        service.rimeEngine.learnAssociation(previous, picked)
+                }
+            }
+        }
         if (!state.isDeletionRecovery) associationWordAt(state, index)?.let(com.kingzcheung.xime.stats.TypingStats::onAssociationPicked)
         // 直接上屏的语言记住从候选里选的词（不是打的原样字母，也不学拆开的两个词），下次排前面（DirectWordLearning）。
         // 无痕模式、密码框不学。

@@ -16,7 +16,7 @@ internal data class PortableUserDb(val name: String, val snapshot: String) {
         )
         private val validName = Regex("[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
         private val value = Regex("""c=(-?[0-9]+)(?: d=([0-9.eE+\-]+) t=([0-9]+)(?: l=([0-9.eE+\-]+))?(?: i=([^ ]{1,768}))?)?""")
-        private val initialPick = Regex("""[bcdfghjklmnpqrstwxyz]{2,12}:([0-9]{1,20})""")
+        private val initialPick = Regex("""(?:[bcdfghjklmnpqrstwxyz]{2,12}|[@+]):([0-9]{1,20})""")
         private fun target(name: String) = if (name == "rime_ice") name else phoneNames[name]
         private const val INVALID = "选词记录无效，词库名称不符、重复或内容损坏"
         private const val NAME = "#@/db_name\t"

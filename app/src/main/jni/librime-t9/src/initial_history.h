@@ -25,7 +25,27 @@ struct InitialPick {
 struct InitialHistory {
   static constexpr size_t kWindow = 5;
   static constexpr size_t kMaxKeys = 12;
+  static constexpr size_t kMaxSpelling = kMaxKeys * 6;
   static constexpr size_t kMaxHistory = 768;
+
+  // Compact markers reuse the reading on the same user dictionary row. '@'
+  // records a full spelling, '+' a word completed by an association tap.
+  static bool Eligible(const std::string& input) {
+    return input.size() >= 2 && input.size() <= kMaxSpelling &&
+        input.find_first_not_of("abcdefghijklmnopqrstuvwxyz") == std::string::npos;
+  }
+
+  static bool MatchesRow(std::string_view input, std::string_view key, bool initials) {
+    size_t i = 0;
+    bool start = true;
+    for (char c : key) {
+      if (c == '\t') break;
+      if (c == ' ') { start = true; continue; }
+      if ((!initials || start) && (i == input.size() || input[i++] != c)) return false;
+      start = false;
+    }
+    return i == input.size();
+  }
 
   // Keep both boundaries when a digraph could consume the next initial.
   static bool Matches(const std::string& input, const std::vector<std::string>& syllables) {
@@ -50,13 +70,14 @@ struct InitialHistory {
       const auto sep = data.find(',');
       auto item = data.substr(0, sep);
       auto colon = item.find(':');
-      if (colon >= 2 && colon <= kMaxKeys && colon + 1 < item.size()) {
+      const bool marker = colon == 1 && (item.front() == '@' || item.front() == '+');
+      if ((marker || colon >= 2) && colon <= kMaxKeys && colon + 1 < item.size()) {
         auto code = item.substr(0, colon);
         uint64_t tick = 0;
         const auto end = item.data() + item.size();
         auto parsed = std::from_chars(item.data() + colon + 1, end, tick);
         if (parsed.ec == std::errc{} && parsed.ptr == end && tick &&
-            code.find_first_not_of("bcdfghjklmnpqrstwxyz") == std::string_view::npos)
+            (marker || code.find_first_not_of("bcdfghjklmnpqrstwxyz") == std::string_view::npos))
           visit(code, tick);
       }
       if (sep == std::string_view::npos) break;
@@ -90,31 +111,44 @@ struct InitialHistory {
 template <typename Entry>
 struct InitialVotes : InitialHistory {
   const std::string& code;
-  std::vector<std::pair<uint64_t, std::shared_ptr<Entry>>> recent;
+  using Window = std::vector<std::pair<uint64_t, std::shared_ptr<Entry>>>;
+  Window recent, inferred;
 
   explicit InitialVotes(const std::string& input) : code(input) {}
-  void Observe(const std::string& value, const std::shared_ptr<Entry>& entry, uint64_t now) {
+  void Observe(const std::string& key, const std::string& value, const std::shared_ptr<Entry>& entry, uint64_t now) {
     const auto at = value.find(" i=");
     if (at == std::string::npos) return;
     const auto start = at + 3;
     Read(std::string_view(value).substr(start, value.find(' ', start) - start),
          [&](std::string_view keys, uint64_t tick) {
-      if (keys != code || tick >= now) return;
-      auto pos = std::lower_bound(recent.begin(), recent.end(), tick,
+      if (tick >= now) return;
+      bool derived = false;
+      if (keys == "@" || keys == "+") {
+        if (!MatchesRow(code, key, false)) {
+          if (!MatchesRow(code, key, true)) return;
+          derived = keys == "@";
+        }
+      } else if (keys != code) return;
+      auto& window = derived ? inferred : recent;
+      auto pos = std::lower_bound(window.begin(), window.end(), tick,
           [](const auto& row, uint64_t t) { return row.first > t; });
-      if (pos != recent.end() && pos->first == tick) return;
-      recent.emplace(pos, tick, entry);
-      if (recent.size() > kWindow) recent.pop_back();
+      if (pos != window.end() && pos->first == tick) return;
+      window.emplace(pos, tick, entry);
+      if (window.size() > kWindow) window.pop_back();
     });
   }
-  std::shared_ptr<Entry> Winner() const {
-    for (const auto& pick : recent) {
-      if (std::count_if(recent.begin(), recent.end(), [&](const auto& row) {
+  static std::shared_ptr<Entry> Majority(const Window& window) {
+    for (const auto& pick : window) {
+      if (std::count_if(window.begin(), window.end(), [&](const auto& row) {
             return row.second == pick.second;
           }) > kWindow / 2)
         return pick.second;
     }
     return nullptr;
+  }
+  std::shared_ptr<Entry> Winner() const {
+    auto exact = Majority(recent);
+    return exact ? exact : Majority(inferred);
   }
 };
 
