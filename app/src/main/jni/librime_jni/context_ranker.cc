@@ -33,6 +33,7 @@ struct Request {
   std::vector<double> learned_bonus;
   size_t learned_slot = std::string::npos;
   size_t head_size = 0;
+  bool movable_second = false;
 };
 struct Pending {
   Request request;
@@ -207,6 +208,17 @@ bool CaptureContextRanking(rime::Context* ctx, const std::string& schema) {
           ? ctx->get_property("cyime_segment_choices") : std::string();
   // The upstream filter deliberately leaves forgotten sentences on a later page.
   const auto blocked = first && first->code().size() > 1 ? pins::BlockedSentences(code) : std::set<std::string>();
+  // An unscored Chinese row (for instance a different syllable split) may
+  // sit between the two choices. Never displace a pin, English or a preference.
+  if (head.size() > 1 && first) {
+    const auto second = ChinesePhrase(head[1]);
+    const auto& word = head[1]->text();
+    request.movable_second = second && Language::intelligible(second, first) &&
+        second->start() == segment.start && second->entry().commit_count == 0 &&
+        !pins::IsPinned(code, word) && !blocked.count(word) &&
+        (preferred.empty() || preferred != ctx->input() + "\n" + word) &&
+        (choices.empty() || choices.find("\n" + word + "\n") == std::string::npos);
+  }
   for (size_t i = 0; use_model && first && i < head.size(); ++i) {
     const auto phrase = ChinesePhrase(head[i]);
     // A table's single English lookup code is not a Chinese syllable. Character-normalized
@@ -281,6 +293,7 @@ bool ApplyContextRanking(rime::Context* ctx, const std::string& schema, const st
     if (found != order.end() && static_cast<size_t>(found - order.begin()) > keep)
       std::rotate(order.begin() + keep, found, found + 1);
   }
+  const auto predicted = order.empty() ? std::string::npos : order.front();
   // Once the first word has been visible for a while, a late prediction
   // can still become the runner-up. Only move existing native candidates.
   if (!visible_first.empty() && !order.empty() && request.slots[supported.front()] == 0) {
@@ -292,15 +305,22 @@ bool ApplyContextRanking(rime::Context* ctx, const std::string& schema, const st
   }
   // Limit displacement by actual menu position. The second movable Chinese
   // candidate can be several places down when English or pinned rows intervene.
-  if (order.size() > 1 && request.slots[supported.front()] == 0 && order.front() != supported.front()) {
-    const auto first = std::find(order.begin(), order.end(), supported.front());
-    // A new native menu after a pause may have a different first word.
-    // Never rotate it back over the older, already visible one.
-    const size_t keep = !visible_first.empty() || request.slots[supported[1]] == 1 ? 1 : 0;
-    if (first > order.begin() + keep) std::rotate(order.begin() + keep, first, first + 1);
+  bool fill_second = false;
+  if (order.size() > 1 && request.slots[supported.front()] == 0) {
+    const auto runner = order.front() == predicted ? supported.front() : predicted;
+    if (runner != order.front()) {
+      const auto other = std::find(order.begin(), order.end(), runner);
+      if (request.slots[supported[1]] == 1 || request.movable_second) {
+        std::rotate(order.begin() + 1, other, other + 1);
+        fill_second = request.slots[supported[1]] != 1;
+      } else if (visible_first.empty()) {
+        std::rotate(order.begin(), other, other + 1);
+      }
+    }
   }
   const auto original = head;
   for (size_t i = 0; i < supported.size(); ++i) head[request.slots[supported[i]]] = original[request.slots[order[i]]];
+  if (fill_second) std::swap(head[1], head[request.slots[supported[1]]]);
   const bool changed = head != original;
   an<Menu> ranked;
   if (changed) {
