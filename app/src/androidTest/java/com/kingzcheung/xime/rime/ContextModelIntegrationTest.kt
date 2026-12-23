@@ -113,8 +113,25 @@ class ContextModelIntegrationTest {
             assertEquals("植物园", baseline.candidates.first().text)
             val result = ranked(type("zwy", "话说"))
             assertEquals("这玩意", result.candidates.first().text)
+            assertEquals("植物园", result.candidates[1].text)
             assertEquals(baseline.candidates.map { it.text }.toSet(), result.candidates.map { it.text }.toSet())
             assertTrue(engine.selectCandidate(0))
+            assertEquals("这玩意", engine.getProcessResult(true).committedText)
+        }
+    }
+
+    @Test fun aLatePredictionKeepsTheShownLeaderAndCanBeChosenSecond() {
+        for (id in listOf(ContextModelCatalog.LIGHT, ContextModelCatalog.STANDARD)) {
+            use(id)
+            val raw = type("zwy", "话说")
+            assertEquals("植物园", raw.candidates.first().text)
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+            while (engine.contextRankingState(raw.engineRevision) == 1 && System.nanoTime() < deadline)
+                Thread.sleep(10)
+            assertEquals(2, engine.contextRankingState(raw.engineRevision))
+            engine.refineContextResult(raw.engineRevision, raw.candidates.first().text)
+            assertEquals(listOf("植物园", "这玩意"), engine.getCandidates().take(2))
+            assertTrue(engine.selectCandidate(1))
             assertEquals("这玩意", engine.getProcessResult(true).committedText)
         }
     }

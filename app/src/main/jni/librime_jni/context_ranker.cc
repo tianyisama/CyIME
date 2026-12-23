@@ -192,6 +192,11 @@ bool CaptureContextRanking(rime::Context* ctx, const std::string& schema) {
   request.head_size = head.size();
   request.signature = Signature(head);
   const auto correction = first ? first->correction_marks() : "";
+  // A fully spelled word from the active dictionary (including imported
+  // packs) must not lose to a sentence built by splitting the same keys.
+  const bool dictionary_hit = first && !As<Sentence>(first) && first->code().size() > 1 &&
+      first->start() == segment.start && first->end() == segment.end && first->is_exact_match() &&
+      !first->fuzzy_spelling() && correction.find('=') == std::string::npos && first->spelt_in_full();
   const auto code = pins::ActiveCode(ctx);
   // Only an explicit majority for these exact initials can reserve a slot.
   // Ordinary full-pinyin frequency must still allow contextual alternatives.
@@ -207,6 +212,8 @@ bool CaptureContextRanking(rime::Context* ctx, const std::string& schema) {
     // A table's single English lookup code is not a Chinese syllable. Character-normalized
     // scores are also incomparable across languages; keep English/mixed words in their native slots.
     if (!phrase || !Language::intelligible(phrase, first) || pins::IsPinned(code, head[i]->text()) ||
+        (dictionary_hit && (As<Sentence>(phrase) || !phrase->spelt_in_full() ||
+            !phrase->is_exact_match() || (request.prefix.empty() && phrase == first))) ||
         (!blocked.empty() && As<Sentence>(phrase) && blocked.count(head[i]->text())) ||
         phrase->start() != first->start() || phrase->end() != first->end() ||
         phrase->code().size() != first->code().size() ||
@@ -242,7 +249,7 @@ bool CaptureContextRanking(rime::Context* ctx, const std::string& schema) {
   return !pending.handled;
 }
 
-bool ApplyContextRanking(rime::Context* ctx, const std::string& schema) {
+bool ApplyContextRanking(rime::Context* ctx, const std::string& schema, const std::string& visible_first) {
   std::string scene, prefix;
   if (!Scene(ctx, schema, &scene, &prefix)) return false;
   const auto shown = ctx->composition().back().menu;
@@ -273,6 +280,22 @@ bool ApplyContextRanking(rime::Context* ctx, const std::string& schema) {
     const size_t keep = std::max<size_t>(1, request.learned_slot);
     if (found != order.end() && static_cast<size_t>(found - order.begin()) > keep)
       std::rotate(order.begin() + keep, found, found + 1);
+  }
+  // Once the first word has been visible for a while, a late prediction
+  // can still become the runner-up. Only move existing native candidates.
+  if (!visible_first.empty() && !order.empty() && request.slots[supported.front()] == 0) {
+    auto shown_first = std::find_if(order.begin(), order.end(), [&](size_t i) {
+      return head[request.slots[i]]->text() == visible_first;
+    });
+    if (shown_first == order.end()) shown_first = std::find(order.begin(), order.end(), supported.front());
+    std::rotate(order.begin(), shown_first, shown_first + 1);
+  }
+  // Limit displacement by actual menu position. The second movable Chinese
+  // candidate can be several places down when English or pinned rows intervene.
+  if (order.size() > 1 && request.slots[supported.front()] == 0 && order.front() != supported.front()) {
+    const auto first = std::find(order.begin(), order.end(), supported.front());
+    const size_t keep = request.slots[supported[1]] == 1 ? 1 : 0;
+    if (first > order.begin() + keep) std::rotate(order.begin() + keep, first, first + 1);
   }
   const auto original = head;
   for (size_t i = 0; i < supported.size(); ++i) head[request.slots[supported[i]]] = original[request.slots[order[i]]];

@@ -58,6 +58,18 @@ internal val SIMPLIFIED_DICTIONARY_SCHEMES = setOf(
 internal class ImeSessionController(private val service: XimeInputMethodService) {
     @Volatile private var omissionPublication: Any? = null
     private var deferredContextRevision = 0L
+    private data class Presented(val session: Long, val revision: Long, val since: Long)
+    @Volatile private var presented: Presented? = null
+
+    // Count only time with a selectable menu on screen. A slow first render
+    // must not spend the model's opportunity to supply the initial winner.
+    private fun stableFirst(session: Long, revision: Long): String? {
+        val frame = presented ?: return null
+        val state = service.candidateState.value
+        if (frame.session != session || frame.revision != revision || state.engineRevision != revision ||
+            state.hasPrevPage || android.os.SystemClock.uptimeMillis() - frame.since < 48L) return null
+        return state.candidates.firstOrNull()
+    }
 
     internal fun onContextPredictionReady(revision: Long) {
         service.mainHandler.post {
@@ -75,7 +87,8 @@ internal class ImeSessionController(private val service: XimeInputMethodService)
                 }
                 if (service.uiState.value.inputSessionId != ui.inputSessionId ||
                     service.keyRouter.hasPendingCandidateCommit) return@postRimeJob
-                val result = service.rimeEngine.refineContextResult(revision) ?: return@postRimeJob
+                val result = service.rimeEngine.refineContextResult(revision,
+                    stableFirst(ui.inputSessionId, revision)) ?: return@postRimeJob
                 val transformed = service.candidateTransform.transformFor(result)
                 withContext(Dispatchers.Main) {
                     if (service.uiState.value.inputSessionId == ui.inputSessionId &&
@@ -103,6 +116,11 @@ internal class ImeSessionController(private val service: XimeInputMethodService)
 
     private fun scheduleOmission(ascii: Boolean) {
         val state = service.candidateState.value
+        val session = service.uiState.value.inputSessionId
+        val shown = presented
+        if (ascii || state.inputText.isEmpty() || state.candidates.isEmpty()) presented = null
+        else if (shown?.session != session || shown.revision != state.engineRevision)
+            presented = Presented(session, state.engineRevision, android.os.SystemClock.uptimeMillis())
         if (state.engineRevision == omissionRevision) return
         // A completed pause lookup remains completed after a presentation-only reorder. An in-flight
         // lookup still needs a fresh snapshot because its old candidate revision will be rejected.
@@ -166,7 +184,8 @@ internal class ImeSessionController(private val service: XimeInputMethodService)
                         service.rimeEngine.contextRankingState(corrected.engineRevision)
                     } },
                     finish = { expired -> withContext(service.keyProcessingDispatcher) {
-                        service.rimeEngine.finishOmissionPublication(corrected, expired)
+                        service.rimeEngine.finishOmissionPublication(corrected, expired,
+                            stableFirst(ui.inputSessionId, state.engineRevision))
                     } },
                 ) ?: return@launch
                 val transformed = withContext(service.keyProcessingDispatcher) { service.candidateTransform.transformFor(result) }

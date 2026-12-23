@@ -2755,19 +2755,22 @@ class RimeEngine {
         withDisplayPreedit(after)
     }
 
-    internal fun refineContextResult(revision: Long): RimeProcessResult? = locked {
+    internal fun refineContextResult(revision: Long): RimeProcessResult? =
+        refineContextResult(revision, null)
+
+    internal fun refineContextResult(revision: Long, visibleFirst: String?): RimeProcessResult? = locked {
         if (!isCandidateRevisionCurrent(revision) || !isInitialized || !nativeHasSession() ||
             nativeIsMaintaining() || nativeIsAsciiMode() || nativeHasPrevPage() ||
             nativeGetInput().isNullOrEmpty()) return@locked null
         nativeCaptureContextRanking()
         com.kingzcheung.xime.model.ContextPrediction.request(revision)
-        if (!nativeApplyContextRanking()) return@locked null
+        if (!nativeApplyContextRanking(visibleFirst)) return@locked null
         val after = nativeGetProcessResult(true)
         candidateRefinements.record(revision, candidateRevision.incrementAndGet())
         withDisplayPreedit(after)
     }
     private external fun nativeCaptureContextRanking(): Boolean
-    private external fun nativeApplyContextRanking(): Boolean
+    private external fun nativeApplyContextRanking(visibleFirst: String?): Boolean
     private external fun nativeContextRankingState(): Int
     private external fun nativeSuppressContextRanking()
     private external fun nativeReloadSessionAfterMaintenance(): Boolean
@@ -2798,12 +2801,13 @@ class RimeEngine {
         if (!com.kingzcheung.xime.model.ContextPrediction.isActive) 0 else nativeContextRankingState()
     }
 
-    internal fun finishOmissionPublication(original: RimeProcessResult, suppressLateResult: Boolean): RimeProcessResult? = locked {
+    internal fun finishOmissionPublication(original: RimeProcessResult, suppressLateResult: Boolean,
+                                           visibleFirst: String? = null): RimeProcessResult? = locked {
         if (!isInitialized || !nativeHasSession() || !isCandidateRevisionCurrent(original.engineRevision)) return@locked null
         if (suppressLateResult) {
             nativeSuppressContextRanking()
             original
-        } else refineContextResult(original.engineRevision) ?: original
+        } else refineContextResult(original.engineRevision, visibleFirst) ?: original
     }
 
     @androidx.annotation.WorkerThread

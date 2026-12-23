@@ -1906,9 +1906,9 @@ public:
         return session && cyime::CaptureContextRanking(session->context(), session->schema()->schema_id());
     }
 
-    bool applyContextRanking() {
+    bool applyContextRanking(const std::string& visible_first) {
         auto session = session_id_ ? rime::Service::instance().GetSession(session_id_) : nullptr;
-        return session && cyime::ApplyContextRanking(session->context(), session->schema()->schema_id());
+        return session && cyime::ApplyContextRanking(session->context(), session->schema()->schema_id(), visible_first);
     }
 
     void suppressContextRanking() {
@@ -3578,8 +3578,9 @@ Java_com_kingzcheung_xime_rime_RimeEngine_nativeCaptureContextRanking(JNIEnv*, j
 }
 
 JNIEXPORT jboolean JNICALL
-Java_com_kingzcheung_xime_rime_RimeEngine_nativeApplyContextRanking(JNIEnv*, jobject) {
-    return Rime::Instance().applyContextRanking() ? JNI_TRUE : JNI_FALSE;
+Java_com_kingzcheung_xime_rime_RimeEngine_nativeApplyContextRanking(JNIEnv* env, jobject, jstring first) {
+    return Rime::Instance().applyContextRanking(first ? CandidateUtf8(env, first) : std::string())
+        ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT jint JNICALL
