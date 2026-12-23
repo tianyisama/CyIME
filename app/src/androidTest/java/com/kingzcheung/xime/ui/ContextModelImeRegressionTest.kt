@@ -27,7 +27,7 @@ import java.io.File
 
 /** Run on an isolated device with the catalog models staged, including its real pause-correction scheduler. */
 class ContextModelImeRegressionTest {
-    private val renderedHeads = mutableListOf<String>()
+    private val renderedHeads = mutableListOf<List<String>>()
     @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
     private val engine = RimeEngine.getInstance()
 
@@ -106,10 +106,12 @@ class ContextModelImeRegressionTest {
             }
             val start = android.os.SystemClock.uptimeMillis()
             while (android.os.SystemClock.uptimeMillis() - start < 2_500) {
-                val config = rule.onAllNodesWithTag("bar-candidate:0").fetchSemanticsNodes().firstOrNull()?.config
                 val textKey = androidx.compose.ui.semantics.SemanticsProperties.Text
-                val shown = if (config != null && config.contains(textKey)) config[textKey].joinToString { it.text } else ""
-                if (shown.isNotEmpty()) renderedHeads += shown
+                val shown = (0..1).map { index ->
+                    val config = rule.onAllNodesWithTag("bar-candidate:$index").fetchSemanticsNodes().firstOrNull()?.config
+                    if (config != null && config.contains(textKey)) config[textKey].joinToString { it.text } else ""
+                }
+                if (shown.first().isNotEmpty()) renderedHeads += shown
                 val frame = engine.readQueuedComposition()
                 if (frame != null && frame.input == code) {
                     frames += frame
@@ -161,10 +163,16 @@ class ContextModelImeRegressionTest {
         assertEquals("Stopped input must settle", 1,
             tail.map { it.candidates.map { c -> c.text } to it.preedit }.distinct().size)
         assertEquals("No background revision loop", 1, tail.map { it.engineRevision }.distinct().size)
-        val ranked = renderedHeads.indexOfFirst { it.contains("乱七八杂") }
-        assertTrue("The model result must be rendered", ranked >= 0)
+        val ranked = renderedHeads.indexOfFirst { row -> row.any { it.contains("乱七八杂") } }
+        assertTrue("Prediction must be visible in the first two positions: ${renderedHeads.distinct()}", ranked >= 0)
+        assertTrue("A settled prediction should remain selectable: ${renderedHeads.last()}",
+            renderedHeads.last().any { it.contains("乱七八杂") })
+        val settled = renderedHeads.indexOfFirst { row ->
+            row.first().contains("乱七八杂") || row.first().contains("乱七八糟")
+        }
+        assertTrue("Missing final correction or prediction", settled >= 0)
         assertFalse("The intermediate correction menu must not flash over the ranked frame",
-            renderedHeads.drop(ranked + 1).any { it.contains("乱七八咋") })
+            renderedHeads.drop(settled + 1).any { it.first().contains("乱七八咋") })
     }
 
     private fun shell(command: String): String = ParcelFileDescriptor.AutoCloseInputStream(
