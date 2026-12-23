@@ -50,6 +50,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.semantics.contentDescription
@@ -136,6 +137,7 @@ data class CandidatePageState(
     val singleCharacterSourceSize: Int = 0,
     /** 连续两个相同声母也要在切换音节时将左栏滚回首项。 */
     val railSyllableStart: Int? = null,
+    val selectionOwner: Any? = null,
 )
 
 /**
@@ -259,7 +261,7 @@ private fun CandidatePageContent(
     val isPinyinRail = state.railPinyinOptions.isNotEmpty()
     // 中间候选区滚动；翻页 = 滚动一屏
     val listState = remember { LazyListState() }
-    LaunchedEffect(state.engineRevision, state.singleCharFilter, state.strokeCode) {
+    LaunchedEffect(state.selectionOwner ?: state.engineRevision, state.singleCharFilter, state.strokeCode) {
         if (listState.firstVisibleItemIndex != 0 || listState.firstVisibleItemScrollOffset != 0)
             listState.scrollToItem(0)
     }
@@ -414,11 +416,16 @@ private fun CandidatePageContent(
                     val rowWidthUnits = with(LocalDensity.current) {
                         ExpandedCandidatePager.rowWidthUnits(maxWidth.toPx(), density * fontScale * candidateTextSize / 18f)
                     }
-                    val candidateRows = remember(state.candidates, rowWidthUnits, showComments) {
+                    val latch = remember { PagePressLatch() }
+                    val incoming = PagePressFrame(state.selectionOwner, state.candidates, callbacks)
+                    val latest by rememberUpdatedState(incoming)
+                    val frame = latch.shown(incoming)
+                    val entries = frame.entries
+                    val candidateRows = remember(entries, rowWidthUnits, showComments) {
                         // Only layout measurements omit annotations; selection keeps the original entry.
-                        val all = state.candidates.map { RimeCandidate(it.text, if (showComments) it.comment else "") }
+                        val all = entries.map { RimeCandidate(it.text, if (showComments) it.comment else "") }
                         ExpandedCandidatePager.flowRows(all.indices.toList(), all, rowWidthUnits)
-                            .map { row -> row.map { state.candidates[it] } }
+                            .map { row -> row.map { entries[it] } }
                     }
                     if (state.singleCharFilter && callbacks.onMoreSingleCharacters != null) {
                         val requestMore by rememberUpdatedState(callbacks.onMoreSingleCharacters)
@@ -438,6 +445,8 @@ private fun CandidatePageContent(
                             .weight(if (hasStrokeRow && (matchKeyboard || compactRail)) 3f else 1f)
                             .onSizeChanged { viewportHeightPx = it.height }
                             .gamepadScrollRegion(listState, horizontal = false)
+                            .candidatePressEvents(latch, { latch.press(latest, it) }, latch::release)
+                            .drawWithContent { drawContent(); latch.draw(frame, android.os.SystemClock.uptimeMillis()) }
                             .testTag("expanded-candidates"),
                         state = listState,
                         flingBehavior = rememberCandidateFlingBehavior(),
@@ -464,8 +473,8 @@ private fun CandidatePageContent(
                                         entry = entry,
                                         textSizeSp = candidateTextSize,
                                         showComment = showComments,
-                                        onClick = { callbacks.onCandidateSelect(entry) },
-                                        onLongClick = { callbacks.onCandidateLongPress?.invoke(entry) },
+                                        onClick = { latch.select(latest, entry) },
+                                        onLongClick = { latch.select(latest, entry, longPress = true) },
                                         textColor = state.textColor,
                                         modifier = Modifier.testTag("expanded-candidate:${entry.globalIndex}")
                                     )

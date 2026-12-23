@@ -18,6 +18,10 @@ import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.kingzcheung.xime.ui.keyboard.CandidateBar
+import com.kingzcheung.xime.ui.keyboard.CandidateEntry
+import com.kingzcheung.xime.ui.keyboard.CandidatePage
+import com.kingzcheung.xime.ui.keyboard.CandidatePageCallbacks
+import com.kingzcheung.xime.ui.keyboard.CandidatePageState
 import com.kingzcheung.xime.ui.keyboard.CandidateBarCallbacks
 import com.kingzcheung.xime.ui.keyboard.CandidateBarState
 import com.kingzcheung.xime.ui.keyboard.CandidateBarVisuals
@@ -65,4 +69,27 @@ class CandidatePressSnapshotTest {
     @Test fun aMissingCandidateIsNeverReplacedByItsOldSlot() { tap(true, remove = true) }
     @Test fun unchangedCandidateIsSelected() { tap(false) }
     @Test fun candidatePressedBeforeReorderingKeepsItsIdentity() { tap(true) }
+
+    @Test fun expandedCandidateKeepsItsDownTimeWordAndRevision() {
+        val revision = mutableStateOf(1L)
+        val selected = mutableListOf<Pair<Long, String>>()
+        rule.setContent {
+            val current = revision.value
+            val entries = listOf(CandidateEntry(if (current == 1L) "点点你的" else "电电你的", globalIndex = 8))
+            Box(Modifier.width(400.dp).height(260.dp)) {
+                CandidatePage(
+                    CandidatePageState(candidates = entries, engineRevision = current,
+                        backgroundColor = Color.White, textColor = Color.Black, selectionOwner = "diandiannide"),
+                    CandidatePageCallbacks(onCandidateSelect = { selected += current to it.text })
+                )
+            }
+        }
+        val cell = rule.onNodeWithTag("expanded-candidate:8")
+        cell.performTouchInput { down(center) }
+        rule.runOnIdle { revision.value = 2L }
+        rule.waitForIdle()
+        cell.assertTextContains("点点你的", substring = true)
+        cell.performTouchInput { up() }
+        rule.runOnIdle { assertEquals(listOf(1L to "点点你的"), selected) }
+    }
 }

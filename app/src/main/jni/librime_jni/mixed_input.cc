@@ -1132,7 +1132,12 @@ class MixedOrder : public Filter {
     const auto& raw_input = engine_->context()->input();
     const bool explicit_english = mixed->explicit_word() ||
         std::any_of(raw_input.begin(), raw_input.end(), [](char ch) { return ch >= 'A' && ch <= 'Z'; });
-    const bool learned_chinese = phrase && !corrected && phrase->entry().commit_count > 0 &&
+    // An inferred Latin span can look more frequent than a rare but exactly
+    // spelled dictionary name. Keep explicit English and normal sentence scoring.
+    const bool protected_chinese = phrase && !corrected &&
+        (phrase->entry().commit_count > 0 ||
+         (!keys_merged_ && genuine->type() == "phrase" && phrase->code().size() >= 2 &&
+          phrase->is_exact_match() && phrase->spelt_in_full())) &&
         !std::any_of(first->text().begin(), first->text().end(), IsLetter);
     double gap = 0;
     int place;  // 0 first, 1 second, -1 left out
@@ -1178,7 +1183,7 @@ class MixedOrder : public Filter {
       }
     }
     if (mixed->completion() && first && place == 0) place = 1;
-    if (covers && learned_chinese && !explicit_english && place == 0) place = 1;
+    if (covers && protected_chinese && !explicit_english && place == 0) place = 1;
     if (!mixed->completion() && mixed->explicit_word() && genuine && genuine->type() == "sentence" &&
         first->text() != mixed->text()) place = 0;
     // A promoted correction can hide the literal Chinese sentence in slot two.

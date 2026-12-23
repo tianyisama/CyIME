@@ -2116,7 +2116,7 @@ fun KeyboardView(
                 glidePreviewText = glideCandidatePreview.value,
                 isGlidePreview = liveGlide != null || englishGlide != null,
                 directEnglishInput = state.isAsciiMode || state.inputProfile.typesLettersDirectly,
-                selectionOwner = listOf(state.inputSessionId, state.currentSchemaId, expandedDataMode,
+                selectionOwner = listOf(state.inputSessionId, state.currentSchemaId, candidatePageExpanded || candidateStripExtended,
                     singleCharFilter, strokeCode, glossSwap, showHandwritingCandidates),
                 handwritingReadings = handwritingChinese || handwritingJapanese,
                 auxCodeShown = auxBarChipShown,
@@ -2490,17 +2490,21 @@ fun KeyboardView(
                         remainingCandidates(entries, visibleBarCandidates, expandedOnlyIndices)
                     }
                 }
-                var lastExpandedFrame by remember(candidatePageOpening, state.inputSessionId, singleCharFilter, strokeCode) {
-                    mutableStateOf(0L to emptyList<CandidateEntry>())
+                val pageOwner = listOf(state.inputSessionId, state.currentSchemaId, cs.inputText,
+                    singleCharFilter, strokeCode, sentenceEdit, showHandwritingCandidates)
+                var lastExpandedFrame by remember(candidatePageOpening, pageOwner) {
+                    mutableStateOf<Pair<CandidateState, List<CandidateEntry>>?>(null)
                 }
                 val expandedReady = cs.expandedCandidatesLoaded && visibleBarUsesExpanded &&
                     visibleBarCandidateRevision == cs.engineRevision
                 SideEffect {
-                    if (expandedReady) lastExpandedFrame = cs.engineRevision to currentEntries
+                    if (expandedReady) lastExpandedFrame = cs to currentEntries
                 }
                 // Keep the previous frame until both sides have measured the new revision.
-                val expandedEntries = if (!expandedReady && cs.candidates.isNotEmpty()) lastExpandedFrame.second else currentEntries
-                val displayedExpandedRevision = if (!expandedReady && cs.candidates.isNotEmpty()) lastExpandedFrame.first else cs.engineRevision
+                val retained = lastExpandedFrame.takeIf { !expandedReady && cs.candidates.isNotEmpty() }
+                val expandedEntries = retained?.second ?: currentEntries
+                val expandedSource = retained?.first ?: cs
+                val displayedExpandedRevision = expandedSource.engineRevision
                 val candidateQwerty = remember(configVersion, keyboardState, state.inputProfile,
                     inputPreferences.splitKeyboardEnabled, underlyingPage) {
                     val ascii = keyboardState is KeyboardLayoutState.English
@@ -2530,6 +2534,7 @@ fun KeyboardView(
                         } ?: expandedEntries,
                         barHasCandidates = sentenceEdit == null && visibleBarCandidates.isNotEmpty(),
                         engineRevision = displayedExpandedRevision,
+                        selectionOwner = pageOwner,
                         associationCandidates = if (sentenceEdit != null) emptyList() else barAssociationWords.drop(barAssociationCount),
                         // 笔画筛选仅在开启了「笔画与声调辅助」或「笔画辅助」时显示，关闭后不干扰双拼直接辅助或普通展开选词。
                         onStroke = if (expandedStrokeFilterAllowed) ::addCandidateStroke else null,
@@ -2564,6 +2569,16 @@ fun KeyboardView(
                                 if (sentenceWordsCode == sentenceCode && sentenceWordsSelection == sentenceSelected) sentenceWords.getOrNull(entry.globalIndex)?.let {
                                     selectSentenceCandidate(it)
                                 }
+                                return@CandidatePageCallbacks
+                            }
+                            val snapshotSelect = callbacks.candidateMenu.onSnapshotCandidateSelect
+                            if (expandedSource.isComposing && !expandedSource.showsCalculator &&
+                                !expandedSource.isShowingRecentClipboard && expandedSource.pendingEnglishText.isEmpty() &&
+                                snapshotSelect != null) {
+                                if (expandedSource.expandedCandidates.getOrNull(entry.globalIndex)?.text != entry.text)
+                                    return@CandidatePageCallbacks
+                                clearCandidateStroke()
+                                snapshotSelect(expandedSource, entry.globalIndex, true)
                                 return@CandidatePageCallbacks
                             }
                             if (!expandedReady || !candidateState.value.expandedCandidatesLoaded) return@CandidatePageCallbacks
