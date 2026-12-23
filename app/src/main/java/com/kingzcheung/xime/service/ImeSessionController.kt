@@ -66,7 +66,7 @@ internal class ImeSessionController(private val service: XimeInputMethodService)
     private fun stableFirst(session: Long, revision: Long): String? {
         val frame = presented ?: return null
         val state = service.candidateState.value
-        if (frame.session != session || frame.revision != revision || state.engineRevision != revision ||
+        if (frame.since == 0L || frame.session != session || frame.revision != revision || state.engineRevision != revision ||
             state.hasPrevPage || android.os.SystemClock.uptimeMillis() - frame.since < 48L) return null
         return state.candidates.firstOrNull()
     }
@@ -119,8 +119,17 @@ internal class ImeSessionController(private val service: XimeInputMethodService)
         val session = service.uiState.value.inputSessionId
         val shown = presented
         if (ascii || state.inputText.isEmpty() || state.candidates.isEmpty()) presented = null
-        else if (shown?.session != session || shown.revision != state.engineRevision)
-            presented = Presented(session, state.engineRevision, android.os.SystemClock.uptimeMillis())
+        else if (shown?.session != session || shown.revision != state.engineRevision) {
+            val next = Presented(session, state.engineRevision, 0L)
+            presented = next
+            // Compose can spend a frame measuring the expanded grid and its new suffix.
+            // Start the grace period after traversal, only if that menu is still current.
+            android.view.Choreographer.getInstance().postFrameCallback {
+                if (presented === next) service.mainHandler.post {
+                    if (presented === next) presented = next.copy(since = android.os.SystemClock.uptimeMillis())
+                }
+            }
+        }
         if (state.engineRevision == omissionRevision) return
         // A completed pause lookup remains completed after a presentation-only reorder. An in-flight
         // lookup still needs a fresh snapshot because its old candidate revision will be rejected.
