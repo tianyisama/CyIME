@@ -1585,7 +1585,8 @@ public:
             rows.push_back({c->text(), c->comment(), genuine->type(), std::to_string(c->quality()),
                             std::to_string(i), std::to_string(c->start()), std::to_string(c->end()),
                             phrase ? std::to_string(phrase->weight()) : "",
-                            phrase ? phrase->code().ToString() : "", components});
+                            phrase ? phrase->code().ToString() : "", components,
+                            phrase ? std::to_string(phrase->entry().spelling_credibility) : ""});
         }
         return rows;
     }

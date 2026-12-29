@@ -1,3 +1,5 @@
+# Preserve the line separators used by the shipped correction schema.
+app/src/main/assets/rime_chinese/t9_pinyin.schema.yaml text eol=lf
 
 # Preserve the exact upstream Japanese dictionaries and notices.
 app/src/main/assets/rime_japanese/jaroomaji.* -whitespace

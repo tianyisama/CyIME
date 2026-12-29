@@ -50,11 +50,11 @@ class FullPinyinCorrectionTest {
 
     @Test fun pureInitialsHaveTheSameCredibilityWithNeighborsEnabled() {
         for ((code, word) in listOf("wsh" to "晚上好", "wsm" to "为什么", "zsh" to "早上好")) {
-            fun weight(map: String): String {
+            fun credibility(map: String): String {
                 type(code, map)
-                return engine.inspectCandidates(500).first { it[0] == word }[7]
+                return engine.inspectCandidates(500).first { it[0] == word }[10]
             }
-            assertEquals(code, weight(""), weight(neighbors))
+            assertEquals(code, credibility(""), credibility(neighbors))
         }
     }
 
