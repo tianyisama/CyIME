@@ -50,6 +50,63 @@ class FixedPhraseTest {
         }
     }
 
+    @Test fun rollbackOnlyTouchesTheMostRecentMatchingTransactionOnce() = isolated {
+        val file = File(InstrumentationRegistry.getInstrumentation().targetContext.cacheDir, "retry-undo.userdb.txt")
+        fun entries(word: String): List<String> {
+            // ESC finishes the preceding pending Rime transaction. Otherwise the
+            // baseline export lags one pick behind the snapshot after undo.
+            engine.clearQueuedComposition()
+            engine.processKeyAndGetResult(0xff1b, 0)
+            assertTrue(engine.exportUserDict(file.absolutePath))
+            return file.readLines().filter { it.split('\t').getOrNull(1) == word }.sorted()
+        }
+        for ((keys, word) in listOf("miao" to "喵", "zsh" to "早上好")) {
+            repeat(3) { pick(keys, word) }
+            val original = entries(word)
+            assertTrue("No learned row for $word", original.isNotEmpty())
+            pick(keys, word)
+            assertEquals(1, engine.unlearn("$word\t1", latestOnly = true))
+            assertEquals("Undo must restore prior votes for $keys", original, entries(word))
+            assertEquals(0, engine.unlearn("$word\t1", latestOnly = true))
+            assertEquals("A duplicate rejection cannot charge an older selection", original, entries(word))
+            pick("nihao", "你好")
+            assertEquals(0, engine.unlearn("$word\t1", latestOnly = true))
+            assertEquals(original, entries(word))
+        }
+    }
+
+    @Test fun sameKeyRetryDoesNotRepeatTheLastTwoDeletedChoices() = isolated {
+        val history = engine.rejectedCommit
+        val keys = "miao"
+        fun retype(deleted: String): List<String> {
+            engine.clearQueuedComposition()
+            val context = CursorText.join("", "", deleted)
+            for (key in keys) engine.processQueuedLetterKeyAndGetResult(key.code, 0, context)
+            engine.refineOmission(engine.currentCandidateRevision())
+            return engine.getAllCandidates(64).map { it.text }
+        }
+        try {
+            val initial = menu(keys)
+            val first = initial.first()
+            assertEquals(first, choose(first).committedText)
+            assertEquals(first, history.beforeBackspace(first, false))
+            assertEquals(1, engine.unlearn("$first\t1", latestOnly = true))
+            val next = retype(first)
+            assertTrue("The old word must still be selectable: $next", next.indexOf(first) in 1..2)
+            val second = next.first()
+            assertEquals(second, choose(second).committedText)
+            assertEquals(second, history.beforeBackspace(second, false))
+            assertEquals(1, engine.unlearn("$second\t1", latestOnly = true))
+            val last = retype(second)
+            assertTrue("New first choice needed: $last", last.first() !in setOf(first, second))
+            assertTrue(last.containsAll(listOf(first, second)))
+            assertEquals(first, choose(first).committedText)
+            assertEquals(first, menu(keys).first())
+        } finally {
+            history.clear()
+        }
+    }
+
     @Test fun associationReplacesThePrefixVoteAndSupportsFullSpelling() = isolated {
         repeat(3) {
             pick("zsh", "早上")

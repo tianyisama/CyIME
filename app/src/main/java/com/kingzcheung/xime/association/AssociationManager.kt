@@ -93,8 +93,12 @@ object AssociationManager {
 
     fun recordSelection(context: String, text: String) { fusionEngine?.recordSelection(context, text) }
 
-    internal fun undoSelection(word: String) {
-        synchronized(this) { learningCache }?.undoSelection(word)
+    internal fun undoRejectedInput(word: String) {
+        fusionEngine?.undoRejectedInput(word)
+    }
+
+    internal fun endInputUndo() {
+        synchronized(this) { learningCache }?.endInputUndo()
     }
 
     internal fun selectionLearningEnabled(): Boolean =
@@ -176,6 +180,7 @@ object AssociationManager {
     
     @Synchronized fun release() {
         generation.incrementAndGet()
+        learningCache?.endInputUndo()
         fusionEngine = null
     }
 

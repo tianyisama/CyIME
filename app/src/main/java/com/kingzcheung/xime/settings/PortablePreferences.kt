@@ -23,7 +23,7 @@ internal object PortablePreferences {
         "SpaceCommitPrediction" to Flag("space_commit_association", false),
         "DeleteSkipsPrediction" to Flag("delete_skips_association", false),
         "DeletionHomophones" to Flag(SettingsPreferences.KEY_DELETE_RECOVERY, false),
-        "UnlearnRejected" to Flag("unlearn_rejected_commit", false),
+        "UnlearnRejected" to Flag("unlearn_rejected_commit", true),
         "KeySound" to Flag("sound_enabled", true),
     )
     private val display = mapOf(

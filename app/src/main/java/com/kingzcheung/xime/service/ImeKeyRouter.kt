@@ -2370,7 +2370,11 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                                 service.lastClearedDocument = ic.clearDocument(document, limit,
                                     stillCurrent = { service.editorConnection() === ic }, beforeOnly = beforeOnly)
                             }
-                            if (service.lastClearedDocument == null) service.lastClearedText = composedText
+                            if (service.lastClearedDocument == null) {
+                                service.lastClearedText = composedText
+                                rejected = null
+                                service.rimeEngine.rejectedCommit.clear()
+                            }
                         }
                         rejected?.let(::unlearnRejectedCommit)
                     }
@@ -3683,16 +3687,18 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
     }
 
     /**
-     * 「删掉刚上屏的词不学习」（默认关）和「自动记下打错的句子」（默认关）：这一下退格（或上滑清空）
+     * 「删掉刚上屏的词不学习」（默认开）和「自动记下打错的句子」（默认关）：这一下退格（或上滑清空）
      * 把 Rime 刚上屏的那段整个删掉时，返回那段。两个开关都关着、没有在跟踪时不读输入框。主线程调用。
      */
     private fun rejectedCommitBefore(clearing: Boolean): String? {
         val tracker = service.rimeEngine.rejectedCommit
-        val needed = tracker.neededLength()
+        val needed = tracker.editorLength()
         if (needed == 0) return null
         val ic = service.currentInputConnection
         val wanted = SettingsPreferences.isUnlearnRejectedCommit(service) || com.kingzcheung.xime.report.TypoReports.tracking()
-        if (!wanted || service.uiState.value.inputTarget.isInternal || ic == null) {
+        if (!wanted || service.uiState.value.inputTarget.isInternal || ic == null || service.isSecretEditor() ||
+            com.kingzcheung.xime.settings.IncognitoState.active ||
+            (service.currentInputEditorInfo?.imeOptions ?: 0) and android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING != 0) {
             tracker.clear()
             return null
         }
@@ -3705,11 +3711,14 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
     /** 刚上屏的一段被整段删掉：记进「打错的句子」；开着「删掉刚打的词不学习」时在引擎线程上减去这一次学习。 */
     private fun unlearnRejectedCommit(word: String) {
         com.kingzcheung.xime.report.TypoReports.onWholeDeleted(word)
-        if (!SettingsPreferences.isUnlearnRejectedCommit(service)) return
+        if (!SettingsPreferences.isUnlearnRejectedCommit(service)) {
+            service.rimeEngine.rejectedCommit.clear()
+            return
+        }
         // 繁体输出时词库里记的是简体（#698），减学习按简体对；输入框里比对仍用显示的 word。
-        com.kingzcheung.xime.association.AssociationManager.undoSelection(service.rimeEngine.learnedText(word))
+        service.predictionManager.undoRejectedInput(service.rimeEngine.learnedText(word))
         val taken = service.rimeEngine.unlearn("${service.rimeEngine.learnedText(word)}\t1" +
-            service.rimeEngine.rejectedCommit.takePairUndo(word))
+            service.rimeEngine.rejectedCommit.takePairUndo(word), latestOnly = true)
         Log.d(XimeInputMethodService.TAG, "rejected commit unlearned: $taken")
     }
 
@@ -3959,7 +3968,9 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                         dismissClipboardStrip()
                         return@withEditor null
                     }
-                    val word = rejectedCommitBefore(clearing = false)
+                    val tracked = service.currentInputConnection as? TrackedInputConnection
+                    val acceptedBefore = tracked?.acceptedBackspaces
+                    var word = rejectedCommitBefore(clearing = false)
                     val digitsBefore = if (candState.isDigitPhraseList) digitPhraseContext() else null
                     val offer = SettingsPreferences.isDeleteRecovery(service) &&
                         deletionRecovery.shouldOffer(owner, android.os.SystemClock.uptimeMillis(), hold != null,
@@ -3967,7 +3978,12 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                     val before = if (offer && !candState.isDigitPhraseList) characterAboutToBeDeleted() else null
                     finishNumberRunBeforeDelete()
                     service.sendDeleteKey()
-                    if (owner != service.uiState.value.inputSessionId) return@withEditor word
+                    if (tracked == null || tracked !== service.currentInputConnection ||
+                        tracked.acceptedBackspaces == acceptedBefore || owner != service.uiState.value.inputSessionId) {
+                        service.rimeEngine.rejectedCommit.clear()
+                        word = null
+                    }
+                    if (owner != service.uiState.value.inputSessionId) return@withEditor null
                     val current = service.candidateState.value
                     if (current !== candState && (current.isComposing || current.inputText.isNotEmpty() ||
                             current.associationCandidates.isNotEmpty() || current.isShowingRecentClipboard)) return@withEditor word
@@ -4215,6 +4231,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
             val autoSpace = !isT9 && wordsAutoSpaceAfter(fullCommitText)
             val delivered = deliverCandidateCommit(PendingCandidateCommit(
                 InputCommandOwner.requireOwner(), if (autoSpace) "$fullCommitText " else fullCommitText, isT9,
+                t9Input = if (isT9) snapshot.engineInput.ifEmpty { snapshot.inputText } else "",
                 rememberContinuation = explicitChoice && glideInput == null && snapshot.inputText.isNotEmpty()
             ))
             if (delivered.accepted && !isT9) learnGlide(glideEntry, snapshot, glideInput ?: snapshot.inputText)
@@ -4329,7 +4346,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
             } },
             accepted = {
                 // Learning failure is diagnostic; it must never undo accepted text.
-                if (it.t9 && it.learnSelection && !service.rimeEngine.t9MemorizeSelection(it.text)) {
+                if (it.t9 && it.learnSelection && !service.rimeEngine.t9MemorizeSelection(it.text, it.t9Input)) {
                     FileLogger.w("ImeKeyRouter", "Selected T9 phrase was committed but learning failed (missing captured code or dictionary write failure)")
                 }
                 if (it.t9) service.rimeEngine.clearQueuedT9Composition() else service.rimeEngine.clearQueuedComposition()

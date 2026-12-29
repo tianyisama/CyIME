@@ -5,6 +5,61 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class RejectedCommitTest {
+    @Test fun onlyTheLastFullyRemovedWordWithinTheWindowQualifies() {
+        var now = 1L
+        val tracker = RejectedCommit { now }
+        tracker.composing("miao")
+        tracker.committed("喵", true)
+        now += 5_001
+        assertNull(tracker.beforeBackspace("喵", false))
+        tracker.composing("miao")
+        tracker.committed("喵", true)
+        assertEquals("喵", tracker.beforeBackspace("喵", false))
+        assertNull(tracker.retryFor("妙") { it })
+        assertEquals("miao\n喵\n", tracker.retryFor("喵") { it })
+        now += 5_001
+        assertNull(tracker.retryFor("喵") { it })
+    }
+
+    @Test fun repeatedRejectionsAreLocalBoundedAndCanBeOverridden() {
+        val tracker = RejectedCommit { 1L }
+        fun reject(text: String, spelling: String = "miao"): String? {
+            tracker.composing(spelling)
+            tracker.committed(text, true)
+            tracker.delivered(text)
+            assertEquals(text, tracker.beforeBackspace(text, false))
+            return tracker.retryFor(text) { it }
+        }
+        assertEquals("miao\n喵\n", reject("喵"))
+        assertEquals("miao\n秒\n喵\n", reject("秒"))
+        assertEquals("miao\n苗\n秒\n喵\n", reject("苗"))
+        assertEquals("miao\n庙\n苗\n秒\n", reject("庙"))
+        assertEquals("miao\n秒\n", reject("秒"))
+        assertEquals("m\n吗\n", reject("吗", "m"))
+        tracker.clear()
+        assertNull(tracker.retryFor("吗") { it })
+        reject("苗")
+        tracker.delivered("外部输入")
+        assertNull(tracker.retryFor("苗") { it })
+    }
+
+    @Test fun onlyAnAcceptedCommitAtItsOriginalPositionCanBeRejected() {
+        val tracker = RejectedCommit { 1L }
+        tracker.committed("秒", true)
+        assertEquals(0, tracker.editorLength())
+        tracker.delivered("秒")
+        tracker.confirmPosition("秒", "一秒")
+        assertNull(tracker.beforeBackspace("两秒", false))
+        tracker.committed("秒", true)
+        tracker.delivered("秒")
+        tracker.delivered("秒")
+        assertEquals(0, tracker.editorLength())
+        tracker.committed("秒", true)
+        tracker.delivered("秒")
+        tracker.confirmPosition("秒", "一秒")
+        assertEquals("秒", tracker.beforeBackspace("一秒", false))
+    }
+
     @Test fun backspacingTheWholeCommitUnlearnsItOnce() {
         val tracker = RejectedCommit()
         tracker.committed("语言机按", learned = true)

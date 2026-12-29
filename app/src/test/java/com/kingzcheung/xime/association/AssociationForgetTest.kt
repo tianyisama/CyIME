@@ -53,6 +53,12 @@ class AssociationForgetTest {
             reloaded.unblockForCommit("今天天气", "不错")
             assertFalse(reloaded.isBlocked("今天天气", "不错"))
             assertFalse(AssociationBlockList(file).isBlocked("今天天气", "不错"))
+            reloaded.undoUnblockForCommit()
+            assertTrue(AssociationBlockList(file).isBlocked("今天天气", "不错"))
+            reloaded.unblockForCommit("今天天气", "不错")
+            reloaded.unblockForCommit("明天", "开会")
+            reloaded.undoUnblockForCommit()
+            assertFalse(AssociationBlockList(file).isBlocked("今天天气", "不错"))
         } finally {
             dir.deleteRecursively()
         }

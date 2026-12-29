@@ -1679,7 +1679,7 @@ public:
     // 返回 0 失败、1 已忘掉（词还在候选里）、2 没有学习记录（排序不变）、3 已忘掉且不再出现（自造词）。
     // Developer tool: takes back what automated typing taught the user dictionary of the current schema
     // (rows "text<TAB>commits"); returns the number of commits taken back, or -1.
-    int unlearn(const std::string& rows) {
+    int unlearn(const std::string& rows, bool latest_only = false) {
         if (!rime || !session_id_) return -1;
         auto session = rime::Service::instance().GetSession(static_cast<rime::SessionId>(session_id_));
         if (!session || !session->schema()) return -1;
@@ -1706,7 +1706,9 @@ public:
             const auto tab = line.find('\t');
             if (tab == std::string::npos) continue;
             const int n = std::atoi(line.c_str() + tab + 1);
-            const int got = userDictionary->Unlearn(line.substr(0, tab), n);
+            const int got = userDictionary->Unlearn(line.substr(0, tab), n, latest_only);
+            // The remaining rows are the explicit pairs taught for this sentence.
+            latest_only = false;
             taken += got;
         }
         if (auto* context = session->context()) context->RefreshNonConfirmedComposition();
@@ -2675,7 +2677,8 @@ public:
         rime->set_property(session_id_, "cyime_left_context", value.c_str());
     }
 
-    void setTextRemoved(const std::string& value) {
+    void setTextRemoved(const std::string& value, const std::string& retry) {
+        if (rime && session_id_) rime->set_property(session_id_, "cyime_retype", retry.c_str());
         if (value.empty() || !rime || !session_id_) return rime::T9SetTextRemoved(std::string(), std::string());
         const auto session = rime::Service::instance().GetSession(session_id_);
         rime::T9SetTextRemoved(value, session && session->context() ? session->context()->get_property("cyime_left_context") : std::string());
@@ -4550,8 +4553,9 @@ Java_com_kingzcheung_xime_rime_RimeEngine_nativeSetTextAfter(JNIEnv* env, jobjec
 
 // 刚在光标前删掉的字（没有传 null），在 nativeSetT9LeftContext 之后调：原样再打一遍，想要的多半不是它（t9_sentence_scorer.h T9SetTextRemoved）。
 JNIEXPORT void JNICALL
-Java_com_kingzcheung_xime_rime_RimeEngine_nativeSetTextRemoved(JNIEnv* env, jobject, jstring text) {
-    Rime::Instance().setTextRemoved(text ? CandidateUtf8(env, text) : std::string());
+Java_com_kingzcheung_xime_rime_RimeEngine_nativeSetTextRemoved(JNIEnv* env, jobject, jstring text, jstring retry) {
+    Rime::Instance().setTextRemoved(text ? CandidateUtf8(env, text) : std::string(),
+                                    retry ? CandidateUtf8(env, retry) : std::string());
 }
 
 JNIEXPORT jboolean JNICALL
@@ -4919,11 +4923,8 @@ Java_com_kingzcheung_xime_rime_RimeEngine_nativeRestoreUserDict(JNIEnv* env, job
 }
 
 JNIEXPORT jint JNICALL
-Java_com_kingzcheung_xime_rime_RimeEngine_nativeUnlearn(JNIEnv* env, jobject, jstring rows) {
-    const char* text = env->GetStringUTFChars(rows, nullptr);
-    const std::string copy(text ? text : "");
-    if (text) env->ReleaseStringUTFChars(rows, text);
-    return Rime::Instance().unlearn(copy);
+Java_com_kingzcheung_xime_rime_RimeEngine_nativeUnlearn(JNIEnv* env, jobject, jstring rows, jboolean latest_only) {
+    return Rime::Instance().unlearn(CandidateUtf8(env, rows), latest_only == JNI_TRUE);
 }
 
 JNIEXPORT jboolean JNICALL

@@ -64,6 +64,18 @@ class TypedPhraseTable {
         return emptyMap()
     }
 
+    /** Only the exact pair inserted by this commit, never its shorter suffixes. */
+    internal fun undoRecord(previous: String, text: String) {
+        val group = rows[previous] ?: return
+        val count = group[text] ?: return
+        if (count > 1) group[text] = count - 1
+        else {
+            group.remove(text)
+            size--
+            if (group.isEmpty()) rows.remove(previous)
+        }
+    }
+
     fun entries(): List<PersonalContinuation> =
         rows.flatMap { (previous, group) -> group.map { (text, count) -> PersonalContinuation(previous, text, count) } }
 

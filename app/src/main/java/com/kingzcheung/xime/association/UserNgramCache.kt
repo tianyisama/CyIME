@@ -22,6 +22,15 @@ class UserNgramCache(context: Context) {
     /** 打字学到的词组接续：上一次上屏的词 → 紧接着上屏的词（「明天」后面接「开会」），联想里整词给出。 */
     private val phrases = TypedPhraseTable()
     private val selections = AssociationPreferences()
+    // Retain only the most recent commit. Recreate its exact edges on rejection
+    // rather than saving a copy of the tries or imported personal corpus.
+    private data class LastInput(
+        val text: String,
+        val lead: String,
+        val recent: List<String>,
+        val pairs: List<Pair<String, String>>,
+    )
+    private var lastInput: LastInput? = null
     private val stateLock = Any()
     private val fileMutex = Mutex()
     private val saveScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -71,28 +80,61 @@ class UserNgramCache(context: Context) {
     fun recordInput(text: String, preceding: String = "", previousCommit: String = "",
                     withinCommit: List<Pair<String, String>> = emptyList(), wordContext: String = "") {
         val tokens = tokenize(text)
-        if (tokens.none(String::isNotEmpty)) return
-        val lead = tokenize(preceding.takeLast(2))
-        val all = lead + tokens
+        val lead = preceding.takeLast(2)
         synchronized(stateLock) {
             selections.endUndo()
+            val hasTokens = tokens.any(String::isNotEmpty)
+            val pairs = if (!hasTokens) emptyList() else buildList {
+                if (TypedPhraseTable.learns(previousCommit, text)) add(previousCommit to text)
+                // 仅取 LearningHistory 核对过的连续两词，不能从宿主的 preceding 截词。
+                if (wordContext.isNotEmpty() && TypedPhraseTable.learns(wordContext, text)) add(wordContext to text)
+                addAll(withinCommit)
+            }
+            lastInput = if (com.kingzcheung.xime.rime.RejectedCommit.hasHan(text))
+                LastInput(text, lead, recentInputs.toList(), pairs) else null
+            if (!hasTokens) return
             tokens.filterTo(recentInputs, String::isNotEmpty)
             if (recentInputs.size > 100) recentInputs.subList(0, recentInputs.size - 100).clear()
-            // 未收录字符是边界，不能把「智能@联想」前后两个词拼成三元组，再误推整词。
-            for (i in maxOf(lead.size, 1) until all.size) {
-                if (all[i].isEmpty() || all[i - 1].isEmpty()) continue
-                bigramTrie.insert(listOf(all[i - 1], all[i]))
-                if (i >= 2 && all[i - 2].isNotEmpty()) trigramTrie.insert(listOf(all[i - 2], all[i - 1], all[i]))
-            }
-            if (TypedPhraseTable.learns(previousCommit, text)) phrases.record(previousCommit, text)
-            // 仅取 LearningHistory 核对过的连续两词，不能从宿主的 preceding 截词。
-            if (wordContext.isNotEmpty() && TypedPhraseTable.learns(wordContext, text)) phrases.record(wordContext, text)
-            withinCommit.forEach { (left, right) -> phrases.record(left, right) }
+            visitEdges(lead, tokens) { trie, edge -> trie.insert(edge) }
+            pairs.forEach { (left, right) -> phrases.record(left, right) }
             dirty = true
             // 每次保存都要把全部学习条目（上限 10 万＋10 万条）重新编码、整份写盘，原来每次上屏停顿 0.5 秒就写一次，
             // 打字时 CPU 和存储一直在忙。打字中最多每 [saveDelayMs] 写一次，键盘收起时 [flush] 立刻写。
             if (pendingSave?.isActive != true) scheduleSave(saveDelayMs)
         }
+    }
+
+    private inline fun visitEdges(lead: String, tokens: List<String>, action: (NgramTrie, List<String>) -> Unit) {
+        val prefix = tokenize(lead)
+        val all = prefix + tokens
+        // 未收录字符是边界，不能把「智能@联想」前后两个词拼成三元组。
+        for (i in maxOf(prefix.size, 1) until all.size) {
+            if (all[i].isEmpty() || all[i - 1].isEmpty()) continue
+            action(bigramTrie, listOf(all[i - 1], all[i]))
+            if (i >= 2 && all[i - 2].isNotEmpty()) action(trigramTrie, listOf(all[i - 2], all[i - 1], all[i]))
+        }
+    }
+
+    internal fun endInputUndo() = synchronized(stateLock) {
+        lastInput = null
+        selections.endUndo()
+    }
+
+    internal fun undoRejectedInput(word: String): Boolean = synchronized(stateLock) {
+        val input = lastInput ?: return@synchronized false
+        lastInput = null
+        if (word != input.text && word != com.kingzcheung.xime.rime.RejectedCommit.learnedWord(input.text)) {
+            selections.endUndo()
+            return@synchronized false
+        }
+        visitEdges(input.lead, tokenize(input.text)) { trie, edge -> trie.undoInsert(edge) }
+        input.pairs.forEach { (left, right) -> phrases.undoRecord(left, right) }
+        recentInputs.clear()
+        recentInputs.addAll(input.recent)
+        selections.undo(word)
+        dirty = true
+        if (pendingSave?.isActive != true) scheduleSave(saveDelayMs)
+        true
     }
 
     /** Keyboard hidden: write what was learned since the last save now instead of waiting. */
@@ -134,12 +176,6 @@ class UserNgramCache(context: Context) {
         if (pendingSave?.isActive != true) scheduleSave(saveDelayMs)
     }
 
-    fun undoSelection(word: String) = synchronized(stateLock) {
-        if (!selections.undo(word)) return@synchronized
-        dirty = true
-        if (pendingSave?.isActive != true) scheduleSave(saveDelayMs)
-    }
-
     fun selectedCandidates(context: String): List<AssociationPreference> = synchronized(stateLock) { selections.predict(context) }
 
     internal fun frequentSingles(): String =
@@ -171,6 +207,7 @@ class UserNgramCache(context: Context) {
             phrases.entries(), selections.entries())
     }
     private fun replaceInMemory(data: PersonalLearningData) = synchronized(stateLock) {
+        lastInput = null
         bigramTrie.clear(); trigramTrie.clear()
         data.bigrams.forEach { bigramTrie.insert(it.tokens, it.count) }
         data.trigrams.forEach { trigramTrie.insert(it.tokens, it.count) }
@@ -270,6 +307,7 @@ class UserNgramCache(context: Context) {
         val ctxTokens = tokenize(context).filter(String::isNotEmpty)
         val wordTokens = tokenize(word).filter(String::isNotEmpty)
         return synchronized(stateLock) {
+            lastInput = null
             var changed = phrases.remove(context, word)
             if (selections.forget(word, context)) changed = true
             val first = wordTokens.firstOrNull()
@@ -307,6 +345,7 @@ class UserNgramCache(context: Context) {
     fun forgetWord(word: String): Boolean {
         if (word.isEmpty()) return false
         return synchronized(stateLock) {
+            lastInput = null
             var changed = phrases.removeWord(word)
             if (selections.forget(word)) changed = true
             if (changed) {

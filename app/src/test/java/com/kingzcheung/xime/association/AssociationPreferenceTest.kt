@@ -30,6 +30,64 @@ class AssociationPreferenceTest {
         return NgramFusionEngine(app, cache).also { assertTrue(runBlocking { it.initialize() }) } to cache
     }
 
+    @Test fun rejectingACommitRestoresOnlyItsObservationsEvenAfterSaving() = runBlocking {
+        val (_, cache) = engine()
+        val pairs = listOf("哈哈" to "哈哈", "哈哈" to "哈哈")
+        fun type() {
+            cache.recordInput("哈哈哈哈", "明天", "明天", pairs, "学校明天")
+            cache.recordSelection("学校明天", "哈哈哈哈")
+        }
+        cache.recordInput("一二三四五六七八九十".repeat(10))
+        type()
+        val before = cache.snapshot()
+        assertEquals(100, before.recentInputs.size)
+        type()
+        cache.save()
+        assertTrue(cache.undoRejectedInput("哈哈哈哈"))
+        assertFalse(cache.undoRejectedInput("哈哈哈哈"))
+        assertEquals(before, cache.snapshot())
+        cache.save()
+        val restored = UserNgramCache(app)
+        assertTrue(restored.initialize())
+        assertEquals(before, restored.snapshot())
+    }
+
+    @Test fun rejectingOneOfThreeExplicitPicksRemovesTheGlobalBoostOnly() {
+        val (_, cache) = engine()
+        fun pick() {
+            cache.recordInput("喵", "上好", "早上好")
+            cache.recordSelection("早上好", "喵")
+        }
+        repeat(2) { pick() }
+        val before = cache.snapshot()
+        pick()
+        assertEquals("喵", cache.frequentSingles())
+        assertTrue(cache.undoRejectedInput("喵"))
+        assertEquals("", cache.frequentSingles())
+        assertEquals(before, cache.snapshot())
+        assertEquals("喵", cache.compositionChoices("早上好", true).single().text)
+    }
+
+    @Test fun partialStaleAndReplacedInputsCannotRollBackAnEarlierCommit() = runBlocking {
+        val (_, cache) = engine()
+        cache.recordInput("你好")
+        cache.recordInput("谢谢")
+        val before = cache.snapshot()
+        assertFalse(cache.undoRejectedInput("你好"))
+        assertFalse(cache.undoRejectedInput("谢"))
+        assertEquals(before, cache.snapshot())
+        cache.recordInput("你好，", "谢谢", "谢谢")
+        assertTrue(cache.undoRejectedInput("你好"))
+        assertEquals(before, cache.snapshot())
+        cache.recordInput("你好")
+        cache.endInputUndo()
+        assertFalse(cache.undoRejectedInput("你好"))
+        cache.recordInput("谢谢")
+        cache.importData(before)
+        assertFalse(cache.undoRejectedInput("谢谢"))
+        assertEquals(before, cache.snapshot())
+    }
+
     @Test fun explicitSingleCharacterChoicesOvercomeUnrelatedSuffixHistoryAndSurviveReload() = runBlocking {
         val (engine, cache) = engine()
         repeat(64) {

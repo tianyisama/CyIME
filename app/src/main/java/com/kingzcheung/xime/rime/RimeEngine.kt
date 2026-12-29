@@ -1466,7 +1466,10 @@ class RimeEngine {
     /** 无痕：引擎不从上屏学习；会话重建后由原生层自动补设。 */
     fun setIncognito(on: Boolean) = locked {
         learningOff = on
-        if (on) recentlyTyped = ""
+        if (on) {
+            recentlyTyped = ""
+            rejectedCommit.clear()
+        }
         if (on && isInitialized && nativeHasSession()) {
             clearSegmentChoices()
             nativeSetContextChoices(null, null)
@@ -1480,9 +1483,13 @@ class RimeEngine {
     internal val rejectedCommit = RejectedCommit()
 
     /** 每段 Rime 上屏文字只从原生层取出一次，在这里记下；没有上屏时不动。 */
-    private fun noteCommit(text: String) {
+    private var nextViewInput = ""
+
+    private fun noteCommit(text: String, nextInput: String = nextViewInput) {
+        nextViewInput = ""
+        if (text.isNotEmpty()) rejectedCommit.committed(text, learned = !learningOff)
+        if (!learningOff) rejectedCommit.composing(nextInput)
         if (text.isEmpty()) return
-        rejectedCommit.committed(text, learned = !learningOff)
         // 手选上屏了挪下去的整句：回到原位（12-12）。无痕模式不写盘。
         if (!learningOff && userDataDir.isNotEmpty()) runCatching { SentenceBlockList.unblockCommitted(File(userDataDir), text) }
         if (typoTracking) synchronized(typoLock) {
@@ -1506,6 +1513,9 @@ class RimeEngine {
     private var typoCommit: TypoKeys? = null
 
     private fun noteTypoView(input: String, candidates: Array<RimeCandidate>) {
+        // The same result can finish one word and start a new one. Consume
+        // the previous spelling before promoting this input in noteCommit.
+        nextViewInput = if (learningOff) "" else input
         if (!typoTracking || input.isEmpty()) return
         synchronized(typoLock) {
             if (input == typoInput) return
@@ -1980,13 +1990,19 @@ class RimeEngine {
     fun t9Memorize(text: String, pinyin: String): Boolean = t9DictOp(text, pinyin, true)
 
     /** Learn exactly the selected native syllable codes; never infer them from display comments. */
-    fun t9MemorizeSelection(text: String): Boolean {
+    fun t9MemorizeSelection(text: String, keys: String = ""): Boolean {
         // 九键由编辑器确认后才写词库，不经过普通上屏回调。先作废上一次，
         // 以免锁忙或写入失败后误撤销同名旧词。
         rejectedCommit.clear()
         return tryMutating(false) {
             // 繁体输出时按简体写进词库（#698）；记下的上屏仍是显示的字，退格时才对得上输入框。
-            nativeT9Memorize(learnedText(text), "").also { if (it) noteCommit(text) }
+            nativeT9Memorize(learnedText(text), "").also {
+                if (it) {
+                    if (!learningOff) rejectedCommit.composing(keys)
+                    noteCommit(text)
+                    rejectedCommit.delivered(text)
+                }
+            }
         }
     }
 
@@ -2109,7 +2125,7 @@ class RimeEngine {
     private external fun nativeSetTouchCosts(encoded: String)
     private external fun nativeSetT9LeftContext(text: String?)
     private external fun nativeSetTextAfter(text: String?)
-    private external fun nativeSetTextRemoved(text: String?)
+    private external fun nativeSetTextRemoved(text: String?, retry: String?)
     private external fun nativeGetOption(option: String): Boolean
     private external fun nativeSwitchSchema(schemaId: String): Boolean
     private external fun nativeEnsureT9SchemaPatches(schemaId: String): Boolean
@@ -2163,7 +2179,7 @@ class RimeEngine {
     private external fun nativeNoteTypedText(text: String)
     private external fun nativeNoteOtherField(forget: Boolean)
     private external fun nativeT9Forget(text: String, pinyin: String): Boolean
-    private external fun nativeUnlearn(rows: String): Int
+    private external fun nativeUnlearn(rows: String, latestOnly: Boolean): Int
     private external fun nativeLearn(rows: String): Int
     private external fun nativeLearnAssociation(prefix: String, suffix: String): Boolean
     private external fun nativeLearnContext(rows: String): Int
@@ -2296,7 +2312,8 @@ class RimeEngine {
         nativeSetContextChoices(continuationChoices(before), frequent)
         nativeSetT9LeftContext(before)
         nativeSetTextAfter(text?.let(CursorText::after)?.let(::readText))
-        nativeSetTextRemoved(text?.let(CursorText::removed)?.let(::readText))
+        val removed = text?.let(CursorText::removed)
+        nativeSetTextRemoved(removed?.let(::readText), if (learningOff) null else rejectedCommit.retryFor(removed, ::readText))
     }
 
     internal data class T9KeyResult(
@@ -2441,10 +2458,10 @@ class RimeEngine {
      * tool, and「删掉刚上屏的词不学习」 (one commit of the word just deleted).
      */
     @androidx.annotation.WorkerThread
-    fun unlearn(rows: String): Int = locked {
+    fun unlearn(rows: String, latestOnly: Boolean = false): Int = locked {
         if (!isInitialized || !nativeHasSession() || nativeIsMaintaining()) return@locked -1
         candidateRevision.incrementAndGet()
-        nativeUnlearn(rows)
+        nativeUnlearn(rows, latestOnly)
     }
 
     /** Extend the preceding native pick only after the editor accepted a Chinese association. */
@@ -3086,7 +3103,7 @@ class RimeEngine {
     internal fun readQueuedComposition(): RimeComposition? = locked {
         if (!isInitialized || !nativeHasSession() || nativeIsMaintaining()) return@locked null
         val result = nativeGetComposition()
-        noteCommit(result.committedText)
+        noteCommit(result.committedText, result.input)
         result.copy(preedit = displayPreedit(result.input, result.preedit, result.candidates),
             engineRevision = candidateRevision.get()).also { noteContextMenu(it.input, it.engineRevision) }
     }

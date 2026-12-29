@@ -13,4 +13,6 @@ internal data class PendingCandidateCommit(
     val panelCommit: Boolean = false,
     /** A deliberate native pick, not a plugin, clipboard or automatic first-word commit. */
     val rememberContinuation: Boolean = false,
+    /** Nine-key learning happens after the editor has already accepted this selection. */
+    val t9Input: String = "",
 )

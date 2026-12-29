@@ -230,6 +230,27 @@ class PredictionManager(
     
     private val learningHistory = LearningHistory()
 
+    // Traditional conversion and first-use initialization may finish after DEL.
+    // Cancel only this commit, without waiting for model or dictionary I/O.
+    private class InputReceipt {
+        private var rejected = false
+        private var recorded = false
+
+        @Synchronized fun write(input: Boolean, save: () -> Unit) {
+            if (rejected) return
+            save()
+            if (input) recorded = true
+        }
+
+        @Synchronized fun reject(word: String) {
+            if (!rejected && recorded) AssociationManager.undoRejectedInput(word)
+            rejected = true
+        }
+    }
+
+    @Volatile private var receipt = InputReceipt()
+    internal fun undoRejectedInput(word: String) = receipt.reject(word)
+
     /**
      * 学这次上屏的 [text]。调用方先把它接进联想上下文（[appendCommittedText]/[replaceCommittedText]）再调这里，
      * 宿主原文只用来验证位置，接续只学本输入法在当前输入框连续、获准学习的上屏。
@@ -237,9 +258,11 @@ class PredictionManager(
      * 两个词再记成一组词组接续，联想时整词给出。选联想词上屏也走这里，不再另记一遍。
      */
     fun recordInput(text: String) {
+        receipt = InputReceipt()
         // 无痕只停止学习，联想仍按已有数据给出；也不拿无痕时打的字去接下一次上屏。
         if (com.kingzcheung.xime.settings.IncognitoState.active || !SettingsPreferences.isSmartPredictionEnabled(context)) {
             learningHistory.clear()
+            AssociationManager.endInputUndo()
             return
         }
         learn(text, learningHistory.accept(_lastCommittedText, text))
@@ -272,9 +295,10 @@ class PredictionManager(
     }
 
     private fun rememberSelection(prefix: String, text: String) {
+        val current = receipt
         val bridge = traditionalBridge()
         if (bridge == null && AssociationManager.isInitialized()) {
-            AssociationManager.recordSelection(prefix, text)
+            current.write(false) { AssociationManager.recordSelection(prefix, text) }
             return
         }
         val generation = AssociationManager.learningGeneration
@@ -282,17 +306,19 @@ class PredictionManager(
             if (!AssociationManager.isInitialized() && !AssociationManager.initialize(context)) return@launch
             if (generation != AssociationManager.learningGeneration || com.kingzcheung.xime.settings.IncognitoState.active ||
                 !SettingsPreferences.isSmartPredictionEnabled(context)) return@launch
-            AssociationManager.recordSelection(bridge?.toSimplified?.invoke(prefix) ?: prefix,
-                bridge?.toSimplified?.invoke(text) ?: text)
+            val key = bridge?.toSimplified?.invoke(prefix) ?: prefix
+            val word = bridge?.toSimplified?.invoke(text) ?: text
+            current.write(false) { AssociationManager.recordSelection(key, word) }
         }
     }
 
     /** 学习记录一律存简体，切回简体后繁体时打的也能联想出来。 */
     private fun learn(text: String, neighbours: LearningNeighbours) {
+        val current = receipt
         val (preceding, previous, wordContext) = neighbours
         val bridge = traditionalBridge()
         if (bridge == null && AssociationManager.isInitialized()) {
-            AssociationManager.recordInput(text, preceding, previous, wordContext)
+            current.write(true) { AssociationManager.recordInput(text, preceding, previous, wordContext) }
             return
         }
         // 首次弹出时联想表可能还在加载。先在主线程固定这次上屏的边界，再等共用初始化，
@@ -302,9 +328,11 @@ class PredictionManager(
             if (!AssociationManager.isInitialized() && !AssociationManager.initialize(context)) return@launch
             if (generation != AssociationManager.learningGeneration ||
                 com.kingzcheung.xime.settings.IncognitoState.active || !SettingsPreferences.isSmartPredictionEnabled(context)) return@launch
-            if (bridge == null) AssociationManager.recordInput(text, preceding, previous, wordContext)
-            else AssociationManager.recordInput(bridge.toSimplified(text), bridge.toSimplified(preceding),
-                bridge.toSimplified(previous), bridge.toSimplified(wordContext))
+            val word = bridge?.toSimplified?.invoke(text) ?: text
+            val lead = bridge?.toSimplified?.invoke(preceding) ?: preceding
+            val last = bridge?.toSimplified?.invoke(previous) ?: previous
+            val before = bridge?.toSimplified?.invoke(wordContext) ?: wordContext
+            current.write(true) { AssociationManager.recordInput(word, lead, last, before) }
         }
     }
     

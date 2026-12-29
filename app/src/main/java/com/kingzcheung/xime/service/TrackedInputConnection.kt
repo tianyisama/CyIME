@@ -27,6 +27,8 @@ internal class TrackedInputConnection(
     internal val typed = TypedTail()
     /** 刚在这里删掉的字，重打时告诉引擎不是它。 */
     internal val removed = RemovedText()
+    internal var acceptedBackspaces = 0L
+        private set
     /** 上过屏却什么都读不回来的连接（投屏、远程桌面），见 [emptyShell]。 */
     internal val keepsNoText = KeepsNoText()
 
@@ -111,11 +113,17 @@ internal class TrackedInputConnection(
         memory.edited()
         // 退格去掉一个字；别的键（方向、回车、终端里的字母）以后从头算。
         if (event == null || event.keyCode != KeyEvent.KEYCODE_DEL || event.isCtrlPressed || event.isAltPressed) typed.clear()
-        else if (event.action == KeyEvent.ACTION_DOWN) { typed.deleted(1); removed.erased(1) }
+        else if (event.action == KeyEvent.ACTION_DOWN) typed.deleted(1)
         if (event != null && event.keyCode in SENDS) removed.clear()
         // 回车是发出去，不清；退格、向后删清掉。
         if (event?.keyCode == KeyEvent.KEYCODE_DEL || event?.keyCode == KeyEvent.KEYCODE_FORWARD_DEL) runCatching(onErased)
-        return super.sendKeyEvent(event)
+        val accepted = super.sendKeyEvent(event)
+        if (accepted && event?.keyCode == KeyEvent.KEYCODE_DEL && event.action == KeyEvent.ACTION_DOWN &&
+            !event.isCtrlPressed && !event.isAltPressed) {
+            removed.erased(1)
+            acceptedBackspaces++
+        }
+        return accepted
     }
 
     override fun setSelection(start: Int, end: Int): Boolean {

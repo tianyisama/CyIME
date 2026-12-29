@@ -123,6 +123,17 @@ class NgramTrie {
         root.prefixCount = 0
     }
 
+    /** Undo one observation, leaving earlier uses of the same sequence intact. */
+    internal fun undoInsert(ngram: List<String>) {
+        var node = root
+        for (token in ngram) node = node.children[token] ?: return
+        if (node.count == 1) remove(ngram)
+        else if (node.count > 1) {
+            node.count--
+            updateFrequency(node)
+        }
+    }
+
     /** 精确忘掉一条 n-gram 记录，并清理空分支。 */
     fun remove(ngram: List<String>): Boolean {
         if (ngram.isEmpty()) return false

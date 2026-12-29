@@ -171,12 +171,12 @@ fun SmartPredictionSettingsContent(
                         thickness = 0.5.dp,
                         color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
                     )
-                    // 删掉刚上屏的词不学习（B站反馈 10-31，默认关）；无痕开着时本来就什么都不学，置灰。
+                    // 删掉刚上屏的词不学习（默认开）；无痕开着时本来就什么都不学，置灰。
                     var unlearnRejected by remember { mutableStateOf(SettingsPreferences.isUnlearnRejectedCommit(context)) }
                     SettingsToggleItem(
                         icon = Icons.AutoMirrored.TwoTone.Backspace,
                         title = "删掉刚打的词不学习",
-                        subtitle = "刚上屏就删掉的词不记进词库",
+                        subtitle = "5 秒内整词删掉，撤销这次学习。原处马上重打相同拼音时，刚删的词往后排",
                         checked = unlearnRejected,
                         onCheckedChange = {
                             unlearnRejected = it

@@ -101,6 +101,10 @@ class NgramFusionEngine(private val context: Context, private val userNgramCache
             TypedPhraseTable.withinCommit(text, typedWordLookup, lexicalPair), wordContext)
     }
 
+    internal fun undoRejectedInput(word: String) {
+        if (userNgramCache.undoRejectedInput(word)) blockList.undoUnblockForCommit()
+    }
+
     internal fun selectionLearningEnabled(): Boolean = SettingsPreferences.isSmartPredictionEnabled(context)
 
     fun recordSelection(context: String, text: String) = userNgramCache.recordSelection(context, text)

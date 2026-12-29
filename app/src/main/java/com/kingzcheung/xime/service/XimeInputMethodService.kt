@@ -6351,6 +6351,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
             trackedConnection?.takeIf { it.base === base }?.let { return it }
             return TrackedInputConnection(base,
                 onCommitted = { text ->
+                    rimeEngine.rejectedCommit.delivered(text)
                     PreviousMessage.committed(currentInputEditorInfo?.packageName, text, isSecretEditor(), connection = base)
                 },
                 onErased = PreviousMessage::clear,
@@ -8825,6 +8826,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
             val before = runCatching { connection.getTextBeforeCursor(25, 0)?.toString() }.getOrNull()
             // 有的宿主（抖音直播间评论框等）上屏后马上问，回的是空串或上屏前的旧文字：拿它当联想上下文就没有联想。
             // 读到的末尾不是刚上屏的字时不信它，接着记住的上下文往后接。
+            if (!isPaste) rimeEngine.rejectedCommit.confirmPosition(delivered, before)
             predictionManager.committedToEditor(delivered, before)
             if (!isPaste) predictionManager.recordInput(delivered)
         }

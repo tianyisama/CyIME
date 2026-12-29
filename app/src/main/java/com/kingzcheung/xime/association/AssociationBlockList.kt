@@ -10,6 +10,7 @@ import java.io.File
 internal class AssociationBlockList(private val file: File) {
     private val lock = Any()
     private var loaded = false
+    private var autoUnblocked = emptyList<Pair<String, String>>()
     private val pairs = LinkedHashSet<Pair<String, String>>()
 
     private fun ensureLoadedLocked() {
@@ -47,6 +48,7 @@ internal class AssociationBlockList(private val file: File) {
         if (!valid(key, word)) return false
         synchronized(lock) {
             ensureLoadedLocked()
+            autoUnblocked = emptyList()
             val entry = key to word
             pairs.remove(entry)
             pairs.add(entry)
@@ -61,6 +63,7 @@ internal class AssociationBlockList(private val file: File) {
         if (context.isEmpty() || word.isEmpty()) return false
         synchronized(lock) {
             ensureLoadedLocked()
+            autoUnblocked = emptyList()
             if (pairs.isEmpty()) return false
             var changed = false
             val maxLen = minOf(context.length, MAX_CONTEXT_LEN)
@@ -73,25 +76,39 @@ internal class AssociationBlockList(private val file: File) {
     }
 
     fun unblockForCommit(preceding: String, text: String) {
-        if (preceding.isEmpty() || text.isEmpty()) return
         synchronized(lock) {
+            autoUnblocked = emptyList()
+            if (preceding.isEmpty() || text.isEmpty()) return
             ensureLoadedLocked()
             if (pairs.isEmpty()) return
-            var changed = false
+            val removed = mutableListOf<Pair<String, String>>()
             val maxLen = minOf(preceding.length, MAX_CONTEXT_LEN)
             for (len in 1..maxLen) {
                 val suffix = preceding.takeLast(len)
-                if (pairs.remove(suffix to text)) changed = true
+                if (pairs.remove(suffix to text)) removed.add(suffix to text)
                 val first = text.substring(0, text.offsetByCodePoints(0, 1))
-                if (first != text && pairs.remove(suffix to first)) changed = true
+                if (first != text && pairs.remove(suffix to first)) removed.add(suffix to first)
             }
-            if (changed) persistLocked()
+            if (removed.isNotEmpty()) {
+                autoUnblocked = removed
+                persistLocked()
+            }
+        }
+    }
+
+    fun undoUnblockForCommit() {
+        synchronized(lock) {
+            if (autoUnblocked.isEmpty()) return
+            pairs.addAll(autoUnblocked)
+            autoUnblocked = emptyList()
+            persistLocked()
         }
     }
 
     fun clear() {
         synchronized(lock) {
             loaded = true
+            autoUnblocked = emptyList()
             pairs.clear()
             runCatching { file.delete() }
         }
