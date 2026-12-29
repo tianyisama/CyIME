@@ -89,6 +89,12 @@ bool Scene(Context* ctx, const std::string& schema, std::string* identity, std::
       comp.back().selected_index != 0 || comp.back().HasTag("paging") || input.empty() || input.size() > 80 ||
       input.find_first_not_of("abcdefghijklmnopqrstuvwxyz' 23456789QETUOADGJZCB") != std::string::npos)
     return false;
+  // With the optional learning filter installed, a same-spelling retry
+  // already has a new native leader. Do not re-promote the rejected word
+  // on an asynchronous result or after the pause correction rebuilt it.
+  const auto retry = ctx->get_property("cyime_retype");
+  if (!comp.back().start && !retry.empty() && retry.compare(0, input.size() + 1, input + "\n") == 0)
+    return false;
   // Never use a highlighted candidate, the inline preedit or the unselected suffix as history.
   if (comp.GetConfirmedPosition() != comp.back().start) return false;
   const auto confirmed = cyime::pinyin_selection::ConfirmedText(*ctx);
