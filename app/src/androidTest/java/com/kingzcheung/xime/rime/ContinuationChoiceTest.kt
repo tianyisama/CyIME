@@ -97,8 +97,8 @@ class ContinuationChoiceTest {
             val siblingMenu = menu("晚上好")
             assertEquals(empty, blankMenu.first())
             assertEquals(sibling, siblingMenu.first())
-            assertTrue(blankMenu.indexOf(wanted) in 0..2)
-            assertTrue(siblingMenu.indexOf(wanted) in 0..2)
+            assertTrue("$wanted absent from blank top three: "+blankMenu.take(6), blankMenu.indexOf(wanted) in 0..2)
+            assertTrue("$wanted absent from other top three: "+siblingMenu.take(6), siblingMenu.indexOf(wanted) in 0..2)
             assertFalse(menu("", "m").take(3).contains(wanted))
             repeat(3) { AssociationManager.recordSelection("早上好", "卿") }
             assertEquals(wanted, menu("早上好").first())

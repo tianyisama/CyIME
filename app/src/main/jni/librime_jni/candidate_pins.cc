@@ -438,16 +438,21 @@ an<Translation> PreferContinuation(an<Translation> source, const std::string& ch
   if (chosen > 0) {
     auto preferred = As<Phrase>(Candidate::GetGenuineCandidate(head[chosen]));
     size_t slot = preferred ? chosen : 0;
-    // Across contexts leave the leading two readings alone. A preference
-    // for this particular context has already been promoted above them.
-    for (size_t i = slot; i-- > (fallback ? 2u : 0u);) {
+    // Across contexts aim for third place, or the second reading when an
+    // emoji or mixed word occupies the third row. Keep the contextual leader.
+    const auto movable = [&](size_t i) {
       const auto& text = head[i]->text();
       if (head[i]->start() != start || head[i]->end() != end || text.empty() ||
           std::any_of(text.begin(), text.end(), [](unsigned char c) { return c < 0x80; }) ||
-          emoji_limit::IsEmoji(text)) continue;
+          emoji_limit::IsEmoji(text)) return false;
       auto phrase = As<Phrase>(Candidate::GetGenuineCandidate(head[i]));
-      if (!phrase || !Language::intelligible(phrase, preferred) || phrase->code().size() != preferred->code().size() ||
-          phrase->fuzzy_spelling() || phrase->correction_marks().find('=') != std::string::npos) continue;
+      return phrase && Language::intelligible(phrase, preferred) &&
+          phrase->code().size() == preferred->code().size() && !phrase->fuzzy_spelling() &&
+          phrase->correction_marks().find('=') == std::string::npos;
+    };
+    const size_t floor = !fallback ? 0 : (slot > 2 && !movable(2) ? 1 : 2);
+    for (size_t i = slot; i-- > floor;) {
+      if (!movable(i)) continue;
       std::swap(head[i], head[slot]);
       slot = i;
     }
