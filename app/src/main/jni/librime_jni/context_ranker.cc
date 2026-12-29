@@ -197,7 +197,12 @@ bool CaptureContextRanking(rime::Context* ctx, const std::string& schema) {
         first->end() != segment.end || first->fuzzy_spelling() ||
         first->correction_marks().find('=') != std::string::npos ||
         ctx->input().find_first_not_of("abcdefghijklmnopqrstuvwxyz' ") != std::string::npos;
-    if (!native && first->code().size() > 1) {
+    // Third-party schemas can implement initials via derive/ instead of
+    // abbrev/. In that case the syllabifier marks even one-key initials as
+    // full. Compare only the current segment, never the confirmed prefix.
+    const bool initials = first && first->code().size() == segment.end - segment.start &&
+        ctx->input().find_first_of("aeiou", segment.start) == std::string::npos;
+    if (!native && !initials && first->code().size() > 1) {
       if (const auto sentence = As<Sentence>(first)) {
         size_t complete = 0;
         for (const auto& part : sentence->components()) complete += part.quality_len;
