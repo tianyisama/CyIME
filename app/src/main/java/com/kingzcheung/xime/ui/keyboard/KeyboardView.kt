@@ -2751,8 +2751,11 @@ fun KeyboardView(
                     }
                 }
                 val controls = listOf(state.inputSessionId, state.currentSchemaId, singleCharFilter, strokeCode,
-                    sentenceEdit, showHandwritingCandidates, glossSwap)
-                val pageOwner = if (snapshotTap) PageSelectionOwner(controls, cs.inputText) else controls to cs.inputText
+                    sentenceEdit, showHandwritingCandidates, glossExpanded, glossExpandedJapanese, expandedAuxActive)
+                val pageSnapshotTap = callbacks.candidateMenu.onSnapshotCandidateSelect != null &&
+                    cs.isComposing && !cs.showsCalculator && !cs.isShowingRecentClipboard &&
+                    cs.pendingEnglishText.isEmpty() && !showHandwritingCandidates && sentenceEdit == null
+                val pageOwner = if (pageSnapshotTap) PageSelectionOwner(controls, cs.inputText) else controls to cs.inputText
                 var lastExpandedFrame by remember(candidatePageOpening, pageOwner) {
                     mutableStateOf<Pair<CandidateState, List<CandidateEntry>>?>(null)
                 }
