@@ -113,6 +113,19 @@ class ReopenedContinuationImeTest {
             assertTrue(AssociationManager.learningData(app).selections.single {
                 it.context == "早上好" && it.text == "喵"
             }.weight > 3.2f)
+
+            // A different prefix still exposes the frequent full-syllable choice,
+            // even after both the native pause and asynchronous ranking.
+            resetAndReopen("晚上好")
+            type("miao")
+            Thread.sleep(600)
+            val top = engine.getCandidates().take(3)
+            val frequent = top.indexOf("喵")
+            assertTrue("Frequent character missing in $top", frequent >= 0)
+            rule.onNodeWithTag("bar-candidate:$frequent").assertTextContains("喵", substring = true)
+                .performTouchInput { click() }
+            rule.waitUntil(5_000) { engine.getInput().isEmpty() &&
+                rule.runOnUiThread { editor.text.toString() == "晚上好喵" } }
         } finally {
             engine.clearQueuedComposition()
             ContextPrediction.select(app, ContextPrediction.NATIVE)
