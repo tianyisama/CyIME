@@ -1,13 +1,41 @@
 package com.kingzcheung.xime.association
 
-data class AssociationPreference(val context: String, val text: String, val weight: Float)
+// Old backups only stored the decaying association score. Infer the minimum
+// number of picks needed to reach it, without manufacturing extra history.
+data class AssociationPreference(
+    val context: String, val text: String, val weight: Float,
+    val picks: Int = when {
+        weight >= 2.3125f -> 3
+        weight >= 1.75f -> 2
+        else -> 1
+    },
+)
 
 /** Explicit selections use their whole context, separately from incidental character observations. */
 internal class AssociationPreferences {
-    private val groups = LinkedHashMap<String, MutableMap<String, Float>>()
+    private val groups = LinkedHashMap<String, MutableMap<String, AssociationPreference>>()
 
-    private data class LastChoice(val key: String, val text: String, val previous: MutableMap<String, Float>?)
+    private data class LastChoice(val key: String, val text: String, val previous: MutableMap<String, AssociationPreference>?)
     private var last: LastChoice? = null
+    private var frequent: String? = null
+
+    // Reuse the explicit choices that already participate in undo, forgetting,
+    // export and restore. Do not count words merely seen in text or sentences.
+    fun frequentSingles(): String {
+        frequent?.let { return it }
+        val counts = mutableMapOf<String, Int>()
+        val scores = mutableMapOf<String, Float>()
+        for (group in groups.values) for ((word, entry) in group) {
+            if (word.codePointCount(0, word.length) != 1 ||
+                Character.UnicodeScript.of(word.codePointAt(0)) != Character.UnicodeScript.HAN) continue
+            counts[word] = (counts[word] ?: 0) + entry.picks
+            scores[word] = (scores[word] ?: 0f) + entry.weight
+        }
+        return counts.entries.filter { it.value >= MIN_PICKS }
+            .sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenByDescending { scores[it.key] })
+            .take(256).joinToString("\n") { it.key }
+            .also { frequent = it }
+    }
 
     fun endUndo() { last = null }
 
@@ -15,6 +43,7 @@ internal class AssociationPreferences {
         val pick = last ?: return false
         last = null
         if (pick.text != text) return false
+        frequent = null
         if (pick.previous == null) groups.remove(pick.key) else groups[pick.key] = pick.previous
         return true
     }
@@ -23,13 +52,15 @@ internal class AssociationPreferences {
         endUndo()
         val key = contextKey(context)
         if (!valid(key, text)) return false
+        frequent = null
         val old = groups.remove(key)
         last = LastChoice(key, text, old?.toMutableMap())
         val group = old ?: linkedMapOf()
-        group.replaceAll { _, weight -> weight * .75f }
-        group.entries.removeAll { it.value < .01f }
-        group[text] = (group[text] ?: 0f) + 1f
-        if (group.size > MAX_PER_CONTEXT) group.remove(group.minBy { it.value }.key)
+        val picks = (group[text]?.picks ?: 0) + 1
+        group.replaceAll { _, entry -> entry.copy(weight = (entry.weight * DECAY).coerceAtLeast(.001f)) }
+        group.entries.removeAll { it.value.weight < .01f && it.value.picks < MIN_PICKS }
+        group[text] = AssociationPreference(key, text, (group[text]?.weight ?: 0f) + 1f, minOf(MAX_PICKS, picks))
+        if (group.size > MAX_PER_CONTEXT) group.remove(group.minBy { it.value.weight }.key)
         groups[key] = group
         while (groups.size > MAX_CONTEXTS) groups.remove(groups.keys.first())
         return true
@@ -42,7 +73,7 @@ internal class AssociationPreferences {
         while (start < key.length) {
             if (composing && start > 0 && key.codePointCount(start, key.length) == 1) break
             groups[key.substring(start)]?.let { group ->
-                return group.map { AssociationPreference(key.substring(start), it.key, it.value) }
+                return group.values.toList()
             }
             start += Character.charCount(key.codePointAt(start))
         }
@@ -53,13 +84,14 @@ internal class AssociationPreferences {
      * the same preference to unrelated longer contexts. */
     fun forComposition(context: String, repeatedOnly: Boolean): List<AssociationPreference> =
         lookup(contextKey(context), composing = true).filter {
-            (!repeatedOnly || it.weight >= 1.75f) && it.text.codePoints().allMatch { cp ->
+            (!repeatedOnly || it.weight >= 1.75f || (it.picks >= MIN_PICKS && it.text.codePointCount(0, it.text.length) == 1)) && it.text.codePoints().allMatch { cp ->
                 Character.UnicodeScript.of(cp) == Character.UnicodeScript.HAN
             }
         }.sortedByDescending { it.weight }
 
     fun forget(word: String, context: String? = null): Boolean {
         endUndo()
+        frequent = null
         val key = context?.let(::contextKey)
         var removed = false
         val iterator = groups.entries.iterator()
@@ -72,17 +104,19 @@ internal class AssociationPreferences {
         return removed
     }
 
-    fun entries(): List<AssociationPreference> = groups.flatMap { (context, group) ->
-        group.map { AssociationPreference(context, it.key, it.value) }
-    }
+    fun entries(): List<AssociationPreference> = groups.values.flatMap { it.values }
 
     fun replaceWith(rows: List<AssociationPreference>) {
         endUndo()
+        frequent = null
         groups.clear()
-        bounded(rows).forEach { groups.getOrPut(it.context) { linkedMapOf() }[it.text] = it.weight }
+        bounded(rows).forEach { groups.getOrPut(it.context) { linkedMapOf() }[it.text] = it }
     }
 
     companion object {
+        private const val DECAY = .75f
+        private const val MIN_PICKS = 3
+        const val MAX_PICKS = 255
         const val MAX_CONTEXT = 24
         const val MAX_CONTEXTS = 2048
         const val MAX_PER_CONTEXT = 16

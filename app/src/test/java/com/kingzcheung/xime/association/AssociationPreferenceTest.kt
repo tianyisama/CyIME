@@ -51,6 +51,37 @@ class AssociationPreferenceTest {
         assertEquals(cache.snapshot().selections, restoredCache.snapshot().selections)
     }
 
+    @Test fun repeatedSingleCharacterChoicesAreSharedWithoutPromotingWholePhrasesOrIsolatedTaps() {
+        val prefs = AssociationPreferences()
+        repeat(2) { prefs.record("前文", "妙") }
+        assertEquals("", prefs.frequentSingles())
+        prefs.record("前文", "妙")
+        assertEquals("妙", prefs.frequentSingles())
+        assertTrue(prefs.undo("妙"))
+        assertEquals("", prefs.frequentSingles())
+        for (context in listOf("你好", "今天", "看到")) prefs.record(context, "猫")
+        repeat(4) { prefs.record("天气", "真好") }
+        assertEquals("猫", prefs.frequentSingles())
+        assertTrue(prefs.forComposition("另一个前文", true).none { it.text == "猫" })
+        val restored = AssociationPreferences()
+        restored.replaceWith(prefs.entries())
+        assertEquals("猫", restored.frequentSingles())
+        assertTrue(restored.forget("猫"))
+        assertEquals("", restored.frequentSingles())
+        repeat(3) { prefs.record("天气", "晴") }
+        assertTrue("晴" in prefs.frequentSingles())
+        repeat(3) { prefs.record("天气", "阴") }
+        assertTrue("晴" in prefs.frequentSingles())
+        assertTrue("阴" in prefs.frequentSingles())
+        assertTrue(prefs.frequentSingles().indexOf("阴") < prefs.frequentSingles().indexOf("晴"))
+        assertEquals("阴", prefs.forComposition("天气", true).first().text)
+        assertTrue(prefs.forComposition("天气", true).any { it.text == "晴" })
+        val saved = PersonalLearningData(selections = prefs.entries())
+        val copy = AssociationPreferences()
+        copy.replaceWith(PersonalLearningData.decode(saved.encode()).selections)
+        assertEquals(prefs.frequentSingles(), copy.frequentSingles())
+    }
+
     @Test fun explicitChoicesUndoAndForgetOnlyTheMatchingHistory() {
         val p = AssociationPreferences()
         repeat(3) {
@@ -152,6 +183,10 @@ class AssociationPreferenceTest {
         val original = PersonalLearningData(selections = listOf(AssociationPreference("早上好", "喵", 1.75f)))
         assertEquals(original, PersonalLearningData.decode(original.encodeForEditing()))
         assertEquals(original, original.mergedWith(original))
+        val legacy = JSONObject(original.encode()).apply {
+            getJSONArray("selections").getJSONObject(0).remove("picks")
+        }.toString()
+        assertEquals(original, PersonalLearningData.decode(legacy))
         val old = JSONObject(original.encode()).apply { remove("selections") }.toString()
         assertTrue(PersonalLearningData.decode(old).selections.isEmpty())
         val invalid = JSONObject(original.encode()).apply {

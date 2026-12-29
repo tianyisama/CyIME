@@ -410,13 +410,14 @@ class SentenceBlockTranslation : public Translation {
 
 // Move only an existing, uncorrected reading. Keep its native object and the lazy tail so
 // selecting a promoted word still consumes the original code and updates its user dictionary.
-an<Translation> PreferContinuation(an<Translation> source, const std::string& choices, size_t start, size_t end) {
+an<Translation> PreferContinuation(an<Translation> source, const std::string& choices, size_t start, size_t end,
+                                   bool fallback = false) {
   if (!source || end <= start) return source;
   const size_t length = end - start;
   CandidateList head;
   size_t best = std::string::npos, chosen = 0;
   // Single initials have hundreds of readings. Other keys keep the normal short menu budget.
-  const size_t limit = length == 1 ? 256 : length <= 6 ? 64 : 24;
+  const size_t limit = length == 1 ? 256 : fallback ? 128 : length <= 6 ? 64 : 24;
   while (!source->exhausted() && head.size() < limit) {
     auto candidate = source->Peek();
     source->Next();
@@ -429,6 +430,7 @@ an<Translation> PreferContinuation(an<Translation> source, const std::string& ch
     if (!phrase || !phrase->is_exact_match() || phrase->fuzzy_spelling() ||
         phrase->correction_marks().find('=') != std::string::npos ||
         candidate->type() == "cyime_omission" || candidate->type() == "cyime_spelling_edit") continue;
+    if (fallback && (phrase->code().size() != 1 || !phrase->spelt_in_full())) continue;
     best = rank;
     chosen = head.size() - 1;
     if (rank == 0) break;
@@ -436,7 +438,9 @@ an<Translation> PreferContinuation(an<Translation> source, const std::string& ch
   if (chosen > 0) {
     auto preferred = As<Phrase>(Candidate::GetGenuineCandidate(head[chosen]));
     size_t slot = preferred ? chosen : 0;
-    for (size_t i = slot; i-- > 0;) {
+    // Across contexts leave the leading two readings alone. A preference
+    // for this particular context has already been promoted above them.
+    for (size_t i = slot; i-- > (fallback ? 2u : 0u);) {
       const auto& text = head[i]->text();
       if (head[i]->start() != start || head[i]->end() != end || text.empty() ||
           std::any_of(text.begin(), text.end(), [](unsigned char c) { return c < 0x80; }) ||
@@ -494,6 +498,7 @@ class PinFilter : public Filter {
   bool AppliesToSegment(Segment* segment) override {
     pinned_.clear();
     choices_.clear();
+    frequent_.clear();
     blocked_.clear();
     has_blocks_ = false;
     input_.clear();
@@ -531,6 +536,17 @@ class PinFilter : public Filter {
           choices_.clear();
         return true;
       }
+      if (input.size() >= 2 && input.size() <= 6 &&
+          ctx->get_property("cyime_aux_auto").empty()) {
+        const auto words = ctx->get_property("cyime_frequent_singles");
+        const auto key = "\n" + input + "\t";
+        const auto offset = words.find(key);
+        if (offset != std::string::npos) {
+          const auto first = offset + key.size();
+          const auto last = words.find('\n', first);
+          if (last != std::string::npos) frequent_ = "\n" + words.substr(first, last - first) + "\n";
+        }
+      }
       choices_ = ctx->get_property("cyime_context_choices");
       if (!choices_.empty() && input.front() >= 'a' && input.front() <= 'z') {
         const auto readings = ctx->get_property("cyime_context_readings");
@@ -552,6 +568,7 @@ class PinFilter : public Filter {
     }
     translation = New<ExtraLimitTranslation>(translation, std::move(texts), pinned_emoji);
     if (!choices_.empty()) translation = PreferContinuation(translation, choices_, start_, end_);
+    if (!frequent_.empty()) translation = PreferContinuation(translation, frequent_, start_, end_, true);
     if (has_blocks_) translation = New<SentenceBlockTranslation>(translation, input_, code_, blocked_);
     if (pinned_.empty()) return translation;
     return New<PinTranslation>(translation, pinned_);
@@ -559,7 +576,7 @@ class PinFilter : public Filter {
 
  private:
   std::vector<detail::Placed> pinned_;
-  std::string choices_;
+  std::string choices_, frequent_;
   size_t start_ = 0, end_ = 0;
   std::set<std::string> blocked_;
   bool has_blocks_ = false;

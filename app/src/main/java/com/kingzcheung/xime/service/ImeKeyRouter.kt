@@ -4798,7 +4798,10 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
             forgetTypedEnglish = ui.typesEnglishCapitals(), demoteDictionaryEnglish = ui.composesEnglishInChinese(),
         ), null)
         val result = outcome.result
-        if (result in setOf(1, 3)) service.predictionManager.forgetWord(target.text)
+        if (result == 1 || result == 3 || result == com.kingzcheung.xime.rime.FORGET_DEMOTED ||
+            (result == 2 && target.text.codePointCount(0, target.text.length) == 1)) {
+            service.predictionManager.forgetWord(target.text)
+        }
         FileLogger.i(XimeInputMethodService.TAG,
             "ForgetCandidate: len=${target.text.length} global=$global index=${target.index} result=$result undo=${outcome.undo != null}")
         // 原生删除失败也可能已经换了候选版本。九键须连同左栏、插件和滑行备选一起重读。

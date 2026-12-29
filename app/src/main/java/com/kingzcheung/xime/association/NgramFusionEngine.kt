@@ -105,6 +105,9 @@ class NgramFusionEngine(private val context: Context, private val userNgramCache
 
     fun recordSelection(context: String, text: String) = userNgramCache.recordSelection(context, text)
 
+    internal fun frequentSingles(): String =
+        if (selectionLearningEnabled()) userNgramCache.frequentSingles() else ""
+
     internal fun compositionChoices(prefix: String, repeatedOnly: Boolean): List<AssociationPreference> =
         if (SettingsPreferences.isSmartPredictionEnabled(context)) userNgramCache.compositionChoices(prefix, repeatedOnly)
         else emptyList()

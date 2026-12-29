@@ -38,7 +38,7 @@ data class PersonalLearningData(
                 phrases.forEach { put(JSONObject().put("context", it.context).put("text", it.text).put("count", it.count)) }
             })
             .put("selections", JSONArray().apply {
-                selections.forEach { put(JSONObject().put("context", it.context).put("text", it.text).put("weight", it.weight)) }
+                selections.forEach { put(JSONObject().put("context", it.context).put("text", it.text).put("weight", it.weight).put("picks", it.picks)) }
             })
             .apply { if (profileReference != null) put("profileReference", profileReference) }.toString()
     }
@@ -68,7 +68,7 @@ data class PersonalLearningData(
             append("    \"entries\": ").append(entries).append("\n  },\n")
             append("  \"phrases\": ").append(phraseRows).append(",\n")
             append("  \"selections\": ").append(lines(selections.map {
-                JSONObject().put("context", it.context).put("text", it.text).put("weight", it.weight).toString()
+                JSONObject().put("context", it.context).put("text", it.text).put("weight", it.weight).put("picks", it.picks).toString()
             }, "  ")).append("\n}\n")
         }
     }
@@ -101,7 +101,9 @@ data class PersonalLearningData(
         val preferences = LinkedHashMap<Pair<String, String>, AssociationPreference>()
         (selections + imported.selections).forEach { row ->
             val key = row.context to row.text
-            if (row.weight > (preferences[key]?.weight ?: 0f)) preferences[key] = row
+            val previous = preferences[key]
+            preferences[key] = if (previous == null) row else row.copy(
+                weight = maxOf(previous.weight, row.weight), picks = maxOf(previous.picks, row.picks))
         }
         return copy(bigrams = merge(bigrams, imported.bigrams), trigrams = merge(trigrams, imported.trigrams),
             profileName = profileName.ifEmpty { imported.profileName }, continuations = profile, phrases = typed,
@@ -332,7 +334,10 @@ data class PersonalLearningData(
                 val weight = row.getDouble("weight").toFloat()
                 require(AssociationPreferences.valid(context, next) && weight.isFinite() && weight > 0f && weight <= 16f) { "无效的联想选择记录" }
                 require(seenSelections.add(context to next)) { "重复的联想选择记录" }
-                AssociationPreference(context, next, weight)
+                val choice = AssociationPreference(context, next, weight)
+                val picks = if (row.has("picks")) row.getInt("picks") else choice.picks
+                require(picks in 1..AssociationPreferences.MAX_PICKS) { "无效的选字次数" }
+                choice.copy(picks = picks)
             }
             require(lenient || AssociationPreferences.bounded(selections) === selections) { "联想选择记录过多" }
             require(lenient || recent.length() <= MAX_RECENT)

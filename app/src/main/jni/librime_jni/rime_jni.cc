@@ -2628,7 +2628,10 @@ public:
         rime->set_property(session_id_, "cyime_segment_choices", choices.c_str());
     }
 
-    void setContextChoices(const std::string& choices) {
+    // Index only unambiguous readings. Old preference records contain the
+    // character, not the pronunciation; never guess for a polyphone.
+    std::string frequent_chars_, frequent_readings_;
+    void setContextChoices(const std::string& choices, const std::string& frequent) {
         if (!rime || !session_id_) return;
         // The bundled full-pinyin dictionary knows all the readings of a single character.
         // No hint for other schemes, missing entries or multiple competing continuations.
@@ -2638,6 +2641,25 @@ public:
             inSystemDictionary(choices.substr(1, choices.size() - 2), &readings);
         rime->set_property(session_id_, "cyime_context_readings", readings.c_str());
         rime->set_property(session_id_, "cyime_context_choices", choices.c_str());
+        const bool full_pinyin = !frequent.empty() && getCurrentSchema() == "rime_ice";
+        if (!full_pinyin) {
+            frequent_chars_.clear();
+            frequent_readings_.clear();
+        }
+        if (full_pinyin && frequent_chars_ != frequent) {
+            frequent_chars_ = frequent;
+            frequent_readings_.clear();
+            std::istringstream words(frequent);
+            std::string word, reading;
+            while (std::getline(words, word)) {
+                if (inSystemDictionary(word, &reading) && reading.size() >= 2 && reading.size() <= 6 &&
+                    reading.find_first_not_of("abcdefghijklmnopqrstuvwxyz") == std::string::npos) {
+                    frequent_readings_ += "\n" + reading + "\t" + word;
+                }
+            }
+            if (!frequent_readings_.empty()) frequent_readings_ += '\n';
+        }
+        rime->set_property(session_id_, "cyime_frequent_singles", full_pinyin ? frequent_readings_.c_str() : "");
     }
 
     // 每个字母的落点（librime NearSearchCorrector::RefreshTouch 的格式）：按到的字母，后跟手指可能想按的字母和代价（十分之一奈特）。
@@ -4494,8 +4516,9 @@ Java_com_kingzcheung_xime_rime_RimeEngine_nativeSetSegmentChoices(
 }
 
 JNIEXPORT void JNICALL
-Java_com_kingzcheung_xime_rime_RimeEngine_nativeSetContextChoices(JNIEnv* env, jobject, jstring choices) {
-    Rime::Instance().setContextChoices(choices ? CandidateUtf8(env, choices) : std::string());
+Java_com_kingzcheung_xime_rime_RimeEngine_nativeSetContextChoices(JNIEnv* env, jobject, jstring choices, jstring frequent) {
+    Rime::Instance().setContextChoices(choices ? CandidateUtf8(env, choices) : std::string(),
+                                       frequent ? CandidateUtf8(env, frequent) : std::string());
 }
 
 JNIEXPORT void JNICALL

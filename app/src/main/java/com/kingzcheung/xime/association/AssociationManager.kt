@@ -100,6 +100,9 @@ object AssociationManager {
     internal fun selectionLearningEnabled(): Boolean =
         !com.kingzcheung.xime.settings.IncognitoState.active && fusionEngine?.selectionLearningEnabled() == true
 
+    internal fun frequentSingles(): String =
+        if (com.kingzcheung.xime.settings.IncognitoState.active) "" else fusionEngine?.frequentSingles().orEmpty()
+
     internal fun compositionChoices(prefix: String?, repeatedOnly: Boolean = true): List<AssociationPreference> {
         if (prefix.isNullOrEmpty() || com.kingzcheung.xime.settings.IncognitoState.active) return emptyList()
         return fusionEngine?.compositionChoices(prefix, repeatedOnly).orEmpty()

@@ -81,7 +81,7 @@ class ContinuationChoiceTest {
         try {
             val empty = menu("").first()
             val sibling = menu("晚上好").first()
-            val wanted = menu("早上好").first { it in listOf("喵", "妙", "秒", "苗") && it != empty && it != sibling }
+            val wanted = listOf("喵", "妙", "秒", "苗").first { it != empty && it != sibling && it in menu("早上好") }
             repeat(3) {
                 engine.noteTypedText("早上好")
                 val at = menu("早上好").indexOf(wanted)
@@ -93,8 +93,19 @@ class ContinuationChoiceTest {
             }
             assertEquals(wanted, menu("早上好").first())
             assertEquals(wanted, menu("早上好", "m").first())
-            assertEquals(empty, menu("").first())
-            assertEquals(sibling, menu("晚上好").first())
+            val blankMenu = menu("")
+            val siblingMenu = menu("晚上好")
+            assertEquals(empty, blankMenu.first())
+            assertEquals(sibling, siblingMenu.first())
+            assertTrue(blankMenu.indexOf(wanted) in 0..2)
+            assertTrue(siblingMenu.indexOf(wanted) in 0..2)
+            assertFalse(menu("", "m").take(3).contains(wanted))
+            repeat(3) { AssociationManager.recordSelection("早上好", "卿") }
+            assertEquals(wanted, menu("早上好").first())
+            assertTrue(menu("").indexOf(wanted) in 0..2)
+            assertTrue(menu("晚上好", "qing").indexOf("卿") in 0..2)
+            assertTrue(AssociationManager.forgetWord(wanted))
+            assertFalse(wanted in menu("").take(3))
         } finally {
             engine.clearQueuedComposition()
             AssociationManager.importLearningData(app, original, false)

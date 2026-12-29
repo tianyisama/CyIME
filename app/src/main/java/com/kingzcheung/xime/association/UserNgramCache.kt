@@ -142,6 +142,9 @@ class UserNgramCache(context: Context) {
 
     fun selectedCandidates(context: String): List<AssociationPreference> = synchronized(stateLock) { selections.predict(context) }
 
+    internal fun frequentSingles(): String =
+        synchronized(stateLock) { selections.frequentSingles() }
+
     internal fun compositionChoices(context: String, repeatedOnly: Boolean) =
         synchronized(stateLock) { selections.forComposition(context, repeatedOnly) }
 
