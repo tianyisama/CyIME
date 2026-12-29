@@ -33,6 +33,7 @@ struct Request {
   std::vector<size_t> slots;
   std::vector<double> learned_bonus;
   size_t learned_slot = std::string::npos;
+  size_t frequent_slot = std::string::npos;
   size_t head_size = 0;
   bool movable_second = false;
 };
@@ -246,6 +247,18 @@ bool CaptureContextRanking(rime::Context* ctx, const std::string& schema) {
   const auto choices = segment.start == 0 ? ctx->get_property("cyime_context_choices") :
       ctx->get_property("cyime_segment_text") == pinyin_selection::ConfirmedText(*ctx)
           ? ctx->get_property("cyime_segment_choices") : std::string();
+  // The learning filter optionally supplies exact full-pinyin readings.
+  // Match its strongest character only. Leave ordinary initials unmodified.
+  std::string frequent;
+  if (!segment.start && single_syllable && ctx->input().size() >= 2 && ctx->input().size() <= 6) {
+    const auto list = ctx->get_property("cyime_frequent_singles");
+    const auto key = "\n" + ctx->input() + "\t";
+    const auto at = list.find(key);
+    if (at != std::string::npos) {
+      const auto begin = at + key.size();
+      frequent = list.substr(begin, list.find('\n', begin) - begin);
+    }
+  }
   // The upstream filter deliberately leaves forgotten sentences on a later page.
   const auto blocked = first && first->code().size() > 1 ? pins::BlockedSentences(code) : std::set<std::string>();
   // An unscored Chinese row (for instance a different syllable split) may
@@ -284,6 +297,9 @@ bool CaptureContextRanking(rime::Context* ctx, const std::string& schema) {
         phrase->entry().commit_count >= 2 && !phrase->fuzzy_spelling() &&
         correction.find('=') == std::string::npos && phrase->is_exact_match())
       request.learned_slot = request.slots.size();
+    if (i < 3 && !frequent.empty() && head[i]->text() == frequent &&
+        phrase->spelt_in_full() && phrase->is_exact_match())
+      request.frequent_slot = request.slots.size();
     request.slots.push_back(i);
     request.words.push_back(head[i]->text());
     const double commits = std::max(0, phrase->entry().commit_count);
@@ -356,6 +372,18 @@ bool ApplyContextRanking(rime::Context* ctx, const std::string& schema, const st
       } else if (visible_first.empty()) {
         std::rotate(order.begin(), other, other + 1);
       }
+    }
+  }
+  // Apply this limit last: retaining the native or visible first candidate
+  // may itself have displaced a familiar reading. Never swap a protected row.
+  if (request.frequent_slot != std::string::npos) {
+    const auto found = std::find(order.begin(), order.end(), request.frequent_slot);
+    if (found != order.end()) {
+      const auto position = static_cast<size_t>(found - order.begin());
+      size_t keep = 0;
+      while (keep + 1 < supported.size() && request.slots[supported[keep + 1]] < 3) ++keep;
+      if (position > keep && !(fill_second && position == 1))
+        std::rotate(order.begin() + keep, found, found + 1);
     }
   }
   const auto original = head;
