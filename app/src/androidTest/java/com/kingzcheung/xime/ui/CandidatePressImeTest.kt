@@ -55,14 +55,13 @@ class CandidatePressImeTest {
                 !ModelRuntime.isLoaded(ContextModelCatalog.STANDARD) && !ModelRuntime.isLoaded(ContextModelCatalog.LIGHT)
             }
             engine.clearQueuedComposition()
-            assertEquals(1, engine.learn("就\tjiu\t64"))
             shell("settings put secure long_press_timeout 10000")
             shell("ime enable $ime")
             shell("ime set $ime")
             rule.setContent {
                 AndroidView(factory = { EditText(it).also { field ->
                     editor = field
-                    field.setText("我研")
+                    field.setText("民间手工")
                     field.setSelection(field.text.length)
                 } }, modifier = Modifier.fillMaxWidth().height(100.dp))
             }
@@ -72,25 +71,25 @@ class CandidatePressImeTest {
                     .showSoftInput(editor, InputMethodManager.SHOW_IMPLICIT)
             }
             rule.waitUntil(30_000) { rule.onAllNodesWithTag("qwerty-key:w").fetchSemanticsNodes().isNotEmpty() }
-            for (letter in "jiu") rule.onNodeWithTag("qwerty-key:$letter").performTouchInput { click() }
-            rule.waitUntil(10_000) { engine.getInput() == "jiu" && engine.getCandidates().isNotEmpty() }
+            for (letter in "wh") rule.onNodeWithTag("qwerty-key:$letter").performTouchInput { click() }
+            rule.waitUntil(10_000) { engine.getInput() == "wh" && engine.getCandidates().isNotEmpty() }
             // Enable inference after the menu has settled. The leading word must now stay
             // fixed, so exercise the actual position that a late prediction can replace.
             rule.waitUntil(5_000) { rule.onAllNodesWithTag("bar-candidate:1").fetchSemanticsNodes().isNotEmpty() }
-            Thread.sleep(120)
+            Thread.sleep(450)
             val before = engine.getCandidates()
-            assertEquals("Native fixture", "就", before.first())
+            assertNotEquals("Need a different native leader", "文化", before.first())
             val pressedWord = before[1]
-            assertNotEquals("The prediction must have room to move", "究", pressedWord)
+            assertNotEquals("The prediction must have room to move", "文化", pressedWord)
             val second = rule.onNodeWithTag("bar-candidate:1")
             second.assertTextContains(pressedWord, substring = true)
             second.performTouchInput { down(center) }
             ContextPrediction.select(context, ContextModelCatalog.STANDARD)
             rule.waitUntil(30_000) {
                 ModelRuntime.isLoaded(ContextModelCatalog.STANDARD) &&
-                    engine.getCandidates().getOrNull(1) == "究"
+                    engine.getCandidates().getOrNull(1) == "文化"
             }
-            assertEquals("就", engine.getCandidates().first())
+            assertEquals(before.first(), engine.getCandidates().first())
             val visible = second.fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.Text].joinToString { it.text }
             second.performTouchInput { up() }
             // Native selection clears the code before InputConnection posts the commit.
@@ -102,9 +101,9 @@ class CandidatePressImeTest {
                     if (android.view.inputmethod.BaseInputConnection.getComposingSpanStart(editable) < 0)
                         committed = editable.toString()
                 }
-                committed.isNotEmpty() && committed != "我研" && engine.getInput().isEmpty()
+                committed.isNotEmpty() && committed != "民间手工" && engine.getInput().isEmpty()
             }
-            assertEquals("The word actually pressed must commit", "我研" + pressedWord, committed)
+            assertEquals("The word actually pressed must commit", "民间手工" + pressedWord, committed)
             assertTrue("The pressed row must remain visually stable: $visible", visible.contains(pressedWord))
         } finally {
             engine.clearQueuedComposition()

@@ -42,7 +42,9 @@ class LearnedInitialsIntegrationTest {
                     val corrected = type(code, neighbors).first { it[0] == word }
                     assertEquals(code, "user_phrase", corrected[2])
                     assertEquals(code, plain[8], corrected[8]) // same syllables
-                    assertEquals(code, plain[7], corrected[7]) // no extra correction penalty
+                    // Column 7 includes frequency normalization across all matches in the new engine.
+                    assertTrue(plain[10].isNotEmpty())
+                    assertEquals(code, plain[10], corrected[10]) // spelling credibility only
                 }
             }
             assertTrue(type("nihso", neighbors).any { it[0] == "你好" })
