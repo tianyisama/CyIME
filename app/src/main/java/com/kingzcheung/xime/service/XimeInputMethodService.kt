@@ -7853,7 +7853,11 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
             (currentInputEditorInfo?.imeOptions ?: 0) and android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING != 0)
             return null
         val connection = currentInputConnection
-        val read = runCatching { connection?.getTextBeforeCursor(SENTENCE_CONTEXT_CHARS, 0) }.getOrNull() ?: return null
+        val read = runCatching { connection?.getTextBeforeCursor(SENTENCE_CONTEXT_CHARS, 0) }.getOrNull()
+            // An eligible editor may decline surrounding text. Only the segment
+            // the user confirmed in this composition can then provide context.
+            ?: return if (connection != null && currentInputEditorInfo != null &&
+                !uiState.value.inputTarget.isInternal) "" else null
         // 键盘自己的输入框（剪贴板搜索等）：应用那边光标后面是什么、删过什么都不相干。
         if (uiState.value.inputTarget.isInternal) return PreviousMessage.before(read, currentInputEditorInfo?.packageName, isSecretEditor(),
             connection = (connection as? TrackedInputConnection)?.base ?: connection)
