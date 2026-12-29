@@ -386,9 +386,58 @@ bool RefineNativeContext(rime::Context* ctx, const std::function<bool()>& refine
   const auto previous = ctx->composition().back();
   const auto source = NativeSource(previous.menu);
   if (!source || source == previous.menu) return refine();
+  const auto native_first = source->GetCandidateAt(0);
+  const auto visible = previous.menu->GetCandidateAt(0);
   ctx->composition().back().menu = source;
   const bool changed = refine();
   if (!changed && !ctx->composition().empty()) ctx->composition().back() = previous;
+  if (!changed || !enabled.load() || !native_first || !visible || ctx->composition().empty())
+    return changed;
+
+  // A pause may have rebuilt the menu to add a better completion. Keep the
+  // word that was actually shown within reach, but only by relocating the
+  // same reading in the new menu. Never carry old candidate objects across.
+  auto& segment = ctx->composition().back();
+  if (!segment.menu || segment.start != previous.start || segment.end != previous.end ||
+      segment.selected_index != 0 || segment.status >= Segment::kSelected) return changed;
+  const bool same_leader = native_first->text() == visible->text();
+  const auto prior = same_leader ? previous.menu->GetCandidateAt(1) : visible;
+  const auto phrase = ChinesePhrase(prior);
+  if (!phrase || (same_leader && prior == source->GetCandidateAt(1))) return changed;
+  const auto fresh = segment.menu;
+  auto head = Head(fresh, 24);
+  if (head.size() < 2 || head.front()->text() == prior->text()) return changed;
+  const size_t at = !same_leader && head.front()->text() == native_first->text() ? 0 : 1;
+  const auto replaced = ChinesePhrase(head[at]);
+  const auto code = pins::ActiveCode(ctx);
+  const auto& word = head[at]->text();
+  if (!replaced || replaced->entry().commit_count > 0 || !Language::intelligible(replaced, phrase) ||
+      pins::IsPinned(code, word) || pins::IsPinned(code, prior->text()) ||
+      pins::BlockedSentences(code).count(prior->text()) ||
+      ctx->get_property("_cyime_initial_choice") == ctx->input() + "\n" + word ||
+      ctx->get_property("cyime_context_choices").find("\n" + word + "\n") != std::string::npos ||
+      ctx->get_property("cyime_segment_choices").find("\n" + word + "\n") != std::string::npos)
+    return changed;
+  const auto found = std::find_if(head.begin() + at, head.end(), [&](const auto& item) {
+    const auto match = ChinesePhrase(item);
+    return match && item->text() == prior->text() && item->start() == prior->start() &&
+        item->end() == prior->end() && match->code() == phrase->code() &&
+        match->correction_marks() == phrase->correction_marks();
+  });
+  if (found == head.end()) return changed;
+  if (found != head.begin() + at) {
+    std::iter_swap(head.begin() + at, found);
+    auto ranked = New<ContextMenu>(fresh);
+    ranked->AddTranslation(New<RankedMenuTranslation>(fresh, std::move(head)));
+    segment.menu = ranked;
+    presentation_menu = ranked;
+    presentation_source = fresh;
+  }
+  std::lock_guard<std::mutex> lock(state_mutex);
+  if (pending.shown.lock() == previous.menu && pending.handled) {
+    pending.shown = segment.menu;
+    pending.source = fresh;
+  }
   return changed;
 }
 }
