@@ -14,9 +14,10 @@ namespace cyime {
 // feed the short-code history. No composing text is kept between calls.
 struct InitialPick {
   inline static thread_local bool active = false;
-  bool previous = active;
-  InitialPick() { active = true; }
-  ~InitialPick() { active = previous; }
+  inline static thread_local bool scoped = false;
+  bool previous = active, previous_scope = scoped;
+  explicit InitialPick(bool local_choices) { active = true; scoped = local_choices; }
+  ~InitialPick() { active = previous; scoped = previous_scope; }
 };
 
 // Persist up to five selection ticks per spelling on the existing word row.

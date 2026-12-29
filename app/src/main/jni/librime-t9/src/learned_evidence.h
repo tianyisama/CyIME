@@ -9,8 +9,9 @@
 // keys (544 -> 507): 的 weighed -3.70 as a learned word against -0.34 in the dictionary, and 是 -5.14 against -1.33.
 //
 // Now the picks are evidence added to the dictionary's own estimate, in the dictionary's units. evidence is the
-// word's long-run use (UserDbValue::LongEvidence: each pick 1, fading by e every 4,000 commits). A pick says two
-// things, and each is counted where it applies:
+// word's long-run use (UserDbValue::LongEvidence: each pick 1, fading by e every 4,000 commits; since 2026-12-19 the
+// words of one set of keys go by the choices made on those keys instead, 5. below). A pick says two things, and
+// each is counted where it applies:
 //
 // 1. "These letters, typed alone, were this word." Among the words of the same letters the dictionary's shares are
 //    worth `code_prior` commits (t9/learned_code_prior) and each pick adds one:
@@ -55,6 +56,30 @@
 // nothing on the layout he types on (14 keys). scripts/learning_gate.py replays the seed dictionary too and fails
 // when a word picked three times or fewer takes a first choice from a new install.
 //
+// 5. Two amounts (2026-12-19, a user whose nine keys 9443 gave 资格 before 一个 whatever he picked). Until now one
+//    amount served 1. and 2.: the long-run use, which only grows (it fades by e every 4,000 commits of anything,
+//    which a habit of 30 outlasts). A word stored N times then needed about N picks of the other word to yield:
+//    cloud replay of 12 readings on three layouts, 30 picks of the second word took 21 to 32 picks of the first to
+//    undo, 100 took more than 40. Every fix before read the stored counts in a new way and none asked whether they
+//    still held.
+//    Now 1. reads its own amount, "the choices made on these keys" (UserDbValue::Choices, DictEntry::choices): a
+//    choice is counted against everything learned for the keys it was made on. The chosen word keeps kEvidenceKept
+//    of what it had and gains the choice, every other learned word that reads the same keys keeps kEvidenceKept of
+//    its own (UserDictionary::YieldOthers). What is learned for one set of keys is then the last
+//    1 / (1 - kEvidenceKept) = 20 choices made on them, weighted by how recent, and no word holds more than 20
+//    (EvidenceMost). A count from before is read as that many picks in a row (EvidenceOfPicks: 3 -> 2.9, 30 -> 15.7,
+//    300 -> 20), so the order among old words is kept, nothing stored is deleted, and any old count yields after
+//    about a dozen picks of the other word. Typing other words takes nothing from a word but the old fade.
+//    2. (and 3.) keep the long-run use as it was: inside a sentence "how much this user uses the word" is what
+//    helps, most of all where merged keys leave several readings open.
+//    Cloud replay (three layouts, 10 to 12 readings each): 30 picks of the second word are undone by 4 to 14 picks
+//    of the first (21 to 32 before), nine keys' 9443 by 4 to 5, and stored 100 times by 6 to 10 (more than 40); one
+//    wrong pick no longer changes the first word (a new word's first pick was counted twice). His dictionary on 650
+//    chat sentences: 542 / 438 / 486 right on 26 / 14 / nine keys, the same sentences as before. Two simpler rules
+//    were replayed and dropped: without the old fade, words picked a few times long ago came first again (14 keys
+//    431); with one amount capped at 20 for sentences too, his much-used words lost their weight there (14 keys
+//    436, nine keys 484).
+//
 // Header only, no Rime types: unit tested in t9_test (test/learned_evidence_test.cc), which the native P0 gate runs.
 #include <algorithm>
 #include <cmath>
@@ -82,10 +107,28 @@ inline double LearnedWeight(double dictionary_weight, double evidence, double pr
 
 // ln P(word) among the words of its letters (1. above). `code_sum` is the dictionary's summed P over the words of the
 // same letters (0: it has none), `code_prior` > 0. Never below LearnedWeight: a pick of the letters is also a use.
+inline double CodePickWorth(double code_sum, double code_prior, double prior_commits) {
+  return std::max(code_sum > 0 ? code_sum / code_prior : 0.0, 1.0 / prior_commits);
+}
 inline double LearnedCodeWeight(double dictionary_weight, double evidence, double code_sum, double code_prior,
                                 double prior_commits) {
-  const double per_pick = std::max(code_sum > 0 ? code_sum / code_prior : 0.0, 1.0 / prior_commits);
-  return AddEvidence(dictionary_weight, std::max(0.0, evidence) * per_pick);
+  return AddEvidence(dictionary_weight, std::max(0.0, evidence) * CodePickWorth(code_sum, code_prior, prior_commits));
+}
+
+// 6. (2026-12-22, GitHub #1262: words picked by typing them in full stayed far down when typed by their initials,
+// 炖汤 23rd for dt after three picks.) 1. counts a pick as a share of the words of the word's own code (dun tang),
+// which is right when those are the letters typed. Typed as initials (or by a fuzzy spelling) the letters read
+// every word of d- t-, and the pick was worth a tenth of 炖汤's few homophones against the whole of d- t-: nothing.
+// There the pick is worth a share of what the typed letters read, as on nine keys (4.): `letters_sum` is the
+// dictionary's summed P over the words the letters read at this length, in the same units as `weight` (the
+// spelling's credibility included), `worth` what one choice already added in those units (CodePickWorth times the
+// credibility). The weight is raised by what is missing, never lowered; spelt in full the two are the same and
+// nothing changes.
+inline double LettersPickWeight(double weight, double choices, double letters_sum, double code_prior, double worth) {
+  if (!(choices > 0) || !(code_prior > 0) || !(letters_sum > 0) || !std::isfinite(letters_sum)) return weight;
+  const double missing = choices * (letters_sum / code_prior - std::max(0.0, worth));
+  if (!(missing > 0)) return weight;
+  return std::isfinite(weight) ? AddEvidence(weight, missing) : std::log(missing);
 }
 
 // How much the evidence raised the word over what the dictionary alone gave it (>= 0, ln units): the share of the
@@ -94,6 +137,12 @@ inline double LearnedBonus(double dictionary_weight, double learned_weight) {
   const double base = std::isfinite(dictionary_weight) ? std::max(dictionary_weight, kUnknownWordWeight)
                                                         : kUnknownWordWeight;
   return std::isfinite(learned_weight) ? std::max(0.0, learned_weight - base) : 0.0;
+}
+
+// Whether the dictionary itself has a learned word, at a weight a bonus is measured from (above an unknown word's):
+// what is left of its sentence weight without what the picks added. False where no evidence was worked out for it.
+inline bool DictionaryKnows(double evidence, double sentence_weight, double evidence_bonus) {
+  return evidence > 0 && sentence_weight - evidence_bonus > kUnknownWordWeight + 1e-9;
 }
 
 // 3. above: `bonus` is LearnedBonus of a word whose picks came to `user` = evidence / prior_commits (a probability),
@@ -114,6 +163,25 @@ inline double LearnedKeysScore(double score, double evidence, double keys_sum, d
   const double picked = std::log(evidence / code_prior) + keys_sum;
   if (!std::isfinite(score)) return picked;
   return std::max(score, picked) + std::log1p(std::exp(-std::fabs(score - picked)));
+}
+
+// 5. above. What each choice made on some keys leaves of what the earlier choices on them had left.
+constexpr double kEvidenceKept = 0.95;
+
+// The most a word can hold: what choosing it every time comes to.
+inline double EvidenceMost() { return 1.0 / (1.0 - kEvidenceKept); }
+
+// What `picks` choices in a row leave (a count stored before the choices were kept apart is read so).
+inline double EvidenceOfPicks(double picks) {
+  return picks > 0 ? EvidenceMost() * (1.0 - std::pow(kEvidenceKept, picks)) : 0.0;
+}
+
+// What a word holds after a choice worth `amount` (1 a pick, 0.1 a word inside a longer commit) was made on its
+// keys: `chosen` true for the word taken, false for every other learned word of the same keys.
+inline double EvidenceAfterChoice(double evidence, double amount, bool chosen) {
+  if (!(amount > 0)) return std::min(std::max(0.0, evidence), EvidenceMost());
+  const double kept = std::min(std::max(0.0, evidence), EvidenceMost()) * std::pow(kEvidenceKept, amount);
+  return chosen ? std::min(kept + amount, EvidenceMost()) : kept;
 }
 
 }  // namespace cyime

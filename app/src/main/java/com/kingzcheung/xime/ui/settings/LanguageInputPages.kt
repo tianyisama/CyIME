@@ -224,6 +224,15 @@ private fun ChineseOutputSection() {
             costItem = com.kingzcheung.xime.settings.PerformanceCosts.Item.EMOJI)
         CandidateExtraLegend("candidate-emoji-legend", "kaixin", listOf("开心", "凯欣"), "😄", input.candidateEmoji)
         HorizontalDivider()
+        var allEmoji by remember { mutableStateOf(SettingsPreferences.isCandidateAllEmojiEnabled(context)) }
+        SettingsToggleItem(Icons.TwoTone.EmojiEmotions, "候选显示全部表情",
+            "包含非常用及更多新表情（如 🧋、🕴）；关闭时只出常用表情",
+            checked = allEmoji, onCheckedChange = {
+                allEmoji = it
+                SettingsPreferences.setCandidateAllEmojiEnabled(context, it)
+            },
+            lockMessage = if (input.candidateEmoji) null else "要先打开「候选里显示表情」")
+        HorizontalDivider()
         SettingsToggleItem(Icons.TwoTone.Functions, "打符号名出符号",
             "打符号名时给出符号，如 加号 +、平方 ²",
             checked = input.symbolNames, onCheckedChange = { input.copy(symbolNames = it).save(context) },

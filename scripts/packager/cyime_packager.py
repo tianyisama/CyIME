@@ -270,8 +270,9 @@ def check_input_data(data, t9_sha, gloss_sha, cylm=None, rerank=None):
 def size_estimate(root: Path = ROOT) -> dict:
     """Bytes inside the newest built APK, split so the GUI can add the parts it selects."""
     import zipfile
-    receipts = sorted((root / "app/build/outputs/apk/editions").glob("*/*/release/latest.json"),
-                      key=lambda f: f.stat().st_mtime, reverse=True)
+    apk_root = root / "app/build/outputs/apk"
+    candidates = list((apk_root / "editions").glob("*/*/release/latest.json")) + list((apk_root / "personal").glob("*/*/release/latest.json"))
+    receipts = sorted(candidates, key=lambda f: f.stat().st_mtime, reverse=True)
     for receipt in receipts:
         try:
             apk = Path(ad.read_json(receipt)["files"][0]["path"])
@@ -777,6 +778,27 @@ def check_apk_r8_registers(dexdump: Path, apk_path: Path, runner) -> tuple[int, 
     return max_param_reg, warns
 
 
+def is_public_release_options(opts: BuildOptions) -> bool:
+    """True only for clean public release editions (轻量发布包 / 完整发布包); self-use/dev/elder/friend builds use personal/."""
+    if opts.dev_tools or opts.audience or opts.private_gloss or opts.cylm or opts.exclude_dicts:
+        return False
+    if not opts.offline_models:
+        if opts.offline_ids or opts.t9_model not in (None, "", "none") or opts.t9_rerank not in (None, "", "none"):
+            return False
+        return True
+    if opts.t9_model != "@best_public" or opts.t9_rerank != "@best_public":
+        return False
+    return True
+
+
+def output_subdir(version: str, kind: str, opts: BuildOptions, edition: str | None = None) -> str:
+    if is_public_release_options(opts):
+        ed = edition or ("full" if opts.offline_models else "standard")
+        return f"editions/{version}/{ed}/{kind}"
+    slug = opts.audience or ("full" if opts.offline_models else "device")
+    return f"personal/{version}/{slug}/{kind}"
+
+
 class Packager(ad.Delivery):
     def __init__(self, root: Path, opts: BuildOptions, runner=None, config=None):
         self.p = opts
@@ -826,6 +848,8 @@ class Packager(ad.Delivery):
         self.cylm_staging = CylmStaging(self.root, self.cylm, self.work)
         if opts.publish and self.kind != "release":
             raise DeliveryError("调试版不能发布到 GitHub Release。")
+        if opts.publish and not is_public_release_options(opts):
+            raise DeliveryError("自用测试包、老人包、朋友包或带非标准内置模型的包不能公开发布；请使用“轻量发布包”或“完整发布包”。")
 
     # -- identity --------------------------------------------------------
     def variant(self) -> dict:
@@ -850,8 +874,11 @@ class Packager(ad.Delivery):
     def delivered_versions(self):
         return delivered_versions(self.root)
 
-    def receipt_path(self, edition):
-        return self.root / f"app/build/outputs/apk/editions/{self.version}/{edition}/{self.kind}/latest.json"
+    def output_rel(self, edition: str | None = None) -> str:
+        return output_subdir(self.version, self.kind, self.p, edition)
+
+    def receipt_path(self, edition=None):
+        return self.root / f"app/build/outputs/apk/{self.output_rel(edition)}/latest.json"
 
     def require_committed_sources(self):
         # The staged model is a build input, not a source change; it is removed after the run.
@@ -866,7 +893,7 @@ class Packager(ad.Delivery):
     def load_artifact(self, edition, require_source=True):
         receipt = ad.read_json(self.receipt_path(edition))
         expected = {"version": self.version, "versionCode": self.code, "buildType": self.kind,
-                    "bundledModels": edition == "full"}
+                    "bundledModels": self.p.offline_models}
         if any(receipt.get(k) != v for k, v in expected.items()):
             raise DeliveryError(f"{edition} 构建回执和本次选项不符，拒绝使用。")
         if receipt.get("packager", {}).get("variant") != self.variant_id():
@@ -961,7 +988,8 @@ class Packager(ad.Delivery):
         return args
 
     def build_parameters(self) -> str:
-        parameters = f"-BuildType {self.kind.capitalize()} -GradleArguments @(" + ",".join(ad.ps_quote(x) for x in self.gradle_arguments()) + ")"
+        parameters = (f"-BuildType {self.kind.capitalize()} -OutputSubdir {ad.ps_quote(self.output_rel(self.edition))}"
+                      f" -GradleArguments @(" + ",".join(ad.ps_quote(x) for x in self.gradle_arguments()) + ")")
         if self.p.offline_models:
             parameters += " -BundleModels"
         return parameters
@@ -997,6 +1025,10 @@ class Packager(ad.Delivery):
                      and not n.startswith("assets/gloss/")}
         if not self.gloss and not self.cylm:
             problems = public_violations(names, texts)
+            if is_public_release_options(self.p) and self.model:
+                private_model = resolve_model("@best_private", self.config)
+                if private_model and self.staging.sha256 == ad.digest(private_model):
+                    problems.append("公开完整包打入了私人九键模型（@best_private）")
             if problems:
                 raise DeliveryError("安装包带了不能离开本机的内容：" + "；".join(problems))
             say("[VERIFY] 公开内容检查通过：无私人释义包，无 cyime_gloss-v9 引用。")
@@ -1202,6 +1234,7 @@ class Packager(ad.Delivery):
         kept = [d["name"] for d in dicts if d["id"] not in p.exclude_dicts]
         dropped = [d["name"] for d in dicts if d["id"] in p.exclude_dicts]
         lines.append("内置词库：" + ("、".join(kept) or "无") + (f"；去掉 {'、'.join(dropped)}" if dropped else ""))
+        lines.append(f"输出目录：app/build/outputs/apk/{self.output_rel(self.edition)}")
         lines.append("Gradle：build-apk.ps1 " + self.build_parameters())
         if p.install:
             lines.append(f"安装：{p.serial or '唯一已授权设备'}（adb install -r，保留数据，不降级不卸载）")

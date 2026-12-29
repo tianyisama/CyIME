@@ -23,9 +23,13 @@ import androidx.compose.ui.unit.dp
 import com.kingzcheung.xime.settings.EnglishLongPress
 import com.kingzcheung.xime.settings.EnglishLongPressGroup
 import com.kingzcheung.xime.settings.GestureDef
+import com.kingzcheung.xime.settings.InputModes
+import com.kingzcheung.xime.settings.InputProfiles
 import com.kingzcheung.xime.settings.KeysConfigHelper
 import com.kingzcheung.xime.settings.LongPressConfig
 import com.kingzcheung.xime.ui.i18n.Text
+import com.kingzcheung.xime.ui.keyboard.SlideKeyboard
+import com.kingzcheung.xime.ui.keyboard.forSlideKeyboard
 import com.kingzcheung.xime.ui.keyboard.rememberKeyboardInputPreferences
 
 /**
@@ -42,9 +46,10 @@ internal fun EnglishLongPressSettings() {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("英文键盘长按字母弹出的一排里有什么。大小写总在，下面勾几类就多几类。中文键盘和西班牙、德、法等语言键盘不受影响。",
                 style = MaterialTheme.typography.bodySmall)
-            // 长按弹不弹列表是上面「按键角标的符号和数字」三选一管的（英文滑行开着时也弹），这里写明，免得勾了以为没用。
-            if (!settings.letterLongPressMenu && !settings.glideTyping) Text(
-                "现在长按字母出的是角标。在上面「按键角标的符号和数字」选「滑动＋字母气泡」，长按才弹出这一排。",
+            // 长按弹不弹列表看英文键盘的「角标输入方式」（英文滑行开着时也弹），这里写明，免得勾了以为没用。
+            val english = settings.forSlideKeyboard(SlideKeyboard.OTHER_LETTERS, InputProfiles.current(InputModes.ENGLISH))
+            if (!english.letterLongPressMenu && !english.glideTyping) Text(
+                "英文键盘现在长按字母不弹这一排。在「更多」里选英文，把「角标输入方式」改成「滑动＋气泡」才会弹出。",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
         }
         EnglishLongPressGroup.entries.forEachIndexed { index, group ->

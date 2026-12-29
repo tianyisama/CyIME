@@ -55,8 +55,9 @@ internal fun numberRowLongPressItems(
 ): List<String>? = KeyLongPressCatalog.digitMenu(key, colIndex, colCount)?.items
 
 /**
- * 数字行的一排键：点按把键上写的原样上屏（[onInput]，和字母键上角标的数字同一条路，不按序号选候选）；
- * 打着中文时先上屏高亮的候选再接数字（11-21，见 ImeTextCommit.literalSubmission）。
+ * 数字行的一排键：点按把键上写的原样上屏（[onInput]，不按序号选候选）；
+ * 打着中文时先上屏高亮的候选再接数字（11-21，见 ImeTextCommit.literalSubmission）。字母键角标的数字不一样，
+ * 接在打的字母后面（12-19），所以 [onInput] 单走 KeyboardCallbacks.onNumberRowText。
  * 键上不画角标（用户 11-15）；数字键长按弹出 [KeyLongPressCatalog.digitMenu]，默认居中选中上标，挪到哪格松手输入哪格，
  * 按多久和「长按输入」设的一样。上滑、下滑照旧输入 [numberRowShiftSymbol]，只是不画出来。
  */

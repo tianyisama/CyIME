@@ -89,41 +89,95 @@ class OverlappedHandwritingRecognizer(
     )
 
     private val segCache = HashMap<Long, List<HandwritingCandidate>>()
+    private val finalSegCache = HashMap<Long, List<HandwritingCandidate>>()
+    private var cachedStrokeHashes: LongArray = LongArray(0)
+
+    private fun strokeFingerprint(stroke: List<Pair<Float, Float>>): Long {
+        if (stroke.isEmpty()) return 0L
+        val p0 = stroke[0]
+        val pm = stroke[stroke.size / 2]
+        val p1 = stroke[stroke.size - 1]
+        var h = stroke.size.toLong() * 31L
+        h = h * 1315423911L + (p0.first * 4f).toLong() * 17L + (p0.second * 4f).toLong() * 7L
+        h = h * 1315423911L + (pm.first * 4f).toLong() * 13L + (pm.second * 4f).toLong() * 5L
+        h = h * 1315423911L + (p1.first * 4f).toLong() * 3L + (p1.second * 4f).toLong()
+        return h
+    }
+
+    /** 校验前缀指纹：仅保留未变更前缀内的段缓存，新写一字或删笔时自动失效旧尾段，支持跨笔画复用。 */
+    private fun syncPrefixCache(bounded: List<List<Pair<Float, Float>>>) {
+        val hashes = LongArray(bounded.size) { strokeFingerprint(bounded[it]) }
+        var common = 0
+        val lim = minOf(cachedStrokeHashes.size, hashes.size)
+        while (common < lim && cachedStrokeHashes[common] == hashes[common]) {
+            common++
+        }
+        if (common < cachedStrokeHashes.size) {
+            if (common == 0) {
+                segCache.clear()
+                finalSegCache.clear()
+            } else {
+                segCache.entries.removeIf { (key, _) -> (key % 1000L).toInt() > common }
+                finalSegCache.entries.removeIf { (key, _) -> (key % 1000L).toInt() > common }
+            }
+        }
+        cachedStrokeHashes = hashes
+    }
 
     /**
      * 对笔画序列做叠写识别。
      *
-     * @param strokes 笔画序列（时间序，前缀不可变；超长时自动裁剪并清缓存）。
+     * @param strokes 笔画序列（时间序，前缀未变部分自动复用缓存；超长时自动裁剪并清缓存）。
      * @param gaps 笔间时间间隔（毫秒）：gaps[j] = 第 j 笔起笔与第 j-1 笔收笔的
      *             间隔（gaps[0] 恒为 0）。分割信号：停顿处倾向切分、连笔处压制切分。
      *             与 strokes 长度一致或为空（视为无间隔信息）。
-     * @param predictFn 单字识别函数，生产环境用 [HandwritingEngine.predict]；
-     *                  测试注入假模型。
+     * @param predictFn 单字识别函数，生产环境用 [HandwritingEngine.predict]；测试注入假模型。
      */
     fun recognize(
         strokes: List<List<Pair<Float, Float>>>,
         gaps: List<Long> = emptyList(),
         predictFn: (List<List<Pair<Float, Float>>>, Int) -> List<HandwritingCandidate> =
-            { s, k -> HandwritingEngine.predict(s, k) }
+            { s, k -> HandwritingEngine.predict(s, k) },
+    ): Result = recognizeDeferred(strokes, gaps, fastPredictFn = predictFn, finalPredictFn = null)
+
+    /**
+     * 两阶段叠写识别：DP 中间段用 [fastPredictFn]（可关闭 4.8 万生僻字模板扫描提速），
+     * 仅对最终胜出的切分段与整字备选用 [finalPredictFn] 做生僻字模板增强。
+     */
+    fun recognizeDeferred(
+        strokes: List<List<Pair<Float, Float>>>,
+        gaps: List<Long> = emptyList(),
+        fastPredictFn: (List<List<Pair<Float, Float>>>, Int) -> List<HandwritingCandidate>,
+        finalPredictFn: ((List<List<Pair<Float, Float>>>, Int) -> List<HandwritingCandidate>)? = null,
     ): Result {
-        val bounded = if (strokes.size > maxSegments * maxStrokesPerSegment) {
+        val predictFn = fastPredictFn
+        val capSegments = if (hanWideRatio > 0f && !sideBySide && !lettersApart && !japaneseSideBySide) {
+            maxOf(maxSegments, HAN_MULTI_MAX_SEGMENTS)
+        } else {
+            maxSegments
+        }
+        val bounded = if (strokes.size > capSegments * maxStrokesPerSegment) {
             reset()
-            strokes.takeLast(maxSegments * maxStrokesPerSegment)
+            strokes.takeLast(capSegments * maxStrokesPerSegment)
         } else {
             strokes
         }
         val n = bounded.size
         if (n == 0) return Result(emptyList(), 0f, 0f)
+        syncPrefixCache(bounded)
+
         val layout = when {
             japaneseSideBySide -> SideBySide(bounded)
             sideBySide || lettersApart -> SideBySide(bounded)
-            hanWideRatio > 0f && n >= 2 -> SideBySide(bounded).takeIf { it.aspect >= hanWideRatio }
+            hanWideRatio > 0f && n >= 2 -> SideBySide(bounded).takeIf { it.hanAspect >= hanWideRatio }
             else -> null
         }
-        // 中文写得很宽：按并排切，但整段像一个字时仍当一个字（左右结构的字也会写得偏宽）
+        // 中文写得很宽：按并排切，支持 3~12 字连写与剪枝加速；不宽时仍保留叠写整段先验
         val hanWide = layout != null && !sideBySide && !lettersApart && !japaneseSideBySide
+        val (hasPause, pauseThr, gapMedian) = analyzePauses(gaps)
         val startedAt = System.nanoTime()
         val cachedBefore = segCache.size
+        val finalCachedBefore = finalSegCache.size
 
         // 日语单字快速通道：整段不宽且没有清晰字间隙时（含写完「た」短停再点「゛」成「だ」），整字置信度够高直接返回单字。
         if (japaneseSideBySide && layout != null && layout.aspect < JA_SINGLE_MAX_ASPECT && !layout.hasJapaneseGap()) {
@@ -134,66 +188,114 @@ class OverlappedHandwritingRecognizer(
             }
         }
 
-        // 叠写（中文）先认整段：没有换字停顿、整段当一个字的分数够高时，下面的 DP 不管怎么切，
-        // 最后都会被“一个字”先验改回这一整段（见 DP 之后的合并判断），结果完全一样。
-        // 先认这一段就够了，不必把每个子段都送模型（n 笔要认 n(n+1)/2 次，10 笔 55 次）。
-        if ((layout == null || hanWide) && !hasPauseBoundary(gaps)) {
+        // 叠写（中文）先认整段：没有换字停顿、整段不是明显多字宽行且当一个字的分数够高时直接短路，
+        // 防止单字中途多算，同时也避免 3+ 字并排宽行被整段短路误吞成 1 个字。
+        val canSingleShortCircuit = (layout == null || (hanWide && layout.hanAspect < HAN_WIDE_NO_SHORTCIRCUIT_ASPECT)) && !hasPause
+        if (canSingleShortCircuit) {
             val merged = segmentCandidates(0, n, bounded, predictFn)
             val mergedScore = merged.firstOrNull()?.score ?: 0f
             if (mergedScore >= MERGED_CHAR_MIN_SCORE) {
-                android.util.Log.i(
-                    "HandwritingChain",
+                val finalMerged = finalSegmentCandidates(0, n, bounded, predictFn, finalPredictFn)
+                logChain(
                     "recognize→single char first strokes=$n score=$mergedScore predicts=${segCache.size - cachedBefore}" +
                         " ms=${(System.nanoTime() - startedAt) / 1_000_000}"
                 )
-                return Result(listOf(Segment(0, n, merged)), mergedScore, mergedScore)
+                return Result(listOf(Segment(0, n, finalMerged)), mergedScore, mergedScore)
             }
         }
 
+        // 候选切点剪枝：长宽行中文（hanWide）与带停顿长叠写（n>=10）跳过明显的字内连笔，将推理次数降 10~20 倍
+        val allowedCut = BooleanArray(n + 1) { true }
+        if (hanWide && n >= 6) {
+            layout?.pruneHanWideCuts(bounded, gaps, pauseThr, allowedCut)
+        } else if (!hanWide && !sideBySide && !lettersApart && !japaneseSideBySide && hasPause && n >= 10) {
+            val ovCutThr = maxOf(180L, gapMedian * 3L / 2L)
+            var pauseCutCount = 0
+            for (j in 1 until n) {
+                if (j < gaps.size && gaps[j] >= ovCutThr) pauseCutCount++
+            }
+            if (pauseCutCount > 0) {
+                for (j in 1 until n) {
+                    if (j >= gaps.size || gaps[j] < ovCutThr) allowedCut[j] = false
+                }
+            }
+        }
+
+        val chineseMode = !sideBySide && !lettersApart && !japaneseSideBySide
+        val effMaxSegments = if (hanWide || (chineseMode && hasPause)) {
+            maxOf(maxSegments, HAN_MULTI_MAX_SEGMENTS)
+        } else {
+            maxSegments
+        }
+
         val neg = Float.NEGATIVE_INFINITY
-        // best[k][i]：前 i 笔切成 k 段的最大识别分总和（含时间间隔偏置）
-        val best = Array(maxSegments + 1) { FloatArray(n + 1) { neg } }
-        val back = Array(maxSegments + 1) { IntArray(n + 1) { -1 } }
+        // best[k][i]：前 i 笔切成 k 段的最大识别分总和（含时间间隔与空间偏置）
+        val best = Array(effMaxSegments + 1) { FloatArray(n + 1) { neg } }
+        val back = Array(effMaxSegments + 1) { IntArray(n + 1) { -1 } }
         best[0][0] = 0f
 
-        for (k in 1..maxSegments) {
+        for (k in 1..effMaxSegments) {
             for (i in 1..n) {
+                if (i < n && !allowedCut[i]) continue
                 val minJ = (i - maxStrokesPerSegment).coerceAtLeast(0)
                 for (j in minJ until i) {
+                    if (j > 0 && !allowedCut[j]) continue
                     val prev = best[k - 1][j]
                     if (prev == neg) continue
+                    val isWhole = j == 0 && i == n
                     if (japaneseSideBySide && layout != null) {
-                        val isWhole = j == 0 && i == n
                         if (!isWhole && layout.isJapaneseSmallMark(j, i)) continue
                         if (!isWhole && i - j > 1 && layout.widthRatio(j, i) > JA_MAX_CHAR_WIDTH_RATIO) continue
                         if (i - j > 1 && layout.hasWideInternalGap(j, i, JA_INTERNAL_GAP_CUTOFF)) continue
+                    } else if (hanWide) {
+                        val wideLayout = layout ?: continue
+                        if (!isWhole && i - j > 1 && wideLayout.hanWidthRatio(j, i) > HAN_MAX_CHAR_WIDTH_RATIO) continue
+                        if (isWhole && wideLayout.hanAspect > HAN_WHOLE_SKIP_ASPECT) continue
+                        if (i - j > 1 && wideLayout.hasWideInternalGapHan(j, i, HAN_INTERNAL_GAP_CUTOFF)) continue
+                    } else if (chineseMode && !hanWide && hasPause && i - j > 1) {
+                        var crossesClearPause = false
+                        for (s in j + 1 until i) {
+                            if (s < gaps.size && gaps[s] >= HAN_OVERLAPPED_HARD_PAUSE_MS) {
+                                crossesClearPause = true
+                                break
+                            }
+                        }
+                        if (crossesClearPause) continue
                     }
                     val candidates = letterDots(layout, j, i, segmentCandidates(j, i, bounded, predictFn))
                     if (candidates.isEmpty()) continue
                     // 时间偏置：j>0 时新段起笔与上一段收笔的间隔影响切分倾向
                     // 英文字母之间和字母内部的笔间隔一样短，连笔压制只会把 ti 合成 t：字母只认停顿加分
                     val gapBias = if (j > 0 && j < gaps.size) {
-                        gapBias(gaps[j]).let {
-                            when {
-                                lettersApart -> it.coerceAtLeast(0f)
-                                japaneseSideBySide -> it * 0.5f
-                                else -> it
-                            }
+                        when {
+                            lettersApart -> gapBias(gaps[j]).coerceAtLeast(0f)
+                            japaneseSideBySide -> gapBias(gaps[j]) * 0.5f
+                            else -> hanGapBias(gaps[j], pauseThr, hasPause)
                         }
                     } else 0f
                     // 位置偏置：并排书写时，这一段整体在前面笔迹右边并留出空隙，倾向在此换字
                     val spaceBias = when {
                         j <= 0 || layout == null -> 0f
                         japaneseSideBySide && layout.isJapaneseBoundary(j, i) -> JA_GAP_SPLIT_BONUS
+                        hanWide -> layout.hanSpaceBonus(j, i)
                         !japaneseSideBySide && layout.isBoundary(j, i) -> GAP_SPLIT_BONUS
                         else -> 0f
                     }
                     val spanPenalty = if (lettersApart) layout?.spanPenalty(j, i) ?: 0f else 0f
-                    // 假名、汉字大致方正：比行高窄很多的一段多半是半个字（い 的一笔被认成 し）
-                    val narrowPenalty = if (!lettersApart) layout?.narrowPenalty(j, i) ?: 0f else 0f
-                    // 从左往右写时，下一个字不会退回去压在前面的字上（に 的右半被认成 ト、し）；停顿后叠写不算
-                    val pausedHere = j < gaps.size && gaps[j] >= GAP_SPLIT_MS
-                    val overlapPenalty = if (j > 0 && (!pausedHere || japaneseSideBySide)) layout?.overlapPenalty(j, i) ?: 0f else 0f
+                    // 假名、汉字大致方正：过窄或过宽均给渐进罚分
+                    val narrowPenalty = when {
+                        lettersApart || layout == null -> 0f
+                        hanWide -> layout.hanShapePenalty(j, i)
+                        else -> layout.narrowPenalty(j, i)
+                    }
+                    // 从左往右写时，下一个字不会退回去压在前面的字上；停顿后叠写不算
+                    val pausedHere = j < gaps.size && gaps[j] >= if (hanWide) pauseThr else GAP_SPLIT_MS
+                    val overlapPenalty = when {
+                        j <= 0 || layout == null -> 0f
+                        hanWide && !pausedHere -> layout.hanOverlapPenalty(j, i)
+                        !hanWide && (!pausedHere || japaneseSideBySide) -> layout.overlapPenalty(j, i)
+                        else -> 0f
+                    }
                     val score = prev + candidates[0].score + gapBias + spaceBias - spanPenalty - narrowPenalty - overlapPenalty
                     if (best[k][i] == neg || score > best[k][i]) {
                         best[k][i] = score
@@ -203,40 +305,40 @@ class OverlappedHandwritingRecognizer(
             }
         }
 
-        // 段间比较：段均分 - 每多切一段的惩罚。均分避免"两段低分字之和
-        // 虚高压过单段高分字"；惩罚避免"多一刀白赚分数"。
+        // 段间比较：段均分 - 切分惩罚。宽行/停顿多字封顶惩罚累加，避免 6~8 字被过度惩罚。
         var bestK = 0
         var bestNorm = neg
-        for (k in 1..maxSegments) {
+        for (k in 1..effMaxSegments) {
             val total = best[k][n]
             if (total == neg) continue
-            // 英文字母：比总分减去每个字母的成本。均分会让两个都认得好的字母（pp）合成一个勉强像的（P）
-            val segPenalty = if (japaneseSideBySide) JA_SEGMENT_PENALTY else SEGMENT_PENALTY
-            val norm = if (lettersApart) total - letterCost * k else total / k - segPenalty * (k - 1)
+            val norm = when {
+                lettersApart -> total - letterCost * k
+                japaneseSideBySide -> total / k - JA_SEGMENT_PENALTY * (k - 1)
+                hanWide || (chineseMode && hasPause) -> total / k - HAN_MULTI_SEGMENT_PENALTY * minOf(k - 1, 2)
+                else -> total / k - SEGMENT_PENALTY * (k - 1)
+            }
             if (norm > bestNorm) {
                 bestNorm = norm
                 bestK = k
             }
         }
-        if (bestK == 0) return Result(emptyList(), 0f, 0f)
+        if (bestK == 0) {
+            // 极端剪枝下兜底回退整段，避免合法笔迹返回空结果
+            val fallback = finalSegmentCandidates(0, n, bounded, predictFn, finalPredictFn)
+            val score = fallback.firstOrNull()?.score ?: 0f
+            return if (fallback.isEmpty()) Result(emptyList(), 0f, 0f)
+            else Result(listOf(Segment(0, n, fallback)), score, score)
+        }
 
-        // 最小诊断日志（2026-09-25 手写“第1/3字”排查）：把切分决策的输入与结论一次打出来
-        android.util.Log.i(
-            "HandwritingChain",
-            "recognize strokes=$n gaps=$gaps bestK=$bestK norm=$bestNorm pauseBoundary=${hasPauseBoundary(gaps)}" +
-                " sideBySide=${layout?.hasBoundary()} predicts=${segCache.size - cachedBefore}" +
+        val dpPredicts = segCache.size - cachedBefore
+        logChain(
+            "recognize strokes=$n gaps=$gaps bestK=$bestK norm=$bestNorm pauseBoundary=$hasPause" +
+                " hanWide=$hanWide sideBySide=${layout?.hasBoundary()} predicts=$dpPredicts" +
                 " ms=${(System.nanoTime() - startedAt) / 1_000_000}"
         )
 
-        // "一个字"先验：DP 选出多段时，必须存在"显著换字停顿"才信任切分。
-        // 显著性用相对阈值判定——边界间隔显著高于窗口内笔间间隔中位数
-        // （慢写者字内间隔本身高，绝对阈值会把匀速书写的复杂字拆开；
-        //   快写者字间间隔虽小但相对突出，仍能正确检出）。
-        // 无显著停顿时按单字处理（合并段识别），输入框始终只显示一个字；
-        // 连笔写多字词时合并段分数必然极低（跨字笔迹不成字），仍尊重 DP 切分。
-        // 并排书写（日语、英文）不走这条：靠上面的位置判断（空隙、偏窄、压回前字）切分。
         var wholeCandidates = emptyList<HandwritingCandidate>()
-        if (bestK >= 2 && !hasPauseBoundary(gaps) && layout == null) {
+        if (bestK >= 2 && !hasPause && layout == null) {
             val merged = segmentCandidates(0, n, bounded, predictFn)
             val mergedScore = merged.firstOrNull()?.score ?: 0f
             var end = n
@@ -248,34 +350,27 @@ class OverlappedHandwritingRecognizer(
                 }
                 end = start
             }
-            // Weak Han fragments must not multiply an uncertain single character into several.
-            // Keep clear multi-character results and explicit inter-character pauses intact.
             if (merged.isNotEmpty() && (mergedScore >= MERGED_CHAR_MIN_SCORE ||
                     n <= maxStrokesPerSegment && !confidentFragments)) {
-                android.util.Log.i(
-                    "HandwritingChain",
-                    "recognize→merged single char score=$mergedScore bestK=$bestK strokes=$n"
-                )
-                return Result(listOf(Segment(0, n, merged)), mergedScore, mergedScore)
+                val finalMerged = finalSegmentCandidates(0, n, bounded, predictFn, finalPredictFn)
+                logChain("recognize→merged single char score=$mergedScore bestK=$bestK strokes=$n")
+                return Result(listOf(Segment(0, n, finalMerged)), mergedScore, mergedScore)
             }
-            // 例如「炤」的两个部件都能独立成字。复用已按语言和字表过滤的整字结果，保留原切分首选。
-            if (n <= maxStrokesPerSegment) wholeCandidates = merged
-        } else if (bestK >= 2 && !sideBySide && !lettersApart && n <= maxStrokesPerSegment) {
-            // 中文有换字停顿、或按并排切开时：整段当一个字的结果也放进备选（不改首选；候选栏排在连写前三名之后）。
-            // 12-07 评测：常用字前五 84.9→87.2%，生僻字前五 75.9→81.6%，首选和两字词不变。
-            wholeCandidates = segmentCandidates(0, n, bounded, predictFn)
+            if (n <= maxStrokesPerSegment) wholeCandidates = finalSegmentCandidates(0, n, bounded, predictFn, finalPredictFn)
+        } else if (bestK >= 2 && chineseMode && n <= maxStrokesPerSegment && (!hanWide || layout.hanAspect <= HAN_WHOLE_SKIP_ASPECT)) {
+            wholeCandidates = finalSegmentCandidates(0, n, bounded, predictFn, finalPredictFn)
         }
 
         val segments = mutableListOf<Segment>()
         var i = n
         for (k in bestK downTo 1) {
             val j = back[k][i]
-            val candidates = letterDots(layout, j, i, segmentCandidates(j, i, bounded, predictFn))
+            val segCands = finalSegmentCandidates(j, i, bounded, predictFn, finalPredictFn)
+            val candidates = letterDots(layout, j, i, segCands)
             segments.add(0, Segment(j, i - j, candidates, wholeCandidates = if (i == n) wholeCandidates else emptyList()))
             i = j
         }
         if (lettersApart && layout != null && segments.size >= 2) {
-            // 同一行里比最高的字母矮很多的是小写，和矮字母并排、自己一样高的是大写（o/O、c/C、s/S…只差大小）
             val heights = segments.map { layout.height(it.startStroke, it.startStroke + it.strokeCount) }
             val tallest = heights.max().coerceAtLeast(1f)
             val hasSmall = heights.any { it / tallest < SMALL_LETTER_RATIO }
@@ -293,12 +388,17 @@ class OverlappedHandwritingRecognizer(
             refineJapaneseKanaCoherence(segments)
         }
         val total = best[bestK][n]
-        android.util.Log.i(
-            "HandwritingChain",
+        val totalMs = (System.nanoTime() - startedAt) / 1_000_000
+        val finalPredicts = finalSegCache.size - finalCachedBefore
+        logChain(
             "recognize→segments=${segments.size} counts=${segments.map { it.strokeCount }} " +
-                "heads=${segments.map { it.candidates.firstOrNull()?.char }}"
+                "dpCalls=$dpPredicts finalCalls=$finalPredicts totalMs=$totalMs"
         )
         return Result(segments, total, total / bestK)
+    }
+
+    private fun logChain(msg: String) {
+        runCatching { android.util.Log.i("HandwritingChain", msg) }
     }
 
     /**
@@ -319,6 +419,8 @@ class OverlappedHandwritingRecognizer(
     /** 笔画缓冲被裁剪或清空时调用，使段缓存失效。 */
     fun reset() {
         segCache.clear()
+        finalSegCache.clear()
+        cachedStrokeHashes = LongArray(0)
     }
 
     private fun segmentCandidates(
@@ -337,6 +439,24 @@ class OverlappedHandwritingRecognizer(
         return candidates
     }
 
+    private fun finalSegmentCandidates(
+        j: Int,
+        i: Int,
+        strokes: List<List<Pair<Float, Float>>>,
+        predictFn: (List<List<Pair<Float, Float>>>, Int) -> List<HandwritingCandidate>,
+        finalPredictFn: ((List<List<Pair<Float, Float>>>, Int) -> List<HandwritingCandidate>)?,
+    ): List<HandwritingCandidate> {
+        if (finalPredictFn == null) return segmentCandidates(j, i, strokes, predictFn)
+        val key = j.toLong() * 1000L + i
+        finalSegCache[key]?.let { return it }
+        val segment = strokes.subList(j, i).map { stroke ->
+            stroke.map { Pair(it.first, it.second) }
+        }
+        val candidates = finalPredictFn(segment, SEGMENT_TOP_K).take(SEGMENT_TOP_K)
+        finalSegCache[key] = candidates
+        return candidates
+    }
+
     /**
      * 切分点时间偏置：笔间停顿是分字的最强信号——
      * 明显停顿（≥500ms）倾向在此切分（加分）；
@@ -348,23 +468,23 @@ class OverlappedHandwritingRecognizer(
         else -> 0f
     }
 
-    /**
-     * 显著换字停顿检测（相对阈值）：
-     * - 窗口内笔间间隔样本少（<3 个）时用绝对阈值 [GAP_SPLIT_MS]（无中位数参照）；
-     * - 否则边界间隔 ≥ max(中位数×2, [GAP_PAUSE_MIN_MS]) 才算换字。
-     * 匀速慢写的复杂字（字内间隔均匀偏高）无显著边界 → 判定单字；
-     * 快写多字词（字间间隔相对突出）→ 正确检出边界。
-     */
-    private fun hasPauseBoundary(gaps: List<Long>): Boolean {
+    private fun hanGapBias(gapMs: Long, pauseThr: Long, hasPause: Boolean): Float = when {
+        gapMs >= GAP_SPLIT_MS -> HAN_GAP_SPLIT_BONUS
+        hasPause && gapMs >= pauseThr -> HAN_GAP_REL_SPLIT_BONUS
+        gapMs <= GAP_JOIN_MS -> GAP_JOIN_MALUS
+        else -> 0f
+    }
+
+    private fun analyzePauses(gaps: List<Long>): Triple<Boolean, Long, Long> {
         val inner = gaps.drop(1)
-        if (inner.isEmpty()) return false
-        val threshold = if (inner.size < 3) {
-            GAP_SPLIT_MS
-        } else {
-            val median = inner.sorted()[inner.size / 2]
-            maxOf(median * 2, GAP_PAUSE_MIN_MS)
+        if (inner.isEmpty()) return Triple(false, GAP_SPLIT_MS, 150L)
+        if (inner.size < 3) {
+            return Triple(inner.any { it >= GAP_SPLIT_MS }, GAP_SPLIT_MS, 150L)
         }
-        return inner.any { it >= threshold }
+        val sorted = inner.sorted()
+        val median = sorted[inner.size / 2]
+        val threshold = maxOf(median * 2L, GAP_PAUSE_MIN_MS)
+        return Triple(inner.any { it >= threshold }, threshold, median)
     }
 
     /**
@@ -384,14 +504,149 @@ class OverlappedHandwritingRecognizer(
             a[0] = -Float.MAX_VALUE
             for (s in strokes.indices) a[s + 1] = maxOf(a[s], maxX[s])
         }
+        private val suffixMinX = FloatArray(strokes.size + 1).also { a ->
+            a[strokes.size] = Float.MAX_VALUE
+            for (s in strokes.size - 1 downTo 0) a[s] = minOf(a[s + 1], minX[s])
+        }
 
         private val lineHeight = gapNeeded / SIDE_GAP_RATIO
 
-        /** 整段笔迹的宽高比（中文按这个判断是不是并排写了几个字）。 */
+        /** 中文宽行鲁棒字高：按 X 投影聚簇取中位字高，避免长句倾斜或单个高笔画把字高拉虚导致漏切。 */
+        private val hanCharHeight: Float = run {
+            val n = strokes.size
+            if (n < 2) return@run lineHeight
+            val order = (0 until n).sortedBy { minX[it] }
+            val clusters = ArrayList<Float>()
+            var curR = maxX[order[0]]
+            var curY0 = minY[order[0]]
+            var curY1 = maxY[order[0]]
+            for (k in 1 until n) {
+                val idx = order[k]
+                if (minX[idx] > curR + 0.08f * lineHeight) {
+                    val ch = curY1 - curY0
+                    if (ch > 0.25f * lineHeight) clusters.add(ch)
+                    curR = maxX[idx]
+                    curY0 = minY[idx]
+                    curY1 = maxY[idx]
+                } else {
+                    curR = maxOf(curR, maxX[idx])
+                    curY0 = minOf(curY0, minY[idx])
+                    curY1 = maxOf(curY1, maxY[idx])
+                }
+            }
+            val lastCh = curY1 - curY0
+            if (lastCh > 0.25f * lineHeight) clusters.add(lastCh)
+            if (clusters.size >= 2) {
+                clusters.sort()
+                maxOf(clusters[clusters.size / 2], 0.55f * lineHeight).coerceAtLeast(1f)
+            } else {
+                lineHeight
+            }
+        }
+
+        /** 整段笔迹的宽高比（日语/英文用原始行高，中文宽行用鲁棒字高 [hanAspect]）。 */
         val aspect: Float = run {
             val left = minX.minOrNull() ?: 0f
             val right = maxX.maxOrNull() ?: 0f
             if (right < left) 0f else (right - left) / lineHeight
+        }
+
+        val hanAspect: Float = run {
+            val left = minX.minOrNull() ?: 0f
+            val right = maxX.maxOrNull() ?: 0f
+            if (right < left) 0f else (right - left) / hanCharHeight
+        }
+
+        fun hanWidthRatio(j: Int, i: Int): Float {
+            var left = Float.MAX_VALUE
+            var right = -Float.MAX_VALUE
+            for (s in j until i) { left = minOf(left, minX[s]); right = maxOf(right, maxX[s]) }
+            return if (right < left) 0f else (right - left) / hanCharHeight
+        }
+
+        fun hanSpaceBonus(j: Int, i: Int): Float {
+            var left = Float.MAX_VALUE
+            for (s in j until i) left = minOf(left, minX[s])
+            val rawGap = (left - prefixMaxX[j]) / hanCharHeight
+            return if (rawGap >= 0.03f) {
+                0.12f + 0.16f * ((rawGap - 0.03f) / 0.20f).coerceAtMost(1f)
+            } else 0f
+        }
+
+        fun hanShapePenalty(j: Int, i: Int): Float {
+            val ratio = hanWidthRatio(j, i)
+            var pen = 0f
+            if (ratio < 0.36f) pen += 0.25f * (1f - ratio.coerceAtLeast(0f) / 0.36f)
+            if (ratio > 1.32f) pen += 0.30f * ((ratio - 1.32f) / 0.40f).coerceAtMost(1f)
+            return pen
+        }
+
+        fun hanOverlapPenalty(j: Int, i: Int): Float {
+            var left = Float.MAX_VALUE
+            var right = -Float.MAX_VALUE
+            for (s in j until i) { left = minOf(left, minX[s]); right = maxOf(right, maxX[s]) }
+            if (right - prefixMaxX[j] < 0.12f * hanCharHeight) return 0.35f
+            val bck = (prefixMaxX[j] - left) / hanCharHeight - 0.12f
+            return if (bck <= 0f) 0f else 0.35f * (bck / 0.25f).coerceAtMost(1f)
+        }
+
+        fun hasWideInternalGapHan(j: Int, i: Int, ratio: Float): Boolean {
+            if (i - j < 2) return false
+            val needed = hanCharHeight * ratio
+            val len = i - j
+            val sufMin = FloatArray(len)
+            sufMin[len - 1] = minX[i - 1]
+            for (k in len - 2 downTo 0) {
+                sufMin[k] = minOf(minX[j + k], sufMin[k + 1])
+            }
+            var runMax = maxX[j]
+            for (s in j + 1 until i) {
+                if (sufMin[s - j] - runMax >= needed) return true
+                if (maxX[s] > runMax) runMax = maxX[s]
+            }
+            return false
+        }
+
+        fun pruneHanWideCuts(
+            strokes: List<List<Pair<Float, Float>>>,
+            gaps: List<Long>,
+            pauseThr: Long,
+            allowedCut: BooleanArray,
+        ) {
+            val n = strokes.size
+            for (j in 1 until n) {
+                val gapR = (suffixMinX[j] - prefixMaxX[j]) / hanCharHeight
+                var locLMax = -Float.MAX_VALUE
+                for (s in maxOf(0, j - 6) until j) locLMax = maxOf(locLMax, maxX[s])
+                var locRMin = Float.MAX_VALUE
+                for (s in j until minOf(n, j + 6)) locRMin = minOf(locRMin, minX[s])
+                val locGap = (locRMin - locLMax) / hanCharHeight
+                val paused = j < gaps.size && gaps[j] >= pauseThr
+                val prevEnd = strokes[j - 1].lastOrNull()?.first ?: 0f
+                val nextStart = strokes[j].firstOrNull()?.first ?: 0f
+                val jumpX = (nextStart - prevEnd) / hanCharHeight
+                if (!paused && gapR < -0.10f && locGap < -0.08f && jumpX < 0.28f) {
+                    allowedCut[j] = false
+                }
+            }
+            if (hanAspect >= 2.2f) {
+                val interior = (1 until n).filter { allowedCut[it] }
+                if (interior.size > HAN_WIDE_MAX_INTERIOR_CUTS) {
+                    val keep = interior.sortedByDescending { j ->
+                        val gapR = (suffixMinX[j] - prefixMaxX[j]) / hanCharHeight
+                        var locLMax = -Float.MAX_VALUE
+                        for (s in maxOf(0, j - 5) until j) locLMax = maxOf(locLMax, maxX[s])
+                        var locRMin = Float.MAX_VALUE
+                        for (s in j until minOf(n, j + 5)) locRMin = minOf(locRMin, minX[s])
+                        val locGap = (locRMin - locLMax) / hanCharHeight
+                        val pBonus = if (j < gaps.size && gaps[j] >= pauseThr) 1.0f else 0.0f
+                        maxOf(gapR, locGap) + pBonus
+                    }.take(HAN_WIDE_MAX_INTERIOR_CUTS).toHashSet()
+                    for (j in interior) {
+                        if (j !in keep) allowedCut[j] = false
+                    }
+                }
+            }
         }
         private val letterGap = lineHeight * LETTER_GAP_RATIO
 
@@ -595,15 +850,25 @@ class OverlappedHandwritingRecognizer(
          * 更高会自动切回单段替换。
          */
         const val DEFAULT_MAX_SEGMENTS = 5
+        const val HAN_MULTI_MAX_SEGMENTS = 12
         const val DEFAULT_MAX_STROKES_PER_SEGMENT = 20
         private const val SEGMENT_PENALTY = 0.02f
+        private const val HAN_MULTI_SEGMENT_PENALTY = 0.01f
         private const val SEGMENT_TOP_K = 8
+        private const val HAN_WIDE_NO_SHORTCIRCUIT_ASPECT = 1.90f
+        private const val HAN_MAX_CHAR_WIDTH_RATIO = 1.68f
+        private const val HAN_WHOLE_SKIP_ASPECT = 1.95f
+        private const val HAN_INTERNAL_GAP_CUTOFF = 0.24f
+        private const val HAN_WIDE_MAX_INTERIOR_CUTS = 18
+        private const val HAN_OVERLAPPED_HARD_PAUSE_MS = 480L
 
         /** 笔间停顿达到此值视为"换字"切分点（加分）。 */
         const val GAP_SPLIT_MS = 500L
         /** 笔间间隔小于此值视为连笔（压制切分）。 */
         const val GAP_JOIN_MS = 150L
         private const val GAP_SPLIT_BONUS = 0.15f
+        private const val HAN_GAP_SPLIT_BONUS = 0.20f
+        private const val HAN_GAP_REL_SPLIT_BONUS = 0.14f
         private const val GAP_JOIN_MALUS = -0.08f
 
         /**

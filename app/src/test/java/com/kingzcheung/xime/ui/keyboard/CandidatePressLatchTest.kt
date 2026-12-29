@@ -80,6 +80,33 @@ class CandidatePressLatchTest {
         assertSame(next, latch.shown(next))
     }
 
+    @Test fun onlyShortTapsWithAnEngineSnapshotCanFollowAppendedKeys() {
+        val received = mutableListOf<Int>()
+        val old = frame(1, listOf("你"), CandidateBarCallbacks({}, onCandidatePressSelect = { received += it }))
+        val next = old.copy(state = CandidateBarState.ChineseCandidates(listOf("你好", "你"), inputText = "nih"))
+        val different = next.copy(state = CandidateBarState.ChineseCandidates(listOf("你"), inputText = "na"))
+        val latch = CandidatePressLatch().apply { draw(old, 1L); press(old) }
+        assertSame(old, latch.shown(next))
+        latch.action(next) { fail("long press must not follow appended letters") }
+        latch.select(next, 0)
+        latch.select(different, 0)
+        latch.select(next.copy(owner = 2), 0)
+        assertEquals(listOf(0), received)
+        assertFalse(frame(1, listOf("你")).mayTap(next))
+
+        val row = CandidateEntry("你", globalIndex = 8)
+        val drawn = PagePressFrame(PageSelectionOwner(listOf(1), "ni"), listOf(row),
+            CandidatePageCallbacks(onCandidateSelect = { received += it.globalIndex },
+                onCandidateLongPress = { fail("stale long press") }))
+        val grid = PagePressLatch().apply { draw(drawn, 1L); press(drawn) }
+        val continued = drawn.copy(owner = PageSelectionOwner(listOf(1), "nih"))
+        assertSame(drawn, grid.shown(continued))
+        grid.select(continued, row, longPress = true)
+        grid.select(continued, row)
+        grid.select(continued.copy(owner = PageSelectionOwner(listOf(2), "nih")), row)
+        assertEquals(listOf(0, 8), received)
+    }
+
     @Test fun expandedPressIsCancelledOnNewInputAndReleaseResetsIt() {
         val selected = mutableListOf<String>()
         val callbacks = CandidatePageCallbacks(onCandidateSelect = { selected += it.text })

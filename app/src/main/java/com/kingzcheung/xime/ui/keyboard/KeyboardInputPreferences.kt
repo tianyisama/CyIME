@@ -56,6 +56,10 @@ internal const val MIN_SCALED_LONG_PRESS_MS = 150L
 internal fun normalizeCornerHintOpacity(value: Float): Float =
     if (!value.isFinite()) 1f else (kotlin.math.round(value.coerceIn(0.1f, 1f) * 20f) / 20f)
 
+/** 角标大小：75%~150%，按 5% 一档；读坏了当 100%（原样）。 */
+internal fun normalizeCornerHintScale(value: Float): Float =
+    if (!value.isFinite()) 1f else (kotlin.math.round(value.coerceIn(0.75f, 1.5f) * 20f) / 20f)
+
 /** 删除键上下滑清空、撤回的距离：原来 80dp 的 70%–120%，每档 10%，默认 100%（11-05 别人提的需求，范围只够微调）。 */
 internal fun normalizeClearSwipePercent(value: Float): Float =
     ((value.takeIf { it.isFinite() } ?: 100f).coerceIn(70f, 120f) / 10f).roundToInt() * 10f
@@ -285,8 +289,8 @@ data class KeyboardInputPreferences(
     /** 化学式（硫酸亚铁 FeSO₄、高锰酸钾 KMnO₄、氢氧化钙 Ca(OH)₂），默认关；
      *  Rime 选项 cyime_chemical_formulas，映射表 assets/rime_chinese/opencc/cyime_chemistry.txt。只在候选整词等于物质名时追加，不挪原词。 */
     val chemicalFormulas: Boolean = false,
-    /** 打希腊字母名出希腊字母（xita θ、pi π、alpha α），别人请求，默认关；Rime 选项 cyime_greek_letters，见 app/data/cyime_greek_letters.lua。 */
-    val greekLetters: Boolean = false,
+    /** 打希腊字母名出希腊字母（xita θ、pi π、alpha α），默认开（12-27 用户拍板）；Rime 选项 cyime_greek_letters，见 app/data/cyime_greek_letters.lua。 */
+    val greekLetters: Boolean = true,
     val cylmLongAlternative: Boolean = false,
     val frostedGlass: FrostedGlassConfig = FrostedGlassConfig(),
     /**
@@ -415,6 +419,12 @@ data class KeyboardInputPreferences(
     val deleteSwipeReversed: Boolean get() = reverseDeleteSwipe
     /** 每个键盘的角标方式（[CornerSettings.modes]）。 */
     val cornerModes: CornerModes get() = cornerSettings.modes
+    val cornerHintScale: Float get() = cornerSettings.hintScale
+    fun withCornerHintScale(scale: Float): KeyboardInputPreferences =
+        copy(cornerSettings = cornerSettings.copy(hintScale = normalizeCornerHintScale(scale)))
+    val spaceCursorOverlay: Boolean get() = cornerSettings.spaceCursorOverlay
+    fun withSpaceCursorOverlay(enabled: Boolean): KeyboardInputPreferences =
+        copy(cornerSettings = cornerSettings.copy(spaceCursorOverlay = enabled))
     val longOnlyBubble: Boolean get() = cornerSettings.longOnlyBubble
     val otherPagesCorners: Boolean get() = cornerSettings.otherPagesCorners
     val cornersOnLongPress: Boolean get() = cornerSettings.cornersOnLongPress
@@ -578,8 +588,8 @@ data class KeyboardInputPreferences(
         const val SYMBOL_NAMES_KEY = "symbol_name_candidates"
         /** 化学式开关；同符号名，写 Rime 选项 cyime_chemical_formulas。新键，读不到就是关。 */
         const val CHEMICAL_FORMULAS_KEY = "chemical_formula_candidates"
-        /** 打希腊字母名出希腊字母开关；同符号名，写 Rime 选项 cyime_greek_letters。新键，读不到就是关。 */
-        const val GREEK_LETTERS_KEY = "greek_letter_candidates"
+        /** 打希腊字母名出希腊字母开关；12-27 默认由关改开，同 candidate_emoji_v2 换新键让老用户 save() 顺手写下的关不再算数。 */
+        const val GREEK_LETTERS_KEY = "greek_letter_candidates_v2"
         const val CYLM_LONG_ALTERNATIVE_KEY = "cylm_long_alternative"
         /** 底部留白滑动移动光标，见 [bottomLiftCursor]。 */
         const val BOTTOM_LIFT_CURSOR_KEY = "bottom_lift_cursor"
@@ -605,6 +615,10 @@ data class KeyboardInputPreferences(
         /** 正在显示的键盘监听这些键，改了就重新读取；[save] 写入的每个键都必须在内，否则设置页的改动要等输入法重启才生效。 */
         /** 角标不透明度；新键，读不到就是 1（原样）。 */
         const val CORNER_HINT_OPACITY_KEY = "corner_hint_opacity"
+        /** 角标大小；新键，读不到就是 1（原样，75%–150%）。 */
+        const val CORNER_HINT_SCALE_KEY = "corner_hint_scale"
+        /** 长按/拖动空格移光标时显示「光标调整」遮罩与图标（默认开）。 */
+        const val SPACE_CURSOR_OVERLAY_KEY = "space_cursor_overlay"
         const val HIDE_FUNCTION_KEY_HINTS_KEY = "hide_function_key_hints"
         /** 空格上的布局名换布局后淡出，见 [spaceNameFade]。新键（12-13），读不到就是开。 */
         const val SPACE_NAME_FADE_KEY = "space_name_fade"
@@ -617,8 +631,8 @@ data class KeyboardInputPreferences(
                 com.kingzcheung.xime.settings.LetterSwipeBindings.CHINESE, com.kingzcheung.xime.settings.LetterSwipeBindings.ENGLISH,
                 com.kingzcheung.xime.settings.LetterSwipeBindings.T9,
                 SettingsPreferences.KEY_SPLIT_KEYBOARD, SettingsPreferences.KEY_SPLIT_RIGHT_G, SettingsPreferences.KEY_FILL_KEYBOARD_BLANK, SettingsPreferences.KEY_WIDE_KEYS, SettingsPreferences.KEY_EVEN_MERGED_KEYS, com.kingzcheung.xime.service.ZhuyinKeys.ALIGNED_LAYOUT_KEY, SettingsPreferences.KEY_NUMBER_ROW, SettingsPreferences.KEY_NUMBER_ROW_FULL_HEIGHT, SettingsPreferences.KEY_NUMBER_PAD_TOP_789, SettingsPreferences.KEY_SPLIT_GAP_PORTRAIT, SettingsPreferences.KEY_SPLIT_GAP_LANDSCAPE, SettingsPreferences.KEY_SPLIT_OUTER_PORTRAIT, SettingsPreferences.KEY_SPLIT_OUTER_LANDSCAPE, CHINESE_GLIDE_KEY, KEYBOARD_HANDWRITING_KEY, KEY_SLIDE_MODE_KEY, STROKE_ASSIST_SLIDE_KEY, *SlideKeyboard.entries.map { it.prefKey }.toTypedArray(), KeySlides.SETS_KEY,
-                *SlideKeyboard.entries.map { CornerModes.prefKey(it) }.toTypedArray(), CornerModes.MIGRATED_KEY, OTHER_PAGES_CORNERS_KEY, LONG_ONLY_BUBBLE_KEY, DELETE_CHINESE_GLIDE_CHARACTER_KEY, com.kingzcheung.xime.glide.ExternalGlideEncodings.KEY, GLIDE_PREVIEW_KEY, ENGLISH_AUTO_SPACE_KEY, ENGLISH_PUNCTUATION_SPACE_KEY, ENGLISH_TYPO_CORRECTION_KEY, ENGLISH_CAPITAL_I_KEY, EMAIL_SUFFIXES_KEY, ADDRESS_FIELDS_ENGLISH_KEY, SYMBOL_NAMES_KEY, CHEMICAL_FORMULAS_KEY, GREEK_LETTERS_KEY, CYLM_LONG_ALTERNATIVE_KEY,
-                "space_hold_action", "cursor_gesture_mode", "cursor_hold_seconds", "neighbor_correction", T9_TYPING_CORRECTION_KEY, com.kingzcheung.xime.settings.SpellingPatches.DOUBLE_PINYIN_CORRECTION_KEY, MIXED_INPUT_KEY, RARE_CHARACTERS_KEY, TRADITIONAL_OUTPUT_KEY, CANDIDATE_EMOJI_KEY, DATETIME_CANDIDATES_KEY, "symbol_input_mode", "symbol_long_press_seconds", "symbol_long_press_seconds_v2", LONG_PRESS_SCALES_ALL_KEY, "cursor_step_dp", "cursor_swipe_lines", "cursor_step_haptic", "cursor_step_sound", "key_text_scale", CORNER_HINT_OPACITY_KEY, HIDE_FUNCTION_KEY_HINTS_KEY, SPACE_NAME_FADE_KEY, BLIND_TYPING_KEY, UPPERCASE_KEY_LABELS_KEY, CHINESE_UPPERCASE_KEY_LABELS_KEY, "fixed_symbols",
+                *SlideKeyboard.entries.map { CornerModes.prefKey(it) }.toTypedArray(), CornerModes.MIGRATED_KEY, OTHER_PAGES_CORNERS_KEY, LONG_ONLY_BUBBLE_KEY, LayoutGestures.KEY, DELETE_CHINESE_GLIDE_CHARACTER_KEY, com.kingzcheung.xime.glide.ExternalGlideEncodings.KEY, GLIDE_PREVIEW_KEY, ENGLISH_AUTO_SPACE_KEY, ENGLISH_PUNCTUATION_SPACE_KEY, ENGLISH_TYPO_CORRECTION_KEY, ENGLISH_CAPITAL_I_KEY, EMAIL_SUFFIXES_KEY, ADDRESS_FIELDS_ENGLISH_KEY, SYMBOL_NAMES_KEY, CHEMICAL_FORMULAS_KEY, GREEK_LETTERS_KEY, CYLM_LONG_ALTERNATIVE_KEY,
+                "space_hold_action", "cursor_gesture_mode", "cursor_hold_seconds", SPACE_CURSOR_OVERLAY_KEY, "neighbor_correction", T9_TYPING_CORRECTION_KEY, com.kingzcheung.xime.settings.SpellingPatches.DOUBLE_PINYIN_CORRECTION_KEY, MIXED_INPUT_KEY, RARE_CHARACTERS_KEY, TRADITIONAL_OUTPUT_KEY, CANDIDATE_EMOJI_KEY, DATETIME_CANDIDATES_KEY, "symbol_input_mode", "symbol_long_press_seconds", "symbol_long_press_seconds_v2", LONG_PRESS_SCALES_ALL_KEY, "cursor_step_dp", "cursor_swipe_lines", "cursor_step_haptic", "cursor_step_sound", "key_text_scale", CORNER_HINT_OPACITY_KEY, CORNER_HINT_SCALE_KEY, HIDE_FUNCTION_KEY_HINTS_KEY, SPACE_NAME_FADE_KEY, BLIND_TYPING_KEY, UPPERCASE_KEY_LABELS_KEY, CHINESE_UPPERCASE_KEY_LABELS_KEY, "fixed_symbols",
                 JAPANESE_KANJI_KEY, KOREAN_HANJA_KEY, CANTONESE_CHARACTERS_KEY,
                 "fourteen_letter_swipe", "fourteen_letter_swipe_dp", SYMBOL_SWIPE_DP_KEY, "reverse_symbol_swipe", CLEAR_ALL_WHILE_COMPOSING_KEY, CLEAR_BEFORE_CURSOR_ONLY_KEY, SWIPE_DISTANCE_DELETE_KEY, com.kingzcheung.xime.keyboard.DeleteRepeatSpeed.KEY, REVERSE_DELETE_SWIPE_KEY, CLEAR_SWIPE_PERCENT_KEY, JAPANESE_LONG_VOWEL_KEY, "syllable_split_key", "shift_syllable_split", SHIFT_TAP_LOCKS_KEY, "kana_direction_hints", "flick_direction_disc", "flick_direction_disc_v2",
                 "glide_typing", "glide_typing_v2", "letter_long_press_menu", "t9_flick_letters", "t9_glide_typing", "language_key_hold_seconds", "language_key_hold_seconds_v2", LANGUAGE_KEY_IME_PICKER_KEY, "symbol_key_hold_seconds", "t9_candidate_drag_percent", T9_MERGE_ZERO_ENTER_KEY, STROKE_MERGE_ZERO_ENTER_KEY, T9_SPACE_UP_ZERO_KEY,
@@ -659,7 +673,12 @@ data class KeyboardInputPreferences(
             com.kingzcheung.xime.settings.KeysConfigHelper.refreshCornerVariant(context)
             return readFlags(context, prefs, isDark, pause, languageHold, hold, numberRow).withStoredKeySlides(prefs)
                 .withStoredCornerModes(prefs)
-                .copy(reverseSymbolSwipe = readReverseSymbolSwipe(context, prefs))
+                .let { it.copy(reverseSymbolSwipe = readReverseSymbolSwipe(context, prefs),
+                    cornerSettings = it.cornerSettings.copy(
+                        layouts = LayoutGestures.decode(prefs.getString(LayoutGestures.KEY, null)),
+                        hintScale = normalizeCornerHintScale(prefs.getFloat(CORNER_HINT_SCALE_KEY, 1f)),
+                        spaceCursorOverlay = prefs.getBoolean(SPACE_CURSOR_OVERLAY_KEY, true),
+                    )) }
         }
 
         /**
@@ -850,7 +869,7 @@ data class KeyboardInputPreferences(
                 candidateEmoji = prefs.getBoolean(CANDIDATE_EMOJI_KEY, true),
                 symbolNames = prefs.getBoolean(SYMBOL_NAMES_KEY, true),
                 chemicalFormulas = prefs.getBoolean(CHEMICAL_FORMULAS_KEY, false),
-                greekLetters = prefs.getBoolean(GREEK_LETTERS_KEY, false),
+                greekLetters = prefs.getBoolean(GREEK_LETTERS_KEY, true),
                 cylmLongAlternative = prefs.getBoolean(CYLM_LONG_ALTERNATIVE_KEY, false),
                 fourteenLetterSwipe = prefs.getBoolean("fourteen_letter_swipe", true),
                 fourteenLetterSwipeDp = normalizeLetterSwipeDistance(prefs.getFloat("fourteen_letter_swipe_dp", 24f)),
@@ -933,6 +952,7 @@ data class KeyboardInputPreferences(
             .putString("cursor_gesture_mode", (if (cursorGesture == CursorGestureMode.KEYBOARD)
                 (if (spaceHold == SpaceHoldAction.CURSOR) CursorGestureMode.SPACE else CursorGestureMode.NONE) else cursorGesture).name)
             .putFloat("cursor_hold_seconds", normalizeCursorHoldSeconds(cursorHoldSeconds))
+            .putBoolean(SPACE_CURSOR_OVERLAY_KEY, spaceCursorOverlay)
             .putFloat("language_key_hold_seconds_v2", normalizeLanguageMenuHoldSeconds(languageMenuHoldSeconds))
             .putFloat("language_key_hold_seconds", normalizeLanguageMenuHoldSeconds(languageMenuHoldSeconds))
             .putBoolean(LANGUAGE_KEY_IME_PICKER_KEY, languageKeyImePicker)
@@ -985,6 +1005,8 @@ data class KeyboardInputPreferences(
             .putBoolean(LONG_ONLY_BUBBLE_KEY, longOnlyBubble)
             .also { editor -> SlideKeyboard.entries.forEach { editor.putString(CornerModes.prefKey(it), cornerModes[it].name) } }
             .putBoolean(CornerModes.MIGRATED_KEY, true)
+            // 没有单独设置的布局也写（空串）：备份里有这一项才知道是新版本导出的（KeySettingsBackup.replacedKeys）。
+            .putString(LayoutGestures.KEY, LayoutGestures.encode(cornerSettings.layouts))
             // 键上滑动只存一份：上面每类键盘一个 key_slide_*（12-14 查重复：以前 8 个旧开关跟着再存一份，每次读写来回换算）。
             // 旧开关只删不写，读到它们说明是恢复的旧备份、旧版本写的，read() 换算进来一次。
             .apply { LEGACY_SLIDE_KEYS.forEach { remove(it) } }
@@ -1004,6 +1026,7 @@ data class KeyboardInputPreferences(
             .putBoolean(EDGE_GESTURE_EXCLUSION_KEY, edgeGestureExclusion)
             .putFloat("key_text_scale", keyTextScale.coerceIn(0.8f, 1.6f))
             .putFloat(CORNER_HINT_OPACITY_KEY, normalizeCornerHintOpacity(cornerHintOpacity))
+            .putFloat(CORNER_HINT_SCALE_KEY, normalizeCornerHintScale(cornerHintScale))
             .putBoolean(HIDE_FUNCTION_KEY_HINTS_KEY, hideFunctionKeyHints)
             .putBoolean(SPACE_NAME_FADE_KEY, spaceNameFade)
             .putBoolean(BLIND_TYPING_KEY, blindTyping)

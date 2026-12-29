@@ -33,18 +33,13 @@ class CustomImageGlassTest {
         assertEquals(1f, glass.forBackground(custom).backgroundOpacity)
     }
 
-    @Test fun iosGradientStaysColourfulUnderGlass() {
+    @Test fun iosGradientFollowsGlassOpacityAndBlurSettings() {
         val iosBg = requireNotNull(TransparentGlassTheme.create().keyboardBackground)
-        assertTrue(TransparentGlassTheme.isItsBackground(iosBg))
         val used = glass.forBackground(iosBg)
-        assertEquals(0f, used.blurRadiusDp)
-        assertEquals(1f, used.backgroundOpacity)
+        assertEquals("iOS 渐变必须遵守模糊强度设置", glass.blurRadiusDp, used.blurRadiusDp)
+        assertEquals("iOS 渐变必须遵守背景不透明度设置，不能锁死 100%", glass.backgroundOpacity, used.backgroundOpacity)
         assertEquals(glass.keyOpacity, used.keyOpacity)
         assertTrue(used.enabled)
-        // 用户改过渐变颜色不再当成内置「iOS 渐变」背景，照旧按玻璃不透明度。
-        val edited = iosBg.copy(colors = listOf(0xFFFF0000L, 0xFF00FF00L))
-        assertFalse(TransparentGlassTheme.isItsBackground(edited))
-        assertEquals(glass, glass.forBackground(edited))
     }
 
     @Test fun builtInImagesAndOtherBackgroundsStayGlass() {

@@ -194,7 +194,7 @@ object ClipboardTranslator {
     private val noTemperatureEndpoints = ConcurrentHashMap.newKeySet<String>()
 
     private val httpClient: OkHttpClient by lazy {
-        OkHttpClient.Builder()
+        OkHttpClient.Builder().addInterceptor(com.kingzcheung.xime.util.networkPermissionGuard)
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
             .writeTimeout(15, TimeUnit.SECONDS)
@@ -738,6 +738,8 @@ object ClipboardTranslator {
         data class Ok(val body: String) : ChatHttpReply
         data class HttpError(val status: Int, val body: String) : ChatHttpReply
         data class NetworkFailure(val message: String) : ChatHttpReply
+        /** 设置里填的内容发不出去，没有联网。 */
+        data class NotSent(val message: String) : ChatHttpReply
     }
 
     private suspend fun sendChatOnce(
@@ -766,7 +768,7 @@ object ClipboardTranslator {
         }
         val headers = LinkedHashMap<String, String>()
         headers["Content-Type"] = "application/json"
-        headers["Authorization"] = "Bearer $apiKey"
+        headers["Authorization"] = "Bearer ${com.kingzcheung.xime.speech.OnlineSpeechApi.cleanToken(apiKey)}"
         if (!isSpark) {
             for ((name, value) in customHeaders) {
                 headers.keys.firstOrNull { it.equals(name, ignoreCase = true) }?.let { headers.remove(it) }
@@ -780,12 +782,24 @@ object ClipboardTranslator {
         } catch (e: IllegalArgumentException) {
             return ChatHttpReply.HttpError(404, "接口地址格式不正确")
         }
+        unsendableHeader(headers)?.let { return ChatHttpReply.NotSent(it) }
         for ((k, v) in headers) reqBuilder.header(k, v)
         return executeHttp(reqBuilder.build())
     }
 
+    /**
+     * 请求头只能是英文字母、数字和半角符号，混进汉字、全角符号时 OkHttp 直接抛异常，而且异常文字里带着整个密钥，
+     * 所以先查一遍，给一句能照着改的话（不带内容）。都能发时返回 null。
+     */
+    internal fun unsendableHeader(headers: Map<String, String>): String? {
+        val bad = headers.entries.firstOrNull { (_, value) -> !value.all { it == '\t' || it in ' '..'~' } } ?: return null
+        return if (bad.key.equals("Authorization", ignoreCase = true)) "密钥里有多余的文字，请重新粘贴密钥"
+        else "自定义请求头「${bad.key}」里有汉字或全角符号，发不出去"
+    }
+
     private fun mapChatReply(reply: ChatHttpReply, apiKey: String): OnlineCallOutcome = when (reply) {
         is ChatHttpReply.NetworkFailure -> OnlineCallOutcome.NetworkError(reply.message)
+        is ChatHttpReply.NotSent -> OnlineCallOutcome.ApiError(reply.message)
         is ChatHttpReply.HttpError -> OnlineCallOutcome.ApiError(
             httpErrorText(reply.status, extractServerMessage(reply.body, apiKey))
         )
@@ -854,6 +868,7 @@ object ClipboardTranslator {
             .build()
         return when (val reply = executeHttp(request)) {
             is ChatHttpReply.NetworkFailure -> OnlineCallOutcome.NetworkError(reply.message)
+            is ChatHttpReply.NotSent -> OnlineCallOutcome.ApiError(reply.message)
             is ChatHttpReply.HttpError -> OnlineCallOutcome.ApiError(httpErrorText(reply.status, ""))
             is ChatHttpReply.Ok -> parseXunfeiItsResponse(reply.body)
         }

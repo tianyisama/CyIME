@@ -40,7 +40,7 @@ internal fun TranscribePluginSection() {
     }
 }
 
-/** 语音转文本设置页中的「录音转文字」快捷入口（已启用插件直接进入，未安装时一键启用随包能力插件）。 */
+/** 语音转文本 › 录音转写子页内的「录音转文字」启动入口（未启用随包插件时一键启用并打开）。 */
 @Composable
 internal fun TranscribeSettingsEntry() {
     val context = LocalContext.current
@@ -51,10 +51,12 @@ internal fun TranscribeSettingsEntry() {
             icon = Icons.TwoTone.GraphicEq,
             title = "录音转文字",
             subtitle = if (active) {
-                "会议、课堂边录边转，也能导入音频、视频文件，全部在本机完成"
+                "会议、课堂边录边转，或导入音频、视频文件在本机转写"
             } else {
-                "会议、课堂边录边转，也能导入音频、视频文件。点一下启用，不用联网"
+                "点击启用本机录音与音视频转写工具，无需联网"
             },
+            status = if (active) "打开" else "启用",
+            showArrow = true,
             onClick = {
                 if (active) {
                     TranscribeActivity.open(context)
@@ -67,7 +69,6 @@ internal fun TranscribeSettingsEntry() {
                     }
                 }
             },
-            showArrow = true,
         )
     }
 }

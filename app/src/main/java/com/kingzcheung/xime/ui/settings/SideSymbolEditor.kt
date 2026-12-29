@@ -153,7 +153,7 @@ internal fun SideSymbolEditor(target: SideSymbolTarget, onResetReady: ((() -> Un
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         if (page == SideSymbolTarget.T9) {
-            Text("左栏四格点格子改符号；1–9 键：" + prefs.t9SwipeEditorHint(),
+            Text("左栏四格点格子改符号（未自定义时跟随全角半角，改过后按所填上屏）；1–9 键：" + prefs.t9SwipeEditorHint(),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
         } else {

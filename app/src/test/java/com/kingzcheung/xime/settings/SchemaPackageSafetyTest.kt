@@ -2,6 +2,10 @@ package com.kingzcheung.xime.settings
 
 import android.content.Context
 import android.content.res.AssetManager
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
@@ -149,6 +153,27 @@ class SchemaPackageSafetyTest {
             fail("unsafe path must fail")
         } catch (_: IllegalArgumentException) { }
         assertEquals("old", File(rime, "shared.yaml").readText())
+        assertEquals(registryBefore, SchemaManifestManager.loadRegistry(context).toString())
+        assertNull(SchemaManifestManager.loadManifest(context, "A"))
+    }
+
+    /** 文件都写好了，还在下载依赖时离开页面：协程已经取消，照样整个退回（2026-12-26）。 */
+    @Test fun leavingWhileDependenciesDownloadPutsEverythingBack() = runBlocking {
+        write("shared.yaml", "old"); own("builtin", "shared.yaml")
+        val registryBefore = SchemaManifestManager.loadRegistry(context).toString()
+        val staged = temporary.newFolder()
+        File(staged, "shared.yaml").writeText("new")
+        File(staged, "new.schema.yaml").writeText("new")
+        val written = CompletableDeferred<List<String>>()
+        val job = launch {
+            SchemaManifestManager.installStagedFiles(context, "A", "A", "1", true, staged,
+                listOf("shared.yaml", "new.schema.yaml")) { files -> written.complete(files); awaitCancellation() }
+        }
+        assertEquals(listOf("shared.yaml", "new.schema.yaml"), written.await())
+        assertEquals("new", File(rime, "shared.yaml").readText())
+        job.cancelAndJoin()
+        assertEquals("old", File(rime, "shared.yaml").readText())
+        assertFalse(File(rime, "new.schema.yaml").exists())
         assertEquals(registryBefore, SchemaManifestManager.loadRegistry(context).toString())
         assertNull(SchemaManifestManager.loadManifest(context, "A"))
     }

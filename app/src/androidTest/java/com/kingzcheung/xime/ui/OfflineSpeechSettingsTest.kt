@@ -9,7 +9,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.unit.dp
-import com.kingzcheung.xime.ui.settings.OfflineModelCard
+import com.kingzcheung.xime.ui.settings.SpeechDictationModelSubPage
 import com.kingzcheung.xime.ui.theme.XimeTheme
 import org.junit.Rule
 import org.junit.Test
@@ -18,7 +18,7 @@ import org.junit.Test
 class OfflineSpeechSettingsTest {
     @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
     private fun screen() = rule.setContent { XimeTheme(darkTheme = true) { Surface(Modifier.fillMaxSize()) {
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) { OfflineModelCard() }
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) { SpeechDictationModelSubPage() }
     } } }
 
     @Test fun everyLanguageIsAutomaticWithoutModelPickers() = withJapaneseOn(rule.activity) {

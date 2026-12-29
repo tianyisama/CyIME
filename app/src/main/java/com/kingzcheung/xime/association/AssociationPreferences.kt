@@ -6,10 +6,26 @@ data class AssociationPreference(val context: String, val text: String, val weig
 internal class AssociationPreferences {
     private val groups = LinkedHashMap<String, MutableMap<String, Float>>()
 
+    private data class LastChoice(val key: String, val text: String, val previous: MutableMap<String, Float>?)
+    private var last: LastChoice? = null
+
+    fun endUndo() { last = null }
+
+    fun undo(text: String): Boolean {
+        val pick = last ?: return false
+        last = null
+        if (pick.text != text) return false
+        if (pick.previous == null) groups.remove(pick.key) else groups[pick.key] = pick.previous
+        return true
+    }
+
     fun record(context: String, text: String): Boolean {
+        endUndo()
         val key = contextKey(context)
         if (!valid(key, text)) return false
-        val group = groups.remove(key) ?: linkedMapOf()
+        val old = groups.remove(key)
+        last = LastChoice(key, text, old?.toMutableMap())
+        val group = old ?: linkedMapOf()
         group.replaceAll { _, weight -> weight * .75f }
         group.entries.removeAll { it.value < .01f }
         group[text] = (group[text] ?: 0f) + 1f
@@ -42,11 +58,26 @@ internal class AssociationPreferences {
             }
         }.sortedByDescending { it.weight }
 
+    fun forget(word: String, context: String? = null): Boolean {
+        endUndo()
+        val key = context?.let(::contextKey)
+        var removed = false
+        val iterator = groups.entries.iterator()
+        while (iterator.hasNext()) {
+            val (prefix, group) = iterator.next()
+            if (key != null && !key.endsWith(prefix)) continue
+            if (group.remove(word) != null) removed = true
+            if (group.isEmpty()) iterator.remove()
+        }
+        return removed
+    }
+
     fun entries(): List<AssociationPreference> = groups.flatMap { (context, group) ->
         group.map { AssociationPreference(context, it.key, it.value) }
     }
 
     fun replaceWith(rows: List<AssociationPreference>) {
+        endUndo()
         groups.clear()
         bounded(rows).forEach { groups.getOrPut(it.context) { linkedMapOf() }[it.text] = it.weight }
     }

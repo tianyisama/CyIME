@@ -9,8 +9,8 @@ class ClipboardSnippetsTest {
     private fun of(text: String) = ClipboardSnippets.of(text)
 
     @Test fun linkAndTitleAreSeparate() {
-        assertEquals(listOf("官方网站", "https://cyletix.github.io/CyIME/"), of("官方网站 https://cyletix.github.io/CyIME/"))
-        assertEquals(listOf("官方网站", "https://cyletix.github.io/CyIME/"), of("官方网站https://cyletix.github.io/CyIME/"))
+        assertEquals(listOf("https://cyletix.github.io/CyIME/", "官方网站"), of("官方网站 https://cyletix.github.io/CyIME/"))
+        assertEquals(listOf("https://cyletix.github.io/CyIME/", "官方网站"), of("官方网站https://cyletix.github.io/CyIME/"))
     }
 
     @Test fun songListDropsTimestamps() {
@@ -20,7 +20,7 @@ class ClipboardSnippetsTest {
     }
 
     @Test fun linksLoseTrackingButStayWhole() {
-        assertEquals(listOf("测试视频", "https://www.bilibili.com/video/BV1xx411c7mD?p=2"),
+        assertEquals(listOf("https://www.bilibili.com/video/BV1xx411c7mD?p=2", "测试视频"),
             of("【测试视频】 https://www.bilibili.com/video/BV1xx411c7mD?p=2&spm_id_from=333.1007"))
         assertTrue(of("看这个 https://example.com/a?b=1&utm_source=x 不错").contains("https://example.com/a?b=1"))
     }
@@ -74,5 +74,19 @@ class ClipboardSnippetsTest {
 
     @Test fun versionNumbersAndDomainsAreNotCut() {
         assertTrue(of("更新到 v1.16.11 了，下载 github.com 上的包").contains("v1.16.11"))
+    }
+
+    @Test fun trailingLinkRanksFirstAheadOfManyPhrasesAndKeepsDecimalPrefix() {
+        val douyin = "1.28 复制打开抖音，看看【板鸭象棋的作品】公园大爷统一的“过宫炮”有弱点？怎么破解呢？象棋网战实战讲解！ https://v.douyin.com/_Sj123456/"
+        val snippets = of(douyin)
+        assertEquals("https://v.douyin.com/_Sj123456/", snippets.first())
+        assertTrue(snippets.toString(), "1.28 复制打开抖音" in snippets)
+        assertTrue(snippets.toString(), "28 复制打开抖音" !in snippets)
+
+        // 即使前面短语超过 MAX_SNIPPETS，末尾链接也不会被裁掉
+        val manyPhrasesWithLink = (1..20).joinToString("，") { "第${it}项" } + " https://example.com/tail"
+        val capped = of(manyPhrasesWithLink)
+        assertEquals(ClipboardSnippets.MAX_SNIPPETS, capped.size)
+        assertEquals("https://example.com/tail", capped.first())
     }
 }

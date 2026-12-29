@@ -267,21 +267,20 @@ class KeyboardBottomEdgeRenderTest {
         val context = rule.activity
         KeyboardThemes.initFromConfig(context)
         AppFonts.initialize(context)
-        val title = "底部位置"
+        val title = "额外抬高键盘"
         SettingsSearchFocus.open(SettingsSearchIndex.first { it.title == title })
         rule.setContent { XimeTheme(darkTheme = false, themeId = "soft_blue") {
             LayoutDisplaySettingsContent(onBack = {}, initialPage = "bottom_gap")
         } }
         val anchor = rule.onNodeWithTag("settings-search-anchor:$title")
         rule.waitUntil(4_000) { anchor.isDisplayed() }
-        assertEquals(SettingsPreferences.KeyboardBottomPosition.AUTO, SettingsPreferences.keyboardBottomPosition(context))
-        rule.onNodeWithTag("bottom-position:FLUSH").performClick()
-        assertEquals(SettingsPreferences.KeyboardBottomPosition.FLUSH, SettingsPreferences.keyboardBottomPosition(context))
-        assertTrue(SettingsPreferences.edgeToEdgeKeyboard(context))
+        rule.onNodeWithText("额外抬高 0 dp").assertIsDisplayed()
+        rule.onNodeWithText("抬高").performClick()
+        assertEquals(2, SettingsPreferences.getKeyboardBottomPaddingDp(context))
+        rule.onNodeWithText("额外抬高 2 dp").assertIsDisplayed()
         save("bottom-position-setting")
-        rule.onNodeWithTag("bottom-position:KEEP_BUTTONS").performClick()
-        assertEquals(SettingsPreferences.KeyboardBottomPosition.KEEP_BUTTONS, SettingsPreferences.keyboardBottomPosition(context))
-        assertEquals(false, SettingsPreferences.edgeToEdgeKeyboard(context))
+        rule.onNodeWithText("降低").performClick()
+        assertEquals(0, SettingsPreferences.getKeyboardBottomPaddingDp(context))
     }
 
     @Test fun anOldEdgeOffUserStartsOnKeepButtons() {
@@ -295,7 +294,7 @@ class KeyboardBottomEdgeRenderTest {
         KeyboardThemes.initFromConfig(app)
         AppFonts.initialize(app)
         SettingsPreferences.setKeyboardBottomPosition(app, SettingsPreferences.KeyboardBottomPosition.KEEP_BUTTONS)
-        SettingsPreferences.setKeyboardBottomAdjustmentDp(app, 2)
+        SettingsPreferences.setKeyboardBottomPaddingDp(app, 4)
         val entry = SettingsSearchIndex.first { it.title == "底部留白校准" }
         rule.setContent {
             XimeTheme(darkTheme = false, themeId = "soft_blue") {
@@ -304,16 +303,13 @@ class KeyboardBottomEdgeRenderTest {
         }
         val section = rule.onNodeWithTag("settings-search-anchor:固定键盘")
         rule.waitUntil(4_000) { section.isDisplayed() }
-        val down = rule.onNodeWithText("调低")
-        rule.onNodeWithText("从「留出导航按钮」的位置抬高 2 dp").assertIsDisplayed()
+        val down = rule.onNodeWithText("降低")
+        rule.onNodeWithText("额外抬高 4 dp").assertIsDisplayed()
         down.performTouchInput { click(center) }
-        rule.onNodeWithText("底部留白 0 dp").assertIsDisplayed()
+        rule.onNodeWithText("额外抬高 2 dp").assertIsDisplayed()
         down.performTouchInput { click(center) }
-        rule.onNodeWithText("从「留出导航按钮」的位置调低 2 dp").assertIsDisplayed()
-        assertEquals(-2, SettingsPreferences.getKeyboardBottomAdjustmentDp(app))
-        // 固定的两档不受键盘量到的下限限制：一直能调到底（键盘那边到 0 为止）。
-        rule.runOnIdle { SettingsPreferences.setKeyboardBottomLoweringLimitDp(app, 0) }
-        down.assertIsEnabled()
+        rule.onNodeWithText("额外抬高 0 dp").assertIsDisplayed()
+        down.assertIsNotEnabled()
         if (System.getenv("CYIME_RENDER_OUT") != null) {
             rule.mainClock.advanceTimeBy(3_000)
             rule.waitForIdle()
@@ -343,10 +339,12 @@ class KeyboardBottomEdgeRenderTest {
         val candidates = mutableStateOf(CandidateState(inputText = "ntm",
             candidates = listOf("南天门", "你听吗", "你听么"), isComposing = true))
         val insets = WindowInsets.Builder()
+            .setInsets(WindowInsets.Type.navigationBars(), Insets.of(0, 0, 0, 48))
+            .setInsets(WindowInsets.Type.tappableElement(), Insets.of(0, 0, 0, 48)).build()
+        val gestureOnlyInsets = WindowInsets.Builder()
             .setInsets(WindowInsets.Type.navigationBars(), Insets.of(0, 0, 0, 48)).build()
         val win = rule.activity.window
         Settings.Secure.putInt(app.contentResolver, "navigation_mode", 2)
-        SettingsPreferences.setKeyboardBottomPosition(app, SettingsPreferences.KeyboardBottomPosition.KEEP_BUTTONS)
         val normal = extractBottomInset(insets, win)
         val bottom = mutableIntStateOf(fixedKeyboardBottomInsetPx(insets, win, normal))
         val schema = mutableStateOf("rime_ice")
@@ -376,8 +374,7 @@ class KeyboardBottomEdgeRenderTest {
         val initialWord = word.fetchSemanticsNode().boundsInRoot.width
         save("bottom-automatic", "viewport")
         rule.runOnIdle {
-            SettingsPreferences.setKeyboardBottomPosition(app, SettingsPreferences.KeyboardBottomPosition.AUTO)
-            bottom.intValue = fixedKeyboardBottomInsetPx(insets, win, normal)
+            bottom.intValue = fixedKeyboardBottomInsetPx(gestureOnlyInsets, win, extractBottomInset(gestureOnlyInsets, win))
             SettingsPreferences.setCandidateTextSize(app, 14)
         }
         val lowered = enter.fetchSemanticsNode().boundsInRoot

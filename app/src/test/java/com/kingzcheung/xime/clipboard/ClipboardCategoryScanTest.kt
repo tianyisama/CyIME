@@ -19,8 +19,8 @@ class ClipboardCategoryScanTest {
         assertFalse(clipboardMatches(text("市省".repeat(100_000)), ClipboardFilter.ADDRESS))
         // 「电话」先挖掉邮箱，同一个正则，同样不能是平方。
         clipboardMatches(text(blob), ClipboardFilter.PHONE)
-        // 旧正则：2 万字 2.8 秒；20 万字要几十分钟。
-        assertTrue((System.nanoTime() - started) / 1_000_000 < 1_000)
+        // 旧正则：2 万字 2.8 秒；20 万字要几十分钟。要挡的是平方级，不是量机器快慢：GitHub 的机器忙时 1 秒会偶尔超过。
+        assertTrue((System.nanoTime() - started) / 1_000_000 < 10_000)
     }
 
     @Test fun emailDeepInsideLongRecordStillFound() {

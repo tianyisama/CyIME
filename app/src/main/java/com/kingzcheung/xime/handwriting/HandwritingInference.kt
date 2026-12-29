@@ -250,10 +250,11 @@ object HandwritingInference {
             .map { (idx, score) -> Triple(chars[idx], idx, score) }
     }
 
-    /** 完整推理：预处理 → native ONNX → idx→汉字映射（去重、截断）。 */
+    /** 完整推理：预处理 → native ONNX → idx→汉字映射（去重、截断）。[includeRare]=false 供多字切分 DP 快速打分使用，跳过 4.8 万生僻字模板扫描。 */
     fun recognize(
         strokes: List<List<Pair<Float, Float>>>,
-        topK: Int
+        topK: Int,
+        includeRare: Boolean = true,
     ): List<HandwritingCandidate> {
         if (topK <= 0 || chars.isEmpty()) return emptyList()
         val simplified = simplifyStrokesCursive(strokes)
@@ -263,8 +264,8 @@ object HandwritingInference {
         val mask = buildMask(seqData.originalLen)
 
         val modelTop = min(chars.size, topK.coerceAtMost(64) * 5)
-        val rareTemplates = rare
-        // 生僻字模板要模型前 320 类当特征；模型候选仍只看前 modelTop 个（与原来一致）
+        val rareTemplates = if (includeRare) rare else null
+        // 生僻字模板要模型前 320 类当特征；DP 中间段仅需 modelTop（免去全表余弦扫描）
         val queryTop = if (rareTemplates != null) max(modelTop, min(chars.size, HanziRareTemplates.QUERY_TOP)) else modelTop
         val allRaw = HandwritingNativeEngine.predict(seqData.data, mask, queryTop)
         if (allRaw.isEmpty()) return emptyList()

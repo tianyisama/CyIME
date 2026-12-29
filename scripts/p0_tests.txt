@@ -35,3 +35,30 @@ com.kingzcheung.xime.service.T9SpeculationGateTest
 # 1.16.12 拼音气泡每帧叫醒主线程；每个词第一个字母整张键盘重组
 com.kingzcheung.xime.ui.keyboard.PreeditWindowGuardTest
 com.kingzcheung.xime.ui.keyboard.FirstLetterRecomposeGuardTest
+
+# 1.16.13 第三方 Rime 方案导入与配置隔离、标点隔离、角标直出及手势状态机永久约束（verification/）
+com.kingzcheung.xime.settings.SchemaPackageSafetyTest
+com.kingzcheung.xime.settings.PackageDefaultsTest
+com.kingzcheung.xime.rime.DefaultCustomYamlTest
+com.kingzcheung.xime.props.PureLogicPropertyTest
+com.kingzcheung.xime.verification.RimePackageIsolationPropertyTest
+com.kingzcheung.xime.verification.RimePackageLifecycleStatefulTest
+com.kingzcheung.xime.verification.RimeSchemaSwitchAndCornerContractTest
+com.kingzcheung.xime.verification.GestureMutualExclusionStatefulTest
+com.kingzcheung.xime.verification.KnownCounterexamplesWatchTest
+
+# 1.16.14 QA：真实输入正确性（A01/A02/A04/A05）、数据安全（A06/A07/A08）、逐字笔画筛选与全方案矩阵门禁
+com.kingzcheung.xime.service.P0InputCorrectnessRegressionTest
+com.kingzcheung.xime.ui.render.CandidateTapAsyncSwapTest
+com.kingzcheung.xime.clipboard.sync.ClipboardSyncImageFaultInjectionTest
+com.kingzcheung.xime.settings.RimeFileEditorStorageTest
+com.kingzcheung.xime.handwriting.HandwritingRarePackTest
+com.kingzcheung.xime.settings.SchemaFeatureAuditMatrixTest
+com.kingzcheung.xime.rime.AuxCodeSessionTest
+com.kingzcheung.xime.service.DeletionTargetTest
+
+# 1.16.14 手写与 S Pen P0 专项：输入框直写首笔丢失、3+ 字切分崩塌、生僻字误劫持与悬浮纠错条
+com.kingzcheung.xime.service.StylusFieldInkFirstStrokeAndCorrectionTest
+com.kingzcheung.xime.handwriting.OverlappedHandwritingRecognizerTest
+com.kingzcheung.xime.handwriting.CyInkZhRecognizerTest
+com.kingzcheung.xime.handwriting.HandwritingCandidatePolicyTest

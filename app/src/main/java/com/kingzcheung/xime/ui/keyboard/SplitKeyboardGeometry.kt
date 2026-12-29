@@ -192,7 +192,7 @@ internal object SplitKeyboardGeometry {
 
     /**
      * 分体「右半边也放 G」（设置，默认关）：中排是 a s d f g | h j k l 时，右半开头再放一个 G，
-     * 右半五键贴到行尾，与上一排 y u i o p 上下对齐；左半不动，缝的右边与其他行一致，中缝不变。
+     * 右半外边距 [endInset] 与左半保持对称，h j k l 留在原位，补上的 G 对称探入中缝（中缝收窄一个键宽）。
      * 只认 26 键这一种中排（九个单字母键、左五右四、第五个是 g）：14 键、注音、自定义十键中排、不分体一律原样。
      * 缝窄到放不下一个键时也原样。尺寸都是 dp 数值。
      */
@@ -207,9 +207,9 @@ internal object SplitKeyboardGeometry {
         val plain = SplitHomeRow(keys, -1, gap, endInset)
         if (!enabled || splitAt != 5 || keys.size != 9 || keys.any { it.length != 1 } ||
             !keys[4].equals("g", ignoreCase = true)) return plain
-        val narrowed = gap + endInset - unitWidth
+        val narrowed = gap - unitWidth
         if (!narrowed.isFinite() || narrowed < 0f) return plain
-        return SplitHomeRow(keys.take(splitAt) + keys[4] + keys.drop(splitAt), splitAt, narrowed, 0f)
+        return SplitHomeRow(keys.take(splitAt) + keys[4] + keys.drop(splitAt), splitAt, narrowed, endInset)
     }
 
     /** 底排在空格键内部分开：左侧空格补足到中线，其余归右侧。[leftFixed] 是空格左边各键的总宽。 */

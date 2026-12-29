@@ -78,7 +78,7 @@ internal fun T9SwipeKey(digit: String, direction: String?, actionId: String?, mo
                     Icon(icon, null, Modifier.size(if (action == null && direction != null) 15.dp else 12.dp),
                         tint = if (active) colors.onPrimaryContainer else colors.onSurfaceVariant)
                     if (action != null || direction == null) {
-                        Text(if (actionId == "clipboard") "剪贴板" else label,
+                        Text(label,
                             style = MaterialTheme.typography.labelSmall, maxLines = 1, textAlign = TextAlign.Center,
                             color = if (active) colors.onPrimaryContainer else colors.onSurfaceVariant)
                     }
@@ -96,6 +96,10 @@ private fun actionIcon(id: String) = when (id) {
     "clipboard" -> Icons.AutoMirrored.Outlined.Assignment
     "undo" -> Icons.AutoMirrored.Outlined.Undo
     "home" -> Icons.Outlined.VerticalAlignTop
+    "end" -> Icons.Outlined.VerticalAlignBottom
+    "expand_candidates" -> Icons.Outlined.ExpandMore
+    "clear_composition" -> Icons.Outlined.Clear
+    "hide_keyboard" -> Icons.Outlined.KeyboardHide
     else -> Icons.Outlined.VerticalAlignBottom
 }
 

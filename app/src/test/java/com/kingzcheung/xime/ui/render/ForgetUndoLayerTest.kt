@@ -83,7 +83,7 @@ class ForgetUndoLayerTest {
     }
 
     @Test fun onlyResultsThatChangedSomethingCanBeUndone() {
-        assertEquals(setOf(1, 3, 4, 5), UNDOABLE_FORGET_RESULTS)
+        assertEquals(setOf(1, 3, 4, 5, 6), UNDOABLE_FORGET_RESULTS)
         assertFalse(0 in UNDOABLE_FORGET_RESULTS)
         assertFalse(2 in UNDOABLE_FORGET_RESULTS)
     }

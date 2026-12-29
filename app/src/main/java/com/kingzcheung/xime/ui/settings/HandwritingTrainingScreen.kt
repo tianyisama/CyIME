@@ -241,8 +241,11 @@ class HandwritingTrainingViewModel @JvmOverloads constructor(
         viewModelScope.launch {
             val (bank, counts) = withContext(Dispatchers.IO) {
                 // 早先字母、符号题也会被判错记进来，现在只留汉字
-                misses = store.retainMisses { enforcesCheck(it.prompt) }
-                store.loadFormulaBank() to store.countsByPrompt()
+                // 读写不了（存储写满、文件坏了）时照样能打开这一页，只是数不出已有的样本
+                runCatching { misses = store.retainMisses { enforcesCheck(it.prompt) } }
+                    .onFailure { Log.w(TRAINING_TAG, "read misses failed", it) }
+                store.loadFormulaBank() to runCatching { store.countsByPrompt() }
+                    .onFailure { Log.w(TRAINING_TAG, "count samples failed", it) }.getOrDefault(emptyMap())
             }
             formulaBank = bank
             _state.update {
@@ -456,7 +459,11 @@ class HandwritingTrainingViewModel @JvmOverloads constructor(
     fun removeCurrentSamples() {
         val prompt = _state.value.current ?: return
         viewModelScope.launch {
-            val removed = withContext(Dispatchers.IO) { store.removeSamples(prompt.id) }
+            val removed = withContext(Dispatchers.IO) { runCatching { store.removeSamples(prompt.id) } }.getOrElse {
+                Log.w(TRAINING_TAG, "remove samples failed", it)
+                _events.emit(TrainingEvent.Message("没有删除成功，请检查存储空间"))
+                return@launch
+            }
             _state.update { it.copy(counts = it.counts - prompt.id) }
             _events.emit(TrainingEvent.Message(if (removed == 0) "此字暂无样本" else "已删除「${prompt.label}」的 $removed 个样本"))
         }
@@ -642,6 +649,7 @@ class HandwritingTrainingViewModel @JvmOverloads constructor(
             val app = getApplication<android.app.Application>()
             val imported = mutableListOf<PromptBankFile>()
             val ignored = mutableListOf<String>()
+            val failed = mutableListOf<String>()
             withContext(Dispatchers.IO) {
                 val dir = PromptBankFile.dir(app).apply { mkdirs() }
                 for (uri in uris) {
@@ -649,9 +657,12 @@ class HandwritingTrainingViewModel @JvmOverloads constructor(
                     val bank = PromptBankFile.byFileName(name)
                     if (bank == null) { ignored += name; continue }
                     val tmp = java.io.File(dir, bank.fileName + ".tmp")
-                    app.contentResolver.openInputStream(uri)?.use { input -> tmp.outputStream().use { input.copyTo(it) } }
-                    val target = java.io.File(dir, bank.fileName)
-                    if (!tmp.renameTo(target)) { tmp.copyTo(target, overwrite = true); tmp.delete() }
+                    val saved = runCatching {
+                        checkNotNull(app.contentResolver.openInputStream(uri)).use { input -> tmp.outputStream().use { input.copyTo(it) } }
+                        val target = java.io.File(dir, bank.fileName)
+                        if (!tmp.renameTo(target)) { tmp.copyTo(target, overwrite = true); tmp.delete() }
+                    }.onFailure { Log.w(TRAINING_TAG, "import ${bank.fileName} failed", it); tmp.delete() }.isSuccess
+                    if (!saved) { failed += bank.fileName; continue }
                     assetBanks.remove(bank)
                     imported += bank
                 }
@@ -659,6 +670,7 @@ class HandwritingTrainingViewModel @JvmOverloads constructor(
             val text = buildString {
                 append(if (imported.isEmpty()) "没有可用的题库文件" else "已导入 ${imported.joinToString("、") { it.fileName }}")
                 if (ignored.isNotEmpty()) append("；不认识的文件：${ignored.joinToString("、")}")
+                if (failed.isNotEmpty()) append("；没有读进来：${failed.joinToString("、")}")
             }
             _events.emit(TrainingEvent.Message(text))
             if (imported.isNotEmpty()) selectBank(_state.value.bank)

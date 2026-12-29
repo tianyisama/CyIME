@@ -9,6 +9,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.compositionLocalOf
@@ -72,7 +73,14 @@ internal data class SharedKeyboardBackdrop(
     val windowToRoot: Offset = Offset.Zero,
     /** Non-null when [frame] and [reportSurfaceTop] are already in this ComposeView's root coordinates. */
     val composeRoot: View? = null,
-)
+    /**
+     * Draw-phase frame provider used during live clipboard height dragging so surfaces track every
+     * pixel of drag without recreating [SharedKeyboardBackdrop] or invalidating [LocalSharedKeyboardBackdrop].
+     */
+    val frameProvider: (() -> KeyboardBackdropFrame)? = null,
+) {
+    val currentFrame: KeyboardBackdropFrame get() = frameProvider?.invoke() ?: frame
+}
 
 /**
  * Translate a Compose-root position ([androidx.compose.ui.layout.LayoutCoordinates.positionInRoot])
@@ -104,9 +112,12 @@ internal fun motionRedrawIsolation(motion: KeyboardBackgroundMotion?): androidx.
 /** 共用背景图放在本层 [offset] 处时，按动态背景当前的样子画；没开动态背景时原样。 */
 internal inline fun androidx.compose.ui.graphics.drawscope.DrawScope.withSharedBackdropMotion(
     backdrop: SharedKeyboardBackdrop, offset: Offset, block: androidx.compose.ui.graphics.drawscope.DrawScope.() -> Unit,
-) = withBackgroundMotion(backdrop.motion?.transform,
-    androidx.compose.ui.geometry.Rect(offset, androidx.compose.ui.geometry.Size(
-        backdrop.frame.size.width.toFloat(), backdrop.frame.size.height.toFloat())), block)
+) {
+    val activeFrame = backdrop.currentFrame
+    withBackgroundMotion(backdrop.motion?.transform,
+        androidx.compose.ui.geometry.Rect(offset, androidx.compose.ui.geometry.Size(
+            activeFrame.size.width.toFloat(), activeFrame.size.height.toFloat())), block)
+}
 
 internal val LocalSharedKeyboardBackdrop = staticCompositionLocalOf<SharedKeyboardBackdrop?> { null }
 /** Opted into only by clipboard expansion; other theme/resize behavior is unchanged. */
@@ -123,14 +134,21 @@ internal fun KeyboardBackdropHost(
     backdropHeight: Dp,
     modifier: Modifier = Modifier,
     clipboardInMotion: Boolean = false,
-    /** 「柔化顶部边缘」生效时固定卡片上沿在窗口里的 y，见 [GlassTopFeatherSource]。 */
+    /** 「柔化顶部边缘」生效时固定卡片上沿的 y，见 [GlassTopFeatherSource]。 */
     topFeather: androidx.compose.runtime.State<Float?>? = null,
+    /** True when [topFeather] is already measured in this ComposeView's root coordinates. */
+    topFeatherInRoot: Boolean = false,
     fixedCard: androidx.compose.runtime.State<androidx.compose.ui.geometry.Rect?>? = null,
     /** True when [fixedCard] is already measured in this ComposeView's root coordinates. */
     fixedCardInRoot: Boolean = false,
     /** 动态背景的钟（[rememberKeyboardBackgroundMotion]）；null = 背景不动。里面所有画背景图的地方都读它。 */
     motion: KeyboardBackgroundMotion? = null,
     gifRunning: Boolean = true,
+    /**
+     * 剪贴板可拖动展开时返回当前总高（dp），仅在绘制阶段由 [SharedKeyboardBackdrop.currentFrame] 读取，
+     * 避免每拖 1px 就重建 SharedKeyboardBackdrop 触发 staticCompositionLocalOf 全树重组。
+     */
+    liveBackdropHeightDp: (() -> Float)? = null,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val density = LocalDensity.current
@@ -140,8 +158,8 @@ internal fun KeyboardBackdropHost(
     @Suppress("NAME_SHADOWING") val background = background.withCurrentSlide(motion)
     val gif = rememberKeyboardGif(background, isDark, gifRunning)
     val backdropGlass = glass.forBackground(background)
-    var origin by remember { mutableStateOf(Offset.Zero) }
-    var size by remember { mutableStateOf(IntSize.Zero) }
+    val originState = remember { mutableStateOf(Offset.Zero) }
+    val sizeState = remember { mutableStateOf(IntSize.Zero) }
     val windowLoc = remember { IntArray(2) }
     val surfaceTops = remember { mutableStateMapOf<Any, Float>() }
     val reportSurfaceTop: (Any, Float?) -> Unit = remember(surfaceTops) {
@@ -153,16 +171,39 @@ internal fun KeyboardBackdropHost(
         }
     }
     // Resize and expanded handwriting deliberately keep the requested height (no fixed card).
-    val cardTopInRoot = fixedCard?.value?.top?.let { top ->
-        if (fixedCardInRoot) top else top - composeView.liveWindowPosition(Offset.Zero, windowLoc).y
+    // 剪贴板拖动期间不在组合阶段订阅 fixedCard / surfaceTops 的逐帧变化，改由绘制阶段的 liveBackdropHeightDp 驱动。
+    val coverTop = if (clipboardInMotion && liveBackdropHeightDp != null) null else fixedCard?.let { cardState ->
+        val cardTopInRoot = cardState.value?.top?.let { top ->
+            if (fixedCardInRoot) top else top - composeView.liveWindowPosition(Offset.Zero, windowLoc).y
+        }
+        backdropCoverTop(cardTopInRoot, highestSurfaceTop(surfaceTops.values))
     }
-    val coverTop = fixedCard?.let { backdropCoverTop(cardTopInRoot, highestSurfaceTop(surfaceTops.values)) }
-    val frame = keyboardBackdropFrame(origin, size, with(density) { backdropHeight.roundToPx() }, coverTop)
+    val requestedHeightPx = with(density) { backdropHeight.roundToPx() }
+    val frame = keyboardBackdropFrame(originState.value, sizeState.value, requestedHeightPx, coverTop)
     val pixels = if (enabled) {
         rememberFrostedBackgroundImage(background, isDark, fallback, backdropGlass, frame.size, clipboardInMotion)
     } else null
     // 拉剪贴板时整图按当前高度摆放（见 ResizingBackdropImage）：所有取共用背景的地方都按 frame 画，换 frame 即可。
     val layer = pixels?.layer(frame.size)
+    val latestLiveHeightDp by rememberUpdatedState(liveBackdropHeightDp)
+    val latestDensity by rememberUpdatedState(density)
+    val latestRequestedPx by rememberUpdatedState(requestedHeightPx)
+    val latestCoverTop by rememberUpdatedState(coverTop)
+    val latestClipboardInMotion by rememberUpdatedState(clipboardInMotion)
+    val frameProvider: (() -> KeyboardBackdropFrame)? = if (enabled && liveBackdropHeightDp != null) {
+        remember(originState, sizeState, pixels) {
+            {
+                val reqPx = latestLiveHeightDp?.let { (it() * latestDensity.density).roundToInt() }
+                    ?: latestRequestedPx
+                val base = keyboardBackdropFrame(
+                    originState.value, sizeState.value, reqPx,
+                    if (latestClipboardInMotion) null else latestCoverTop,
+                )
+                val liveLayer = pixels?.layer(base.size)
+                liveLayer?.let { base.placing(it.frame) } ?: base
+            }
+        }
+    } else null
     val backdrop = if (enabled) {
         SharedKeyboardBackdrop(
             frame = layer?.let { frame.placing(it.frame) } ?: frame,
@@ -174,18 +215,22 @@ internal fun KeyboardBackdropHost(
             motion = motion,
             windowToRoot = Offset.Zero,
             composeRoot = composeView,
+            frameProvider = frameProvider,
         )
     } else null
     val positionModifier = if (enabled) {
         Modifier.onGloballyPositioned {
-            origin = it.positionInRoot()
-            size = it.size
+            val nextOrigin = it.positionInRoot()
+            val nextSize = it.size
+            if (originState.value != nextOrigin) originState.value = nextOrigin
+            if (sizeState.value != nextSize) sizeState.value = nextSize
         }
     } else Modifier
 
     val featherHeightPx = with(density) { GLASS_TOP_FEATHER_HEIGHT.roundToPx().toFloat() }
-    val feather = remember(windowRoot, topFeather, featherHeightPx) {
-        topFeather?.let { GlassTopFeatherSource(windowRoot, it, featherHeightPx) }
+    val featherRoot = if (topFeatherInRoot) composeView else null
+    val feather = remember(windowRoot, topFeather, featherHeightPx, featherRoot) {
+        topFeather?.let { GlassTopFeatherSource(windowRoot, it, featherHeightPx, featherRoot) }
     }
     Box(modifier.then(positionModifier)) {
         CompositionLocalProvider(LocalSharedKeyboardBackdrop provides backdrop,

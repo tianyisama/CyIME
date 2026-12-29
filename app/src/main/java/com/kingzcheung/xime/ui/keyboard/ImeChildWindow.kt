@@ -171,7 +171,12 @@ private class ImeChildWindowView(private val host: View) : AbstractComposeView(h
             return
         }
         params.token = token
-        windowManager.addView(this, params)
+        // 窗口刚好在收起时会说这个窗口已经没了（BadTokenException）：这次不显示，不让键盘退出。
+        try { windowManager.addView(this, params) }
+        catch (e: android.view.WindowManager.BadTokenException) {
+            com.kingzcheung.xime.util.FileLogger.w("ImeChildWindow", "The keyboard window was gone")
+            return
+        }
         added = true
     }
 

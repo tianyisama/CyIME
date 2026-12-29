@@ -2,6 +2,7 @@ package com.kingzcheung.xime.ui.keyboard
 
 import android.content.Context
 import com.kingzcheung.xime.keyboard.ToolbarButton
+import com.kingzcheung.xime.settings.InputProfile
 import com.kingzcheung.xime.settings.LayoutKind
 import com.kingzcheung.xime.settings.SettingsPreferences
 
@@ -12,13 +13,18 @@ import com.kingzcheung.xime.settings.SettingsPreferences
  * 两个开关各自独立，开英文不会顺带开中文（用户 10-31）。九键（[nine] 为真）上它管「九键滑行」：
  * 以前九键菜单里没有滑行开关，开了九键滑行在键盘上关不掉（用户 11-09）。
  */
-internal fun ToolbarButton.appliesTo(kind: LayoutKind): Boolean = when (this) {
-    ToolbarButton.GLIDE -> kind == LayoutKind.ALPHABETIC || kind == LayoutKind.T9
-    ToolbarButton.T9_FLICK -> kind == LayoutKind.T9
-    ToolbarButton.FOURTEEN_SWIPE -> kind == LayoutKind.MERGED
-    ToolbarButton.KANA_HINTS -> kind == LayoutKind.KANA_KEYPAD
-    ToolbarButton.FLICK_DISC -> kind in setOf(LayoutKind.T9, LayoutKind.MERGED, LayoutKind.KANA_KEYPAD)
-    else -> true
+internal fun ToolbarButton.appliesTo(kind: LayoutKind): Boolean {
+    val t9 = kind == LayoutKind.T9
+    val merged = kind == LayoutKind.MERGED
+    val kana = kind == LayoutKind.KANA_KEYPAD
+    return when (this) {
+        ToolbarButton.GLIDE -> kind == LayoutKind.ALPHABETIC || merged || t9
+        ToolbarButton.T9_FLICK -> t9
+        ToolbarButton.FOURTEEN_SWIPE -> merged
+        ToolbarButton.KANA_HINTS -> kana
+        ToolbarButton.FLICK_DISC -> t9 || merged || kana
+        else -> true
+    }
 }
 
 internal fun ToolbarButton.gestureOn(prefs: KeyboardInputPreferences, chinese: Boolean = false, nine: Boolean = false): Boolean = when (this) {
@@ -41,8 +47,20 @@ internal fun ToolbarButton.gestureKeys(): List<String> = when (this) {
 }
 
 /** 菜单里滑行、拂动、左右选字母三个开关就是当前键盘「键上滑动」的一项（12-13）：管哪个键盘、哪一项。 */
-internal fun ToolbarButton.keySlideTarget(chinese: Boolean = false, nine: Boolean = false): Pair<SlideKeyboard, KeySlide>? = when (this) {
-    ToolbarButton.GLIDE -> (if (nine) SlideKeyboard.T9 else if (chinese) SlideKeyboard.CHINESE_LETTERS else SlideKeyboard.OTHER_LETTERS) to KeySlide.GLIDE
+internal fun ToolbarButton.keySlideTarget(
+    chinese: Boolean = false,
+    nine: Boolean = false,
+    profile: InputProfile? = null,
+): Pair<SlideKeyboard, KeySlide>? = when (this) {
+    ToolbarButton.GLIDE -> {
+        val board = when {
+            nine -> SlideKeyboard.T9
+            chinese && profile != null -> SlideKeyboard.of(profile, asciiMode = false, mainLetterPage = true) ?: SlideKeyboard.CHINESE_LETTERS
+            chinese -> SlideKeyboard.CHINESE_LETTERS
+            else -> SlideKeyboard.OTHER_LETTERS
+        }
+        board to KeySlide.GLIDE
+    }
     ToolbarButton.T9_FLICK -> SlideKeyboard.T9 to KeySlide.KEY_LETTERS
     ToolbarButton.FOURTEEN_SWIPE -> SlideKeyboard.MERGED to KeySlide.KEY_LETTERS
     else -> null
@@ -50,13 +68,16 @@ internal fun ToolbarButton.keySlideTarget(chinese: Boolean = false, nine: Boolea
 
 /**
  * 滑行、拂动、左右选字母：读存着的设置，只改这一个键盘的「键上滑动」（开 = 加上它、冲突的关掉，关 = 拿掉它，一样不剩退回角标），
- * 别的键盘不动，没有锁。
+ * 别的键盘不动，没有锁。[profile] 是屏幕上的布局：它单独设置过就改它自己那份，不碰整个一类（12-18）。
  * 其余开关只改这一项的键，避免用整份偏好覆盖其他设置刚写入的值。
  */
-internal fun ToolbarButton.flipGesture(context: Context, prefs: KeyboardInputPreferences, chinese: Boolean = false, nine: Boolean = false) {
-    keySlideTarget(chinese, nine)?.let { (keyboard, slide) ->
+internal fun ToolbarButton.flipGesture(context: Context, prefs: KeyboardInputPreferences, chinese: Boolean = false, nine: Boolean = false,
+                                         profile: InputProfile? = null) {
+    keySlideTarget(chinese, nine, profile)?.let { (keyboard, slide) ->
         val stored = KeyboardInputPreferences.read(context)
-        stored.toggleKeySlide(keyboard, slide, slide !in stored.keySlides[keyboard]).save(context)
+        val layout = profile?.gestureLayoutKey
+        val on = slide in stored.viewedAs(keyboard, layout).keySlides[keyboard]
+        stored.editGestures(keyboard, layout) { toggleKeySlide(keyboard, slide, !on) }.save(context)
         return
     }
     val next = !gestureOn(prefs, chinese, nine)

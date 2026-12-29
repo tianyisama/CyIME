@@ -61,15 +61,16 @@ class GlideLowerCornerSettingsTest {
             }
         }
         rule.waitForIdle()
-        rule.onNodeWithTag("corner-mode-badge-chinese_letters:SWIPE").assertTextEquals("你选的")
-        rule.onNodeWithTag("corner-mode-badge-chinese_letters:LONG_ONLY").assertTextEquals("现在临时用")
+        rule.onNodeWithTag("corner-mode-chinese_letters:SWIPE").assertIsSelected()
+        rule.onNodeWithTag("corner-mode-badge-chinese_letters:SWIPE", useUnmergedTree = true).assertDoesNotExist()
+        rule.onNodeWithTag("corner-mode-badge-chinese_letters:LONG_ONLY", useUnmergedTree = true).assertTextEquals("正在用")
         rule.onNodeWithTag("corner-mode-temporary-note").assertExists()
         rule.onNodeWithTag("corner-hints:both").assertIsSelected()
 
         rule.runOnIdle { KeyboardInputPreferences.read(rule.activity)
             .toggleKeySlide(kb, com.kingzcheung.xime.ui.keyboard.KeySlide.GLIDE, false).save(rule.activity) }
         rule.waitForIdle()
-        rule.onNodeWithTag("corner-mode-badge-chinese_letters:LONG_ONLY").assertDoesNotExist()
+        rule.onNodeWithTag("corner-mode-badge-chinese_letters:LONG_ONLY", useUnmergedTree = true).assertDoesNotExist()
         rule.onNodeWithTag("corner-mode-temporary-note").assertDoesNotExist()
         assertEquals(com.kingzcheung.xime.ui.keyboard.CornerMode.SWIPE, KeyboardInputPreferences.read(rule.activity).cornerModes[kb])
         rule.onNodeWithTag("corner-hints:both").assertIsSelected()

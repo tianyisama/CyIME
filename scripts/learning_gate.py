@@ -12,7 +12,8 @@
          --layout 26键=fresh26.jsonl,learned26.jsonl --layout 14键=fresh14.jsonl,learned14.jsonl \
          --layout 九键=fresh9.jsonl,learned9.jsonl \
          --seed-dict seed.userdb.txt --seed 26键=seedfresh26.jsonl,seeded26.jsonl \
-         --seed 14键=seedfresh14.jsonl,seeded14.jsonl --seed 九键=seedfresh9.jsonl,seeded9.jsonl
+         --seed 14键=seedfresh14.jsonl,seeded14.jsonl --seed 九键=seedfresh9.jsonl,seeded9.jsonl \
+         --effect effect.json
 
    学习记录是私人数据：只在回放时读，回执里只记它的 sha256 和汇总数字，丢掉的句子只记公开语料里的原句。
 
@@ -29,6 +30,13 @@
 留这点余量是因为单字同音会跟着本人的习惯走，那不是学坏。
 预置词库回放：每打完一个音节和每句停稳时，新装首选对、带预置词库首选不对的地方，顶上来的首选如果是预置词库里
 选过不超过 FEW_PICKS 次的词，就不过（选过几次的词不该顶掉常用词）。被选过更多次的词顶掉的只记数，不拦。
+
+3. 学了有没有变好（2026-12-20 起必须有，--effect）：上面两种回放只拦「学了变差」。学歪了回不回得来、选错一次
+   首选变不变、常用的会不会被几次选择顶掉，由 tools/ime_lab/learning_effect.py 在同一个引擎上教一遍量出来，
+   它写的 effect.json 交给 score --effect，数字记进回执。每种布局：把第二个词连选 30 次以后，反选原来的首选不超过
+   EFFECT_BACK_MAX["30"] 次要回到第一（100 次同理）；选错一次，首选变了的读音不超过 EFFECT_ONE_PICK_FLIPS 个；
+   首选连选 40 次以后选别的 2 次，首选一个都不能变。给了句子集时「换一句也对」的数字一并记下，对照句、普通句、
+   直接上屏一遍以后的普通句，被带坏的不能比修好的多出 EFFECT_BROKEN_MARGIN 句以上。
 """
 from __future__ import annotations
 
@@ -39,13 +47,17 @@ import sys
 from pathlib import Path
 
 RECEIPT = "scripts/learning_gate_receipt.json"
-GATE_VERSION = 2
+GATE_VERSION = 3
 REQUIRED_LAYOUTS = ("26键", "14键", "九键")
 ALLOWED_LOST = 3        # 句
 ALLOWED_SCORE = 0.5     # 前 4 名加权分（百分制）
 RANK_WEIGHT = {1: 1.0, 2: 0.5, 3: 0.25, 4: 0.125}
 FEW_PICKS = 3           # 预置词库回放：选过这么多次以内的词不许顶掉新装打对的首选
 SEED_MIN_EVENTS = 200   # 预置词库回放至少要比这么多处
+EFFECT_BACK_MAX = {"30": 16, "100": 20}   # 选偏这么多次以后，反选不超过这么多次要回到第一
+EFFECT_ONE_PICK_FLIPS = 1                 # 选错一次，首选变了的读音最多这么多个
+EFFECT_MIN_READINGS = 8                   # 每种布局至少量这么多个读音
+EFFECT_BROKEN_MARGIN = 2                  # 换一句：被带坏的最多比修好的多这么多句
 
 # 决定「学过的词怎么排」的源码和配置：改了任何一个，旧回执作废。
 FINGERPRINT_GLOBS = (
@@ -53,6 +65,7 @@ FINGERPRINT_GLOBS = (
     "app/src/main/jni/cyime_rime/*.cc",
     "app/src/main/jni/cyime_rime/*.h",
     "app/src/main/jni/librime-t9/src/learned_*.h",
+    "app/src/main/jni/librime-t9/src/menu_likelihood.h",
     "app/src/main/jni/librime_jni/candidate_policy.cc",
     "app/build-logic/tasks-chinese.gradle.kts",
     "app/src/main/assets/rime_chinese/*.schema.yaml",
@@ -156,8 +169,38 @@ def score_seed(fresh: dict[tuple, tuple], seeded: dict[tuple, tuple], picks: dic
             "passed": not few}
 
 
+def effect_problems(name: str, effect: dict | None) -> list[str]:
+    """学习效果（learning_effect.py 的一种布局）哪里不过；空表 = 过。"""
+    if not effect:
+        return [f"{name} 没有学习效果的数字（learning_effect.py run，再 score --effect）"]
+    problems = []
+    for picks, most in EFFECT_BACK_MAX.items():
+        back = effect.get("comeback", {}).get(picks)
+        if not back or back["readings"] < EFFECT_MIN_READINGS:
+            problems.append(f"{name} 选偏 {picks} 次的情形没量够 {EFFECT_MIN_READINGS} 个读音")
+        elif back["notBack"] or back["max"] > most:
+            problems.append(f"{name} 选偏 {picks} 次以后学歪了回不来：反选最多 {back['max']} 次"
+                            + (f"，{back['notBack']} 个读音一直没回来" if back["notBack"] else "") + f"（上限 {most} 次）")
+    once = effect.get("comeback", {}).get("1")
+    if not once or once["flipped"] > EFFECT_ONE_PICK_FLIPS:
+        problems.append(f"{name} 选错一次，{once['flipped'] if once else '?'} 个读音的首选就变了")
+    habit = effect.get("habit")
+    if not habit or habit["readings"] < EFFECT_MIN_READINGS or habit["flipped"]:
+        problems.append(f"{name} 常用的词被两次选择顶掉了 {habit['flipped'] if habit else '?'} 个")
+    if "transfer" in effect:
+        k3 = effect["transfer"]["k3"]
+        for kind, label in (("counter", "对照句"), ("guard", "普通句")):
+            if k3[kind + "Broken"] > k3[kind + "Fixed"] + EFFECT_BROKEN_MARGIN:
+                problems.append(f"{name} 教 3 句后{label}被带坏 {k3[kind + 'Broken']} 句、修好 {k3[kind + 'Fixed']} 句")
+        accept = effect["accept"]
+        if accept["broken"] > accept["fixed"] + EFFECT_BROKEN_MARGIN:
+            problems.append(f"{name} 直接上屏一遍后普通句被带坏 {accept['broken']} 句、修好 {accept['fixed']} 句")
+    return problems
+
+
 def score(root: Path, corpus: Path, layouts: dict[str, tuple[Path, Path]], user_dict_sha: str, out: Path,
-          seeds: dict[str, tuple[Path, Path]] | None = None, seed_dict: Path | None = None) -> dict:
+          seeds: dict[str, tuple[Path, Path]] | None = None, seed_dict: Path | None = None,
+          effect: Path | None = None) -> dict:
     cases = {c["id"]: c for c in json.loads(corpus.read_text(encoding="utf-8"))["cases"]}
     if len(cases) < 200:
         raise GateError(f"语料只有 {len(cases)} 句，至少 200 句才算数")
@@ -165,6 +208,9 @@ def score(root: Path, corpus: Path, layouts: dict[str, tuple[Path, Path]], user_
         raise GateError("要给学习记录的 sha256（--user-dict-sha），回执靠它说明用的是哪份真实记录")
     if not seeds or not seed_dict:
         raise GateError("要有预置词库回放（--seed-dict 和每种布局的 --seed），见本文件开头")
+    if not effect:
+        raise GateError("要有学习效果的数字（--effect，tools/ime_lab/learning_effect.py 写的 effect.json），见本文件开头")
+    effects = json.loads(effect.read_text(encoding="utf-8")).get("layouts", {})
     results = {name: score_layout(cases, load_ranks(fresh), load_ranks(learned))
                for name, (fresh, learned) in layouts.items()}
     picks = load_seed_picks(seed_dict)
@@ -172,6 +218,10 @@ def score(root: Path, corpus: Path, layouts: dict[str, tuple[Path, Path]], user_
         if name in results:
             results[name]["seed"] = score_seed(load_first_choices(fresh), load_first_choices(seeded), picks)
             results[name]["passed"] = results[name]["passed"] and results[name]["seed"]["passed"]
+    for name in results:
+        results[name]["effect"] = effects.get(name)
+        results[name]["effectProblems"] = effect_problems(name, effects.get(name))
+        results[name]["passed"] = results[name]["passed"] and not results[name]["effectProblems"]
     absent = [name for name in REQUIRED_LAYOUTS if name not in results or "seed" not in results[name]]
     receipt = {"gateVersion": GATE_VERSION, "fingerprint": fingerprint(root),
                "corpusSha256": hashlib.sha256(corpus.read_bytes()).hexdigest(), "userDictSha256": user_dict_sha,
@@ -208,6 +258,9 @@ def check(root: Path) -> dict:
         if seed["lostToFewPicks"]:
             raise GateError(f"{name} 预置词库回放：选过不超过 {FEW_PICKS} 次的词顶掉了新装打对的首选，"
                             + "、".join(seed["lostToFewPicks"]))
+        problems = effect_problems(name, r.get("effect"))
+        if problems:
+            raise GateError("；".join(problems))
     if receipt.get("passed") is not True:
         raise GateError("学习回放回执没过")
     return receipt
@@ -217,6 +270,7 @@ def describe(receipt: dict) -> str:
     return "；".join(f"{name} 新装 {r['fresh']['first']} 带学习 {r['learned']['first']}/{r['sentences']}"
                     + (f"，预置词库顶掉首选 {r['seed']['lost']} 处（其中只选过几次的词 "
                        f"{sum(r['seed']['lostToFewPicks'].values())} 处）" if r.get("seed") else "")
+                    + (f"，选偏 30 次反选最多 {r['effect']['comeback']['30']['max']} 次回来" if r.get("effect") else "")
                     for name, r in receipt["layouts"].items())
 
 
@@ -230,6 +284,7 @@ def main(argv=None) -> int:
     s.add_argument("--user-dict-sha", required=True)
     s.add_argument("--seed", action="append", default=[], metavar="名字=新装.jsonl,带预置词库.jsonl")
     s.add_argument("--seed-dict", type=Path)
+    s.add_argument("--effect", type=Path, help="tools/ime_lab/learning_effect.py 写的 effect.json")
     s.add_argument("--out", type=Path)
     sub.add_parser("check")
     sub.add_parser("fingerprint")
@@ -248,7 +303,7 @@ def main(argv=None) -> int:
                         raise GateError(f"{option} 写法不对：{item}")
                     pairs[name] = (Path(fresh), Path(learned))
             receipt = score(args.root, args.corpus, layouts, args.user_dict_sha, args.out or args.root / RECEIPT,
-                            seeds, args.seed_dict)
+                            seeds, args.seed_dict, args.effect)
         else:
             receipt = check(args.root)
     except GateError as exc:

@@ -155,6 +155,37 @@ class CornerSymbolSwitchTest {
         assertEquals(listOf("a", "q"), typed)
     }
 
+    /**
+     * #1200、#1203：快打「kong」成了「kkng」：抬手前往下一个键带了一点，擦进隔壁键就按了隔壁键。
+     * 又快又近的还是按下的那个键；同样的位置按久了再松手（看着滑过去的）照旧按手指下的键。
+     */
+    @Test fun aQuickDriftOverTheEdgeStillTypesThePressedKey() {
+        show(KeyboardInputPreferences(cornerSymbolInput = false))
+        val s = center("qwerty-key:s"); val d = center("qwerty-key:d")
+        val start = s + (d - s) * 0.3f; val end = s + (d - s) * 0.7f
+        rule.onRoot().performTouchInput { down(start); moveTo(s + (d - s) * 0.55f, 40); moveTo(end, 40); up() }
+        rule.waitForIdle()
+        assertEquals(listOf("s"), typed)
+        rule.onRoot().performTouchInput { down(start); moveTo(end, 120); moveTo(end + Offset(1f, 0f), 150); up() }
+        rule.waitForIdle()
+        assertEquals(listOf("s", "d"), typed)
+        // 往下带进下一排，也一样。
+        val q = center("qwerty-key:q"); val a = center("qwerty-key:a")
+        val low = q + (a - q) * 0.35f
+        rule.onRoot().performTouchInput { down(low); moveTo(q + (a - q) * 0.7f, 60); up() }
+        rule.waitForIdle()
+        assertEquals(listOf("s", "d", "q"), typed)
+    }
+
+    @Test fun driftNeedsToBeBothShortAndQuick() {
+        val down = Offset(50f, 60f)
+        assertTrue(slideIsDrift(down, Offset(105f, 60f), 100f, 120f, 90))
+        assertFalse(slideIsDrift(down, Offset(105f, 60f), 100f, 120f, SLIDE_DRIFT_MS))
+        // 滑到隔壁键中间是整整一个键：多快都算滑过去。
+        assertFalse(slideIsDrift(down, Offset(150f, 60f), 100f, 120f, 90))
+        assertFalse(slideIsDrift(down, Offset(50f, 180f), 100f, 120f, 90))
+    }
+
     /** 键盘上的目标：按手指位置找键，松手按它；落在键外不按。 */
     @Test fun slideTargetsPickTheKeyUnderThePoint() {
         val targets = ShiftSlideTargets()

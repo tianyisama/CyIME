@@ -33,7 +33,7 @@ internal class EditorInputPreparation(private val service: XimeInputMethodServic
                 ::isHandwritingSchema) { SchemaManager.isSchemaCompiled(service, it) }
             val policy = service.editorInputPolicy
             var target = policy.schemaOverride ?: LanguagePreferences.nativeSchema(stored, selectable, LanguagePreferences.enabled(service))
-            if (policy.directInput && isHandwritingSchema(target)) {
+            if ((policy.directInput || policy.trialTypesLetters) && isHandwritingSchema(target)) {
                 target = engine.getCurrentSchema().takeIf { it in available } ?: available.firstOrNull() ?: return@postRimeJob
             }
             var missingHandwriting = false

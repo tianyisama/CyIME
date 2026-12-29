@@ -150,6 +150,7 @@ object SettingsPreferences {
     private const val KEY_CLEAR_SWIPE_SKIPS_ASSOCIATION = "clear_swipe_skips_association"
     private const val KEY_DELETE_SKIPS_ASSOCIATION = "delete_skips_association"
     internal const val KEY_DELETE_RECOVERY = "delete_recovery_candidates"
+    const val KEY_CANDIDATE_ALL_EMOJI = "candidate_all_emoji"
     private const val KEY_UNLEARN_REJECTED_COMMIT = "unlearn_rejected_commit"
     
     const val KEY_STT_ENABLED = "stt_enabled"
@@ -212,6 +213,19 @@ object SettingsPreferences {
 
     fun setKeyboardPageMemoryEnabled(context: Context, enabled: Boolean) {
         getPrefs(context).edit().putBoolean(KEY_KEYBOARD_PAGE_MEMORY, enabled).apply()
+    }
+
+    const val KEY_KEEP_STATE_ON_HIDE = "keep_state_on_hide"
+
+    /**
+     * 「收起再打开保留当前面板」：同一个输入框收起键盘再打开时，保留刚才的数字页、符号页和大写锁定。
+     * 默认关：收起后回到打字主键盘（#334），需要保留关前面板时可手动开启。
+     */
+    fun isKeepStateOnHideEnabled(context: Context): Boolean =
+        getPrefs(context).getBoolean(KEY_KEEP_STATE_ON_HIDE, false)
+
+    fun setKeepStateOnHideEnabled(context: Context, enabled: Boolean) {
+        getPrefs(context).edit().putBoolean(KEY_KEEP_STATE_ON_HIDE, enabled).apply()
     }
     
     const val KEY_SPLIT_KEYBOARD = "split_keyboard_enabled"
@@ -278,6 +292,16 @@ object SettingsPreferences {
 
     fun setWideKeysEnabled(context: Context, enabled: Boolean) {
         getPrefs(context).edit().putBoolean(KEY_WIDE_KEYS, enabled).apply()
+    }
+
+    const val KEY_KEY_SPACING = "key_spacing_preset"
+
+    fun getKeySpacing(context: Context): com.kingzcheung.xime.ui.keyboard.KeySpacingPreset =
+        com.kingzcheung.xime.ui.keyboard.KeySpacingPreset.fromId(getPrefs(context).getString(KEY_KEY_SPACING, null))
+
+    fun setKeySpacing(context: Context, preset: com.kingzcheung.xime.ui.keyboard.KeySpacingPreset) {
+        com.kingzcheung.xime.ui.keyboard.KeySpacings.current = preset
+        getPrefs(context).edit().putString(KEY_KEY_SPACING, preset.id).apply()
     }
 
     const val KEY_EVEN_MERGED_KEYS = "even_merged_keys"
@@ -664,6 +688,15 @@ object SettingsPreferences {
     fun preeditLineCorrected(context: Context) = getPrefs(context).getBoolean(KEY_PREEDIT_LINE_CORRECTED, true)
     fun setPreeditLineCorrected(context: Context, enabled: Boolean) =
         getPrefs(context).edit().putBoolean(KEY_PREEDIT_LINE_CORRECTED, enabled).apply()
+    /**
+     * 「拼音用分词号分隔」（12-18 B 站反馈：习惯旧版用 ' 隔开音节）：默认关（自动分割画空格，手动分词画 '）。
+     * 打开后自动分出的音节也画成 '（如 ni'hao），只改显示，编辑条里自动分割仍不占退格删除。
+     */
+    const val KEY_PREEDIT_APOSTROPHE_SEPARATOR = "preedit_apostrophe_separator"
+    fun preeditApostropheSeparator(context: Context) =
+        getPrefs(context).getBoolean(KEY_PREEDIT_APOSTROPHE_SEPARATOR, false)
+    fun setPreeditApostropheSeparator(context: Context, enabled: Boolean) =
+        getPrefs(context).edit().putBoolean(KEY_PREEDIT_APOSTROPHE_SEPARATOR, enabled).apply()
 
     fun showPreeditPreview(context: Context) = getPrefs(context).getBoolean(KEY_SHOW_PREEDIT_PREVIEW, true)
     fun setShowPreeditPreview(context: Context, show: Boolean) =
@@ -976,7 +1009,9 @@ object SettingsPreferences {
             .putBoolean(KEY_CURRENT_SCHEMA_DUAL, true)
             .apply()
         try {
-            if (com.kingzcheung.xime.rime.RimeEngine.isInitialized()) {
+            // 手写不是引擎里的方案：写进 user.yaml（现在当场落盘），进程被收掉后引擎会改开列表里的第一个方案。
+            if (com.kingzcheung.xime.rime.RimeEngine.isInitialized() &&
+                !com.kingzcheung.xime.ui.keyboard.isHandwritingSchema(schemaId)) {
                 com.kingzcheung.xime.rime.RimeEngine.getInstance()
                     .setUserConfigString("var/previously_selected_schema", schemaId)
             }
@@ -1269,6 +1304,14 @@ object SettingsPreferences {
 
     fun setDirectWordCompletionEnabled(context: Context, enabled: Boolean) {
         getPrefs(context).edit().putBoolean(KEY_DIRECT_COMPLETION, enabled).apply()
+    }
+
+    /** 候选显示全部表情（默认开）：包含非常用及更多新表情（emoji.txt）；关闭时仅显示常用表情（cyime_emoji.txt）。 */
+    fun isCandidateAllEmojiEnabled(context: Context): Boolean =
+        getPrefs(context).getBoolean(KEY_CANDIDATE_ALL_EMOJI, true)
+
+    fun setCandidateAllEmojiEnabled(context: Context, enabled: Boolean) {
+        getPrefs(context).edit().putBoolean(KEY_CANDIDATE_ALL_EMOJI, enabled).apply()
     }
     
     

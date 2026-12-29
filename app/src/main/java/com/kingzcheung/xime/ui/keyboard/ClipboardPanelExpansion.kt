@@ -1,6 +1,7 @@
 package com.kingzcheung.xime.ui.keyboard
 
 import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.runtime.*
@@ -11,12 +12,12 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.input.pointer.pointerInput
 import kotlin.math.abs
+import kotlin.math.roundToInt
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionOnScreen
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -38,6 +39,7 @@ internal class ClipboardPanelExpansion(
     private val onExpandedChange: (Boolean) -> Unit,
 ) {
     val collapsedHeight: Int get() = bounds.collapsed
+    val expandedHeight: Int get() = bounds.expanded
     val canExpand: Boolean get() = bounds.expanded > bounds.collapsed
     var height by mutableFloatStateOf(bounds.collapsed.toFloat())
         private set
@@ -78,7 +80,7 @@ internal class ClipboardPanelExpansion(
             return
         }
         if (!free) {
-            setExpanded(bounds.shouldExpand(height, finishedDrag.startHeight, expandedTarget, velocityY))
+            setExpanded(bounds.shouldExpand(height, finishedDrag.startHeight, expandedTarget, velocityY), -velocityY)
             return
         }
         val rest = bounds.settle(height, finishedDrag.startHeight, expandedTarget, velocityY)
@@ -89,29 +91,40 @@ internal class ClipboardPanelExpansion(
                 onPullChange?.invoke(pull)
             }
         }
-        setExpanded(rest != null)
+        setExpanded(rest != null, -velocityY)
     }
 
-    fun setExpanded(expanded: Boolean) {
-        animateTo(expanded)
+    fun setExpanded(expanded: Boolean, initialVelocity: Float = 0f) {
+        animateTo(expanded, initialVelocity)
         onExpandedChange(expanded)
     }
 
-    fun animateTo(expanded: Boolean) {
+    fun animateTo(expanded: Boolean, initialVelocity: Float = 0f) {
         if (drag != null || (expandedTarget == expanded && animation?.isActive == true)) return
         expandedTarget = expanded
         val generation = ++motionGeneration
         animation?.cancel()
         contentHeight = if (expanded) bounds.pulled(pull) else bounds.collapsed
         val target = contentHeight.toFloat()
-        if (height == target) {
+        val velocity = initialVelocity.takeIf { it.isFinite() }?.coerceIn(-4000f, 4000f) ?: 0f
+        if (abs(height - target) <= 0.5f && abs(velocity) < 50f) {
+            height = target
             isInMotion = false
             return
         }
         isInMotion = true
+        // 带手势速度松手时接续物理弹簧（无回弹临界阻尼），避免急刹顿挫；点按切换沿用统一面板曲线。
+        val spec = if (abs(velocity) >= 1f) {
+            spring(dampingRatio = 1f, stiffness = 900f, visibilityThreshold = 0.5f)
+        } else {
+            keyboardPanelMotion(expanded)
+        }
         animation = scope.launch {
             try {
-                animate(height, target, animationSpec = keyboardPanelMotion(expanded)) { value, _ -> height = bounds.clamp(value) }
+                animate(height, target, initialVelocity = velocity, animationSpec = spec) { value, _ ->
+                    height = bounds.clamp(value)
+                }
+                height = target
             } finally {
                 // An interrupted animation must not unfreeze a new drag or settling animation.
                 if (generation == motionGeneration && drag == null) isInMotion = false
@@ -155,17 +168,17 @@ internal fun rememberClipboardPanelExpansion(
     return panel
 }
 
-/** Header dragging uses screen coordinates even while the IME window changes height. */
+/** Header dragging uses root coordinates inside the stable IME container to avoid per-frame JNI & window-move jitter. */
 internal fun Modifier.clipboardPanelExpandGesture(): Modifier = composed {
     val panel = LocalClipboardPanelExpansion.current
     if (panel == null) this else {
         val coordinates = remember { arrayOfNulls<LayoutCoordinates>(1) }
         onGloballyPositioned { coordinates[0] = it }.pointerInput(panel) {
-            fun screenY(localY: Float): Float? = coordinates[0]
-                ?.takeIf { it.isAttached }?.positionOnScreen()?.y?.let { (it + localY) / density }
+            fun rootY(localY: Float): Float? = coordinates[0]
+                ?.takeIf { it.isAttached }?.localToRoot(Offset(0f, localY))?.y?.div(density)
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false)
-                val startY = screenY(down.position.y) ?: return@awaitEachGesture
+                val startY = rootY(down.position.y) ?: return@awaitEachGesture
                 // Keep the samples before touch slop too: a short flick may have only
                 // one move left after activation, which is insufficient for velocity fitting.
                 val velocity = VelocityTracker().apply { addPosition(down.uptimeMillis, Offset(0f, startY)) }
@@ -175,7 +188,12 @@ internal fun Modifier.clipboardPanelExpandGesture(): Modifier = composed {
                     while (true) {
                         val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
                         if (change.isConsumed) break
-                        val y = screenY(change.position.y) ?: break
+                        change.historical.forEach { sample ->
+                            rootY(sample.position.y)?.let { hy ->
+                                velocity.addPosition(sample.uptimeMillis, Offset(0f, hy))
+                            }
+                        }
+                        val y = rootY(change.position.y) ?: break
                         velocity.addPosition(change.uptimeMillis, Offset(0f, y))
                         if (!dragging && change.pressed && abs(y - startY) > viewConfiguration.touchSlop / density) {
                             panel.beginDrag(startY)
@@ -212,12 +230,12 @@ internal fun Modifier.clipboardPanelCollapseGesture(enabled: Boolean, atTop: () 
     if (panel == null) this else {
         val coordinates = remember { arrayOfNulls<LayoutCoordinates>(1) }
         onGloballyPositioned { coordinates[0] = it }.pointerInput(panel) {
-            fun screenPoint(local: Offset): Offset? = coordinates[0]?.takeIf { it.isAttached }
-                ?.positionOnScreen()?.let { (it + local) / density }
+            fun rootPoint(local: Offset): Offset? = coordinates[0]?.takeIf { it.isAttached }
+                ?.localToRoot(local)?.div(density)
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                 if (!currentEnabled || !currentAtTop() || panel.height <= panel.collapsedHeight) return@awaitEachGesture
-                val start = screenPoint(down.position) ?: return@awaitEachGesture
+                val start = rootPoint(down.position) ?: return@awaitEachGesture
                 val velocity = VelocityTracker().apply { addPosition(down.uptimeMillis, start) }
                 var dragging = false
                 var finished = false
@@ -227,7 +245,12 @@ internal fun Modifier.clipboardPanelCollapseGesture(enabled: Boolean, atTop: () 
                         if (event.changes.any { it.id != down.id && it.pressed }) break
                         val change = event.changes.firstOrNull { it.id == down.id } ?: break
                         if (change.isConsumed || !currentEnabled) break
-                        val point = screenPoint(change.position) ?: break
+                        change.historical.forEach { sample ->
+                            rootPoint(sample.position)?.let { hp ->
+                                velocity.addPosition(sample.uptimeMillis, hp)
+                            }
+                        }
+                        val point = rootPoint(change.position) ?: break
                         velocity.addPosition(change.uptimeMillis, point)
                         if (!dragging) {
                             // A shown long-press menu belongs to the card even if the finger later moves.
@@ -269,7 +292,8 @@ internal fun Modifier.clipboardUnderlaySize(panel: ClipboardPanelExpansion?, tot
         layout { measurable, constraints ->
             if (normalSlot[0] != constraints.maxWidth) {
                 normalSlot[0] = constraints.maxWidth
-                val chrome = with(density) { totalHeightDp.dp.roundToPx() } - constraints.maxHeight
+                val liveTotalPx = (panel.height * density.density).roundToInt()
+                val chrome = (liveTotalPx - constraints.maxHeight).coerceAtLeast(0)
                 normalSlot[1] = (with(density) { panel.collapsedHeight.dp.roundToPx() } - chrome).coerceAtLeast(0)
             }
             val height = normalSlot[1].coerceAtMost(constraints.maxHeight)

@@ -64,7 +64,7 @@ object SetupGuide {
             else model.id to ModelManager.getModelSizeOnDisk(context, model.id).takeIf { it > 0 }.let { it ?: catalogBytes(model) }
         }.toMap()
         val inPackage = models.filter { model ->
-            model.resolvedVersion()?.let { BundledModelInstaller.packagedSource(context, model, it) } != null
+            BundledModelInstaller.packagedVersion(context, model) != null
         }.map { it.id }.toSet()
         val connectivity = runCatching { context.getSystemService(ConnectivityManager::class.java) }.getOrNull()
         val network = runCatching { connectivity?.activeNetwork?.let { connectivity.getNetworkCapabilities(it) } }.getOrNull()

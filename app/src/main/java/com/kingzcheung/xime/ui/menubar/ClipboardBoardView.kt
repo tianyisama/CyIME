@@ -174,14 +174,23 @@ internal fun ConnectedClipboardBoard(
         onDispose { manager.resetHistoryWindow() }
     }
     var searchResults by remember { mutableStateOf<List<ClipboardItem>?>(null) }
+    // 库读不出来时当作没搜到；抛出去键盘会退出。
+    suspend fun found(search: suspend () -> List<ClipboardItem>): List<ClipboardItem> = try {
+        search()
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        com.kingzcheung.xime.util.FileLogger.e("Clipboard", "Search failed", e)
+        emptyList()
+    }
     LaunchedEffect(boardQuery, liveQuery, textItems) {
         if (liveQuery != null) {
             if (!liveQuery.isBlank) kotlinx.coroutines.delay(120) // Typing a word does not query per key.
-            searchResults = if (liveQuery.isBlank) null else manager.search(liveQuery)
+            searchResults = if (liveQuery.isBlank) null else found { manager.search(liveQuery) }
             return@LaunchedEffect
         }
         if (boardQuery.isNotBlank()) kotlinx.coroutines.delay(120) // Typing a word does not query per key.
-        searchResults = if (boardQuery.isBlank()) null else manager.search(boardQuery)
+        searchResults = if (boardQuery.isBlank()) null else found { manager.search(boardQuery) }
     }
     DisposableEffect(manager) { onDispose { if (!keepQueryOnDispose) manager.boardQuery.value = "" } }
     val shownText = searchResults ?: textItems
@@ -625,9 +634,16 @@ internal fun ClipboardBoardView(
     BoxWithConstraints(modifier.fillMaxSize().keyboardPanelBackground(colors.surface).testTag("clipboard-board")
         .onGloballyPositioned { boardCoordinates[0] = it }) {
         val menuDensity = LocalDensity.current
-        LaunchedEffect(constraints.maxWidth, constraints.maxHeight, menuDensity.density, menuDensity.fontScale) {
-            // The source rectangles are opening-time snapshots. Resizing must not reuse stale anchors.
-            menu = false; itemMenu = null; groupMenu = null; deleting = null
+        // 仅在菜单确实打开且几何发生变化时关闭，避免剪贴板高刷拖动期间每像素取消并重建协程。
+        val lastMenuBounds = remember { arrayOfNulls<List<Number>>(1) }
+        val currentMenuBounds = listOf(constraints.maxWidth, constraints.maxHeight, menuDensity.density, menuDensity.fontScale)
+        if (lastMenuBounds[0] != currentMenuBounds) {
+            lastMenuBounds[0] = currentMenuBounds
+            if (menu || itemMenu != null || groupMenu != null || deleting != null) {
+                SideEffect {
+                    menu = false; itemMenu = null; groupMenu = null; deleting = null
+                }
+            }
         }
         val list = remember(cards, listLayout) { clipboardListLayout(listLayout, cards) }
         val columns = if (list) 1 else clipboardColumnCount(maxWidth.value)
@@ -1208,6 +1224,9 @@ internal fun ClipboardBoardView(
                 highlightCorner = deleteAnchor.corner,
                 message = listOfNotNull(
                     "固定的和分组里的保留，删除后无法恢复。".takeIf { category != null },
+                    // #1230：分组只是给记录贴的标签，删除删的是记录本身；只想拿出分组的人别误删。
+                    "「全部」里也会删掉；只移出请点「分组」。"
+                        .takeIf { !clearingAll && category == null && records.any { it.key in groups.members } },
                     "只移除剪贴板记录，保留原始图片。".takeIf { imageCount > 0 },
                 ).joinToString("").ifEmpty { null },
                 tag = "clipboard-delete-menu", surfaceTag = "clipboard-board-action-card")

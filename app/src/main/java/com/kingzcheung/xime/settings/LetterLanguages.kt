@@ -22,6 +22,7 @@ enum class LetterLanguage(
     FRENCH(InputLanguage.FRENCH, "french", "FR", "qwerty_french",
         "àâæçéèêëîïôœùûüÿÀÂÆÇÉÈÊËÎÏÔŒÙÛÜŸ", "words-fr"),
     ITALIAN(InputLanguage.ITALIAN, "italian", "IT", "qwerty_italian", "àèéìíòóùúÀÈÉÌÍÒÓÙÚ", "words-it"),
+    PORTUGUESE(InputLanguage.PORTUGUESE, "portuguese", "PT", "qwerty_portuguese", "áàâãéêíóôõúüçÁÀÂÃÉÊÍÓÔÕÚÜÇ", "words-pt"),
     RUSSIAN(InputLanguage.RUSSIAN, "russian", "RU", "jcuken_russian",
         "абвгдеёжзийклмнопрстуфхцчшщъыьэюяАБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ", "words-ru"),
     KOREAN(InputLanguage.KOREAN, "korean", "한", "dubeolsik_korean",

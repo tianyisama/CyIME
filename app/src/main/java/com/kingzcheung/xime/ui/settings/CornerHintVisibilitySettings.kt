@@ -8,6 +8,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.kingzcheung.xime.settings.SettingsPreferences
+import com.kingzcheung.xime.ui.keyboard.anyKeySlide
 import com.kingzcheung.xime.ui.keyboard.rememberSwipeHintsEnabled
 
 /**
@@ -19,7 +20,7 @@ import com.kingzcheung.xime.ui.keyboard.rememberSwipeHintsEnabled
 internal fun CornerHintVisibilitySettings(modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val hints = rememberSwipeHintsEnabled()
-    val symbolsOn = com.kingzcheung.xime.ui.keyboard.rememberKeyboardInputPreferences().keySlides.any(com.kingzcheung.xime.ui.keyboard.KeySlide.CORNER)
+    val symbolsOn = com.kingzcheung.xime.ui.keyboard.rememberKeyboardInputPreferences().anyKeySlide(com.kingzcheung.xime.ui.keyboard.KeySlide.CORNER)
     // 12-07：「上方角标提示」「下方角标提示」两个开关合成一行四选一，一眼看到键上会画哪几个角标；存的仍是两个值。
     val choice = CornerHintChoice.of(hints.up, hints.down)
     Column(modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {

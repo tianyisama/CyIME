@@ -215,3 +215,5 @@ CyIME's interaction, look and key layouts drew on these products and schemes:
 ## License
 
 [GPLv3](LICENSE). Since 2026-09-21 CyIME has been developed independently on the basis of [Xime](https://github.com/ximeiorg/Xime) (GPL-3.0); the original copyright notices in the source files are kept. Third-party components, data and models are distributed under their own licenses, listed in the credits above and in `app/src/main/assets/NOTICE.txt`. Note that the base prediction model (CC BY-NC-SA 4.0) and the formula handwriting model (trained on MathWriting, CC BY-NC-SA 4.0) may not be used commercially.
+
+The author does not consent to Anthropic or Claude reading, crawling or training on this repository; see the [AI Use Notice](AI-NOTICE.md). This does not change GPLv3.

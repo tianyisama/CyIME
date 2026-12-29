@@ -14,6 +14,7 @@ internal data class StagedSubscribedDictionary(
     val dictionary: File,
     val english: File?,
     val stroke: File?,
+    val mixed: File? = null,
 )
 
 /** Subscription identity is stable; installed versions remain ordinary immutable local_* dictionaries. */
@@ -104,6 +105,7 @@ internal class DictionarySubscriptionStore(val cells: CellDictionaryStore) {
                         installFile(version.dictionary, cells.dictionaryFile(version.entry.id), created)
                         version.english?.let { installFile(it, File(cells.directory, "cell_${version.entry.id}.en.txt"), created) }
                         version.stroke?.let { installFile(it, cells.strokeWordsFile(version.entry.id), created) }
+                        version.mixed?.let { installFile(it, cells.mixedWordsFile(version.entry.id), created) }
                         val bound = previous?.dictionaryId.orEmpty()
                         if (previous != null && previous.pendingDictionaryId != version.entry.id)
                             retired += previous.pendingDictionaryId

@@ -44,14 +44,26 @@ internal fun ClipboardHistoryLimitsSetting() {
     val scope = rememberCoroutineScope()
     var limits by remember { mutableStateOf<ClipboardHistoryLimits?>(null) }
     var pending by remember { mutableStateOf<Pair<ClipboardHistoryLimits, Int>?>(null) }
-    LaunchedEffect(manager) { limits = manager.historyLimits() }
+    // 库读不出来时先显示默认的，不让设置页（和键盘同一个进程）退出。
+    LaunchedEffect(manager) {
+        try { limits = manager.historyLimits() }
+        catch (e: kotlinx.coroutines.CancellationException) { throw e }
+        catch (e: Exception) { com.kingzcheung.xime.util.FileLogger.e("Clipboard", "Could not read the limits", e) }
+    }
     fun save(next: ClipboardHistoryLimits) {
         limits = next
         manager.setHistoryLimits(next)
     }
     fun choose(next: ClipboardHistoryLimits) {
         scope.launch {
-            val removed = manager.removedBy(next)
+            val removed = try { manager.removedBy(next) }
+                catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                catch (e: Exception) {
+                    // 数不出要删几条就不改：不能没说一声就删。
+                    com.kingzcheung.xime.util.FileLogger.e("Clipboard", "Could not count the records", e)
+                    com.kingzcheung.xime.ui.i18n.UiToast.makeText(context, "没有保存成功，请重试", android.widget.Toast.LENGTH_LONG).show()
+                    return@launch
+                }
             if (removed > 0) pending = next to removed else save(next)
         }
     }

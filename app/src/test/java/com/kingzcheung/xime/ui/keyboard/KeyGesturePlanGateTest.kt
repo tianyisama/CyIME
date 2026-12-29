@@ -256,6 +256,33 @@ class KeyGesturePlanGateTest {
 
     @Test fun eighteenKeysPagesMatchTheKeyboard() { checkLetters(SlideKeyboard.MERGED, "we", "pinyin_18jian") }
 
+    /**
+     * 单独设置过的布局（他 12-18）：14 键跟着合并键选字母，17 键关掉滑动，18 键移光标、角标仅长按。真键盘上依次切过去，
+     * 每个布局挂的手势都是自己那份，和设置页选到它时算的一样。
+     */
+    @Test fun separatelySetLayoutsMatchTheirOwnPages() {
+        val merged = SlideKeyboard.MERGED
+        val stored = KeyboardInputPreferences().withCornerMode(merged, CornerMode.SWIPE_BUBBLE)
+            .withOwnGestures(merged, "zh/qwerty_17").editGestures(merged, "zh/qwerty_17") { withKeySlide(merged, KeySlide.OFF) }
+            .withOwnGestures(merged, "zh/qwerty_18").editGestures(merged, "zh/qwerty_18") {
+                toggleKeySlide(merged, KeySlide.CURSOR, true).withCornerMode(merged, CornerMode.LONG_ONLY) }
+        showLetters()
+        val seen = listOf("pinyin_14jian" to "qw", "pinyin_17jian" to "we", "pinyin_18jian" to "we", "pinyin_14jian" to "qw").map { (id, key) ->
+            val profile = InputProfiles.current(id)
+            probed.clear()
+            KeysConfigHelper.setActiveKeyboardSchema(id)
+            rule.runOnIdle { schema = id; ascii = false; prefs = stored.forSlideKeyboard(SlideKeyboard.of(profile, false, true), profile) }
+            rule.waitForIdle()
+            val real = observe(probed.entries.first { it.key.equals(key, ignoreCase = true) }.value)
+            val plan = stored.viewedAs(merged, profile.gestureLayoutKey).limitedTo(merged, merged.featuresOn(profile, false))
+                .planKeyGestures(merged, keyGestureSample(merged, id))
+            assertEquals(id, listOf(plan.up, plan.down, plan.longPress, plan.left, plan.right).map { it?.normal() }, real.map { it?.normal() })
+            real
+        }
+        assertEquals("切走再切回来一样", seen[0], seen[3])
+        assertEquals(3, seen.toSet().size)
+    }
+
     /** 自建十八键：左右滑照样选字母。 */
     @Test fun customEighteenKeysPagesMatchTheKeyboard() =
         checkCustom("we", "w", "r", "y", "o", "a", "d", "j", "c")

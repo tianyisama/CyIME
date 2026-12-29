@@ -48,11 +48,14 @@ local function filter(translation, env)
     done[reading] = true
     for _, cand in ipairs(stash.by_reading[reading] or {}) do yield(cand) end
   end
+  -- 九键、14 键（t9/pieces_by_rest，2026-12-25）：只占开头几个键的词不再长的在前，短的一来不等于长的都出完了，所以那几个键的
+  -- 生僻字只等自己的规范字，等不到的排最后；占满整段的照旧先出。
+  local mixed = env.engine.schema.config:get_bool("t9/pieces_by_rest")
   -- 生僻字占的键比这个候选多（整段的字，后面来的是只占开头几个键的字和词）：还没接上的先出，和原来一样长的在前。
   local function flush_longer(_end)
     for _, reading in ipairs(stash.order) do
       local list = stash.by_reading[reading]
-      if not done[reading] and list[1] and list[1]._end > _end then flush(reading) end
+      if not done[reading] and list[1] and list[1]._end > _end and (not mixed or list[1]._end >= seg._end) then flush(reading) end
     end
   end
   for cand in translation:iter() do

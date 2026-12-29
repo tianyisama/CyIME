@@ -95,7 +95,7 @@ object VoiceTextCorrectionApi {
             "- Output only the corrected transcript."
 
     internal val sharedClient: OkHttpClient by lazy {
-        OkHttpClient.Builder()
+        OkHttpClient.Builder().addInterceptor(com.kingzcheung.xime.util.networkPermissionGuard)
             .connectTimeout(CONNECT_TIMEOUT_MS, TimeUnit.MILLISECONDS)
             .readTimeout(DEFAULT_TIMEOUT_MS.toLong(), TimeUnit.MILLISECONDS)
             .callTimeout(DEFAULT_TIMEOUT_MS.toLong(), TimeUnit.MILLISECONDS)
@@ -211,6 +211,7 @@ object VoiceTextCorrectionApi {
             InputLanguage.GERMAN -> "German"
             InputLanguage.FRENCH -> "French"
             InputLanguage.ITALIAN -> "Italian"
+            InputLanguage.PORTUGUESE -> "Portuguese (Brazil)"
             InputLanguage.RUSSIAN -> "Russian"
             InputLanguage.VIETNAMESE -> "Vietnamese"
             InputLanguage.MALAY -> "Malay"

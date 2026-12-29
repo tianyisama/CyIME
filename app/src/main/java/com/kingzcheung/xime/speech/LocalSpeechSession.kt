@@ -189,8 +189,12 @@ internal class LocalSpeechSession(
     private var sessionSamples = 0
     private var sessionOverflow = false
     private val sessionPauses = mutableListOf<Int>()
+    /** 说话中 ≥256 ms 的短停顿（中点、毫秒）：长段没有真停顿时整段重识别在这里切块（[wholeSessionChunks]）。 */
+    private val sessionSoftPauses = mutableListOf<Pair<Int, Int>>()
     /** 整句定稿：每段流式预览结束时的位置（样本数）和原文，整段重识别时按块拼出该块的首遍（[EvidenceFusion]）。 */
     private val previewEnds = mutableListOf<Pair<Int, String>>()
+    /** 整句定稿在 STOP 处省掉的单段二遍音频：一旦整段重识别因超预算跳过，收尾补跑这一段，避免最后一句裸留流式初稿。 */
+    @Volatile private var skippedStopRegion: Triple<Long, FloatArray, String>? = null
     /** VAD 至少打开过一段。一段都没有时多半没说话：SenseVoice 在近乎静音上会编出「我。」。 */
     @Volatile private var heardSpeech = false
     /** VAD 没开段时的后备：整次输入够响才整段重识别（[SpeechLift]，平板上的短句 VAD 会漏）。 */
@@ -220,7 +224,8 @@ internal class LocalSpeechSession(
         },
         onEnd = { id, samples, boundary -> endRegion(id, samples, boundary) },
         minimumPauseMs = engine.minimumPauseMs, useEnergyPause = engine.useEnergyPause,
-        resetDetectorOnPause = engine.resetDetectorOnPause) }
+        resetDetectorOnPause = engine.resetDetectorOnPause,
+        onQuietRun = if (wholeSentenceActive) { at, ms -> sessionSoftPauses.add(at to ms) } else null) }
 
     /** Called after a capture chunk, including all VAD pre-roll; no timer or minimum audio window. */
     private fun previewLatestAudio() {
@@ -287,7 +292,10 @@ internal class LocalSpeechSession(
         // 整句定稿: the end-of-input re-read covers the last sentence, so the stop region is not decoded twice
         // (saves up to one 30 s decode of waiting). If the re-read is cancelled or over budget, its preview stays.
         // Without a streaming preview there is nothing to keep, so the stop region is still decoded.
-        if (wholeSentenceActive && engine.isStreaming && boundary == SpeechBoundary.STOP && !sessionOverflow) return
+        if (wholeSentenceActive && engine.isStreaming && boundary == SpeechBoundary.STOP && !sessionOverflow) {
+            skippedStopRegion = Triple(id, samples, preview)
+            return
+        }
         if (engine.hasRefinement || !engine.isStreaming) {
             synchronized(outputLock) { pending.add(id) }
             val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(decodeTimeoutMs)
@@ -346,7 +354,11 @@ internal class LocalSpeechSession(
         }
     }
 
-    override fun finish(): String = finish(decodeTimeoutMs + 2000 + if (wholeSentenceActive) wholeSessionBudgetMs else 0)
+    private fun effectiveWholeBudgetMs(): Long =
+        if (wholeSessionBudgetMs < WHOLE_SESSION_BUDGET_MS) wholeSessionBudgetMs
+        else maxOf(wholeSessionBudgetMs, (sessionSamples / 16000L) * 450L).coerceAtMost(60_000L)
+
+    override fun finish(): String = finish(decodeTimeoutMs + 2000 + if (wholeSentenceActive) effectiveWholeBudgetMs() else 0)
 
     /**
      * 整句定稿的最后一步：整次输入的原始音频按停顿切成 ≤28 s 的块交给 SenseVoice。只在按停顿定稿都已
@@ -365,11 +377,11 @@ internal class LocalSpeechSession(
         val pcm = FloatArray(sessionSamples)
         var offset = 0
         sessionAudio.forEach { it.copyInto(pcm, offset); offset += it.size }
-        val budgetEnd = minOf(deadline, System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(wholeSessionBudgetMs))
+        val budgetEnd = minOf(deadline, System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(effectiveWholeBudgetMs()))
         val whole = SpeechTranscript(keepMarks = true)
         var id = 0L
         val canFuse = engine.isStreaming && engine.lockedChinese
-        for ((start, end) in wholeSessionChunks(sessionSamples, sessionPauses)) {
+        for ((start, end) in wholeSessionChunks(sessionSamples, sessionPauses, softPauses = sessionSoftPauses)) {
             if (abandoned.get() || failed.get() || System.nanoTime() > budgetEnd)
                 return skip(if (System.nanoTime() > budgetEnd) "over-budget(${sessionSamples / 16000}s audio)" else "cancelled")
             val chunk = pcm.copyOfRange(start, end)
@@ -423,6 +435,25 @@ internal class LocalSpeechSession(
             if (wholeSentenceActive && drained && refined && !failed.get() && !abandoned.get()) wholeSessionText(deadline)
             else { if (wholeSentenceActive) wholeOutcome = "skipped(drained=$drained refined=$refined failed=${failed.get()})"; null }
         } catch (e: Exception) { wholeOutcome = "error ${e.javaClass.simpleName}"; null } finally { wholeSettled.countDown() }
+        var stopFallbackApplied = false
+        if (whole == null && drained && refined && !failed.get() && !abandoned.get()) {
+            val stopPart = skippedStopRegion
+            if (stopPart != null && engine.hasRefinement && remaining() > TimeUnit.MILLISECONDS.toNanos(400)) {
+                runCatching {
+                    val (stopId, stopSamples, stopPreview) = stopPart
+                    val fused = if (engine.isStreaming && engine.lockedChinese && stopPreview.isNotBlank())
+                        engine.refineAgainst(stopSamples, stopPreview, wholeSentenceActive) else null
+                    val refinedStop = fused ?: if (wholeSentenceActive) engine.refinePunctuated(stopSamples) else engine.refine(stopSamples)
+                    val second = keepChinese(stopPreview, refinedStop, engine.lockedChinese)
+                    val text = if (engine.isStreaming && secondPassLostText(stopPreview, second)) stopPreview else second
+                    synchronized(outputLock) {
+                        transcript.update(stopId, text, SpeechBoundary.STOP)
+                        unconfirmed.remove(stopId)
+                        stopFallbackApplied = true
+                    }
+                }
+            }
+        }
         // 只记走了哪条路和耗时，不记文字。整句没用上时，最后一句留的是边说边出的预览（离线定稿没跑），平板慢时会这样。
         android.util.Log.i("CyIME-AsrTiming", "finish whole=$wholeSentenceActive outcome=$wholeOutcome " +
             "audio=${sessionSamples / 16000}s streaming=${engine.isStreaming} refine=${engine.hasRefinement}")
@@ -435,7 +466,7 @@ internal class LocalSpeechSession(
             abandoned.set(true)
             if (whole != null && whole != previous) onText(whole)
             val result = whole ?: transcript.text()
-            if (whole == null && (heldApplied || pacer != null) && result != previous) onText(result)
+            if (whole == null && (heldApplied || stopFallbackApplied || pacer != null) && result != previous) onText(result)
             return result
         }
     }

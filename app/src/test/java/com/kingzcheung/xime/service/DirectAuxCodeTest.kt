@@ -116,6 +116,14 @@ class DirectAuxCodeTest {
         assertTrue(AuxCodeController.directEnabled(prefs))
     }
 
+    /** 筛第一个字时：在候选里挑的键不收起引导；回车、标点等别的键照旧收起。 */
+    @Test fun pickingACandidateKeepsTheFirstCharacterGuideOpen() {
+        for (key in listOf("space", "1", "9")) assertTrue(key, AuxCodeController.picksCandidate(key, null))
+        assertTrue(AuxCodeController.picksCandidate("", android.view.KeyEvent.KEYCODE_PAGE_DOWN))
+        for (key in listOf("enter", ",", "。", "A")) assertFalse(key, AuxCodeController.picksCandidate(key, null))
+        assertFalse(AuxCodeController.picksCandidate("enter", android.view.KeyEvent.KEYCODE_ENTER))
+    }
+
     @Test fun strokeDirectTableSuppliesDepAndDepsForDeWhenNoSeparateShapeTableIsChosen() {
         assertEquals("de", DoublePinyinScheme.SHOUDAO.code("de"))
         val strokeFile = File("build/generated/stroke-assets/rime_chinese/stroke.dict.yaml")

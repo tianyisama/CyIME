@@ -36,7 +36,7 @@ object BundledModelInstaller {
     /** 安装包里带着的 [model]（内置模型或九键词组模型）的 [version]：返回不联网装回的动作；不带返回 null。 */
     internal fun packagedSource(context: Context, model: ModelInfo, version: ModelVersion,
         replaceUnknown: Boolean = false): (suspend () -> Unit)? {
-        if (model.category == ModelCategory.CANDIDATE) {
+        if (usesRimeModelAssets(model)) {
             val manifest = runCatching { context.assets.open("rime-bundled-manifest.tsv").bufferedReader().use { it.readText() } }
                 .getOrNull() ?: return null
             val rows = manifest.lineSequence().map { it.split('\t') }.filter { it.size == 4 }.toList()
@@ -55,6 +55,13 @@ object BundledModelInstaller {
         val entry = entry(context, model.id)?.takeIf { it.getString("version") == version.version } ?: return null
         return { restore(context, entry) }
     }
+
+    /**
+     * 安装包里带着 [model] 的哪一版；不带返回 null。包里带的不一定是目录里的默认版（整句模型 2026-12-22 起默认 r6pro，
+     * 打包时可以选 r5pro）：没指定版本时先用包里的，不为换另一种重排去联网下两百 MB。
+     */
+    internal fun packagedVersion(context: Context, model: ModelInfo): ModelVersion? =
+        model.downloadableVersions.firstOrNull { packagedSource(context, model, it) != null }
 
     /** 从安装包装回一个内置模型，并且之后照常随升级更新。 */
     private suspend fun restore(context: Context, entry: JSONObject) = lock.withLock {

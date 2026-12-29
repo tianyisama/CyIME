@@ -170,7 +170,8 @@ class TrainingSampleStore(private val context: Context, private val name: String
 
     private fun writeMisses(list: List<TrainingMiss>) {
         val tmp = File(dir, "misses.jsonl.tmp")
-        tmp.bufferedWriter(Charsets.UTF_8).use { w ->
+        // 存储写满时写到一半会抛出来：半截的临时文件删掉，不再占地方，原文件不动。
+        try { tmp.bufferedWriter(Charsets.UTF_8).use { w ->
             for (m in list) {
                 val o = JSONObject()
                     .put("id", m.prompt.id).put("type", m.prompt.type.key).put("label", m.prompt.label)
@@ -178,7 +179,7 @@ class TrainingSampleStore(private val context: Context, private val name: String
                     .put("misses", m.misses).put("streak", m.streak).put("last_wrong", m.lastWrong)
                 w.write(o.toString()); w.write("\n")
             }
-        }
+        } } catch (e: java.io.IOException) { tmp.delete(); throw e }
         if (!tmp.renameTo(missFile)) { tmp.copyTo(missFile, overwrite = true); tmp.delete() }
     }
 
@@ -235,13 +236,13 @@ class TrainingSampleStore(private val context: Context, private val name: String
         if (!samplesFile.exists()) return 0
         var removed = 0
         val tmp = File(dir, "samples.jsonl.tmp")
-        tmp.bufferedWriter(Charsets.UTF_8).use { out ->
+        try { tmp.bufferedWriter(Charsets.UTF_8).use { out ->
             samplesFile.forEachLine(Charsets.UTF_8) { line ->
                 if (line.isBlank()) return@forEachLine
                 val id = runCatching { JSONObject(line).optString("prompt_id") }.getOrNull()
                 if (id == promptId) removed++ else { out.write(line); out.write("\n") }
             }
-        }
+        } } catch (e: java.io.IOException) { tmp.delete(); throw e }
         if (removed == 0) { tmp.delete(); return 0 }
         if (!tmp.renameTo(samplesFile)) { tmp.copyTo(samplesFile, overwrite = true); tmp.delete() }
         return removed

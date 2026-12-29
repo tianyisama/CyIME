@@ -124,9 +124,15 @@ internal fun compositionIsAllCapitals(input: String?): Boolean = !input.isNullOr
  * 屏幕键盘数字行：雾凇 26 键和同样能输入英文的 26 键双拼，纯大写接数字原样上屏（N1）。
  * 14 键、双拼 14 键、自建合并键的编码本来就是大写代表字母（打 di 送进引擎的是 DU），那里打拼音再点 2 照旧得到「第2」。
  */
-internal fun screenDigitKeepsCapitals(profile: InputProfile, input: String?): Boolean =
-    compositionIsAllCapitals(input) && ((profile.engineProfile as? EngineProfile.Rime)?.schemaId == "rime_ice" ||
-        DoublePinyinSchemes.acceptsEnglishCapitals(profile))
+internal fun screenDigitKeepsCapitals(profile: InputProfile, input: String?): Boolean {
+    if (!compositionIsAllCapitals(input)) return false
+    val schemaId = (profile.engineProfile as? EngineProfile.Rime)?.schemaId
+    return schemaId == "rime_ice" ||
+        (schemaId != null &&
+            com.kingzcheung.xime.settings.LayoutTraits.of(profile.layout).oneKeyPerLetter &&
+            com.kingzcheung.xime.settings.CustomKeyboardLayouts.isCustom(schemaId)) ||
+        DoublePinyinSchemes.acceptsEnglishCapitals(profile)
+}
 
 internal fun isHardwareArrow(keyCode: Int): Boolean = keyCode == KeyEvent.KEYCODE_DPAD_LEFT ||
     keyCode == KeyEvent.KEYCODE_DPAD_RIGHT || keyCode == KeyEvent.KEYCODE_DPAD_UP || keyCode == KeyEvent.KEYCODE_DPAD_DOWN

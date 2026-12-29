@@ -123,6 +123,8 @@ fun FeedbackScreen(onBack: () -> Unit) {
 
     fun say(message: String) { scope.launch { snackbar.showSnackbar(UiTexts.text(context, message)) } }
 
+    fun notStarted() = say("没有开始记录，请检查存储空间")
+
     fun finishManual() {
         busy = true
         scope.launch {
@@ -193,9 +195,9 @@ fun FeedbackScreen(onBack: () -> Unit) {
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)) {
             item {
                 RecordCard(live = live, now = now, busy = busy,
-                    onStart = { Feedbacks.startManual(app) },
+                    onStart = { if (!Feedbacks.startManual(app)) notStarted() },
                     onFinish = { finishManual() },
-                    onAlways = { Feedbacks.startAlways(app) },
+                    onAlways = { if (!Feedbacks.startAlways(app)) notStarted() },
                     onSaveRecent = { saveRecent() },
                     onStopAlways = { Feedbacks.stopAlways(app) })
                 SettingsNote("日志仅记录键盘功能的使用情况、错误信息和所在应用。" +

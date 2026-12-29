@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -65,6 +66,27 @@ class ImportedLayoutAndAuxTest {
         choose()
         assertTrue(prefs.getBoolean(AuxCodeController.AUTO_KEY, false))
         assertEquals("flypy", prefs.getString(SpellingPatches.AUX_CODE_KEY, null))
+    }
+
+    /** 12-22 他：引导后筛最后一个字（默认）或第一个字（1.15.109 的筛法），二选一。 */
+    @Test fun guideFiltersTheLastOrTheFirstCharacter() {
+        val app = rule.activity.application
+        val prefs = SettingsPreferences.getPrefsPublic(app)
+        prefs.edit().putString(SpellingPatches.AUX_CODE_KEY, "flypy").remove(AuxCodeController.FROM_FIRST_KEY).commit()
+        KeysConfigHelper.loadConfig(app)
+        KeyboardThemes.initFromConfig(app)
+        AppFonts.initialize(app)
+        rule.setContent { XimeTheme(darkTheme = false) { AuxCodeSettingsContent {} } }
+        rule.onNodeWithText("筛选方式").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("逐字筛选 · 输入完整拼音后，从第一个未确定的字开始筛选", substring = true).performScrollTo().assertIsDisplayed()
+        shot("guide-first-character")
+        // 滚到底边的那一格会被浮着的「显示键盘」盖住，所以不按位置点。
+        rule.onNodeWithTag("aux-code-from-first:false").assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
+        rule.onNodeWithText("末字筛选 · 对刚刚输入的字添加筛选条件", substring = true).performScrollTo().assertIsDisplayed()
+        assertFalse(prefs.getBoolean(AuxCodeController.FROM_FIRST_KEY, true))
+        shot("guide-last-character")
+        rule.onNodeWithTag("aux-code-from-first:true").assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
+        assertTrue(prefs.getBoolean(AuxCodeController.FROM_FIRST_KEY, false))
     }
 
     @Test @Config(qualifiers = "w1024dp-h640dp-mdpi")

@@ -75,4 +75,13 @@ class HandwritingCandidatePolicyTest {
         assertEquals(4, merged.count { it.char in rare.map { r -> r.first } })
         assertEquals(listOf("中", "申", "甲"), merged.take(3).map { it.char })
     }
+
+    @Test fun lowConfidenceNoisyMultiCharBlobCannotBeHijackedByMediumRareTemplate() {
+        val weights = mapOf("好" to 80000, "女" to 30000, "子" to 30000)
+        // 多字糊片/错切导致模型输出扁平低分（top=0.06），中低相似度生僻字模板（0.69）绝不顶掉首位
+        val noisy = han("好" to .06f, "女" to .05f, "子" to .04f)
+        val merged = HandwritingCandidatePolicy.mergeRare(noisy, listOf("𫚕" to .69f), weights, mass = 0.85f)
+        assertEquals("好", merged.first().char)
+        assertTrue("生僻字仍保留在备选位方便用户手动点选", merged.any { it.char == "𫚕" })
+    }
 }

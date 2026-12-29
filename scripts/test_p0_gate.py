@@ -19,9 +19,10 @@ EDIT = ('<node index="0" text="{text}" class="android.widget.EditText" package="
 
 
 class FakeRunner:
-    def __init__(self, root, typed='你好', shown=True, crash='', unit_ok=True, slow='', measured=None):
+    def __init__(self, root, typed='你好', shown=True, crash='', unit_ok=True, slow='', measured=None, qemu='1', raw_first=0):
         self.root, self.typed, self.shown, self.crash, self.unit_ok = root, typed, shown, crash, unit_ok
         self.slow, self.measured = slow, measured
+        self.qemu, self.raw_first = qemu, raw_first  # raw_first：词库还没编完，前几次只出字母
         self.calls = []
         self.dumps = 0
         self.default_ime = 'other.ime/.Service'
@@ -33,7 +34,7 @@ class FakeRunner:
         if args[0] == 'git':
             out = subprocess.run(args, cwd=self.root, capture_output=True, text=True, check=True).stdout
         elif args[0] == 'adb' and args[1] == 'devices':
-            out = 'List of devices attached\nTABLET\tdevice\n'
+            out = 'List of devices attached\nTABLET\tdevice\nemulator-5554\tdevice\n'
         elif args[0] == 'adb' and 'shell' in args:
             cmd = args[args.index('shell') + 1:]
             if cmd[:2] == ['settings', 'get']:
@@ -47,11 +48,14 @@ class FakeRunner:
                 out = 'other.ime/.Service\ncom.cyletix.cyime/com.kingzcheung.xime.service.XimeInputMethodService\n'
             elif cmd[0] == 'cat':
                 self.dumps += 1
-                out = '<hierarchy>' + EDIT.format(text=self.typed if self.dumps > 1 else '') + '</hierarchy>'
+                text = '' if self.dumps <= 1 else 'nihao ' if self.dumps <= 1 + self.raw_first else self.typed
+                out = '<hierarchy>' + EDIT.format(text=text) + '</hierarchy>'
             elif cmd[:2] == ['dumpsys', 'input_method']:
                 # 点了输入框才弹；装包测延迟之前键盘得是收着的。
                 tapped = any('tap' in c for c in self.calls)
                 out = 'mInputShown=true' if self.shown and tapped else 'mInputShown=false'
+            elif cmd[0] == 'getprop':
+                out = self.qemu + '\n'
             elif cmd[0] == 'pidof':
                 out = '1234\n'
             elif cmd[0] == 'logcat':
@@ -189,6 +193,51 @@ class GateTest(unittest.TestCase):
         with self.assertRaisesRegex(m.GateError, '没提交'):
             self.run_gate(FakeRunner(self.root))
         self.assertFalse(m.receipt_path(self.root, self.commit).exists())
+
+
+    def run_substitute(self, runner, serial='emulator-5554'):
+        gate = m.EmulatorGate(self.root, serial, [self.apk], runner=runner, log=lambda *_: None)
+        with mock.patch.object(m.time, 'sleep', lambda *_: None):
+            return gate.run()
+
+    def test_emulator_substitute_never_lets_anything_publish(self):
+        result = self.run_substitute(FakeRunner(self.root, raw_first=2))
+        self.assertTrue(result['substitutePassed'], result['steps'])
+        self.assertEqual(result['kind'], m.SUBSTITUTE_KIND)
+        self.assertEqual(result['steps']['latency']['status'], 'not-run')
+        self.assertNotIn('passed', result)
+        artifact = dict(path=str(self.apk), sha256=m.digest(self.apk))
+        with self.assertRaisesRegex(m.GateError, '没有 P0 门禁回执'):
+            m.check_receipt(self.root, self.commit, [artifact])
+        # 挪到正式回执的位置、补上正式回执的字段，照样不认。
+        path = m.receipt_path(self.root, self.commit)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        forged = dict(result, passed=True, gateVersion=m.GATE_VERSION, apks={artifact['sha256']: {'smoke': 'passed'}})
+        path.write_text(json.dumps(forged), encoding='utf-8')
+        with self.assertRaisesRegex(m.GateError, '不是测试设备上的'):
+            m.check_receipt(self.root, self.commit, [artifact])
+
+    def test_emulator_substitute_fails_like_the_gate(self):
+        for runner in (FakeRunner(self.root, shown=False), FakeRunner(self.root, unit_ok=False),
+                       FakeRunner(self.root, crash='E AndroidRuntime: Process: com.cyletix.cyime, PID: 1234\n')):
+            self.assertFalse(self.run_substitute(runner)['substitutePassed'])
+        with mock.patch.object(m, 'FIRST_START_SECONDS', -1):  # 一直只出字母
+            self.assertFalse(self.run_substitute(FakeRunner(self.root, typed='nihao '))['substitutePassed'])
+
+    def test_emulator_substitute_wants_the_whole_word_twice(self):
+        """词库刚编好的那一刻正打到一半，出来的是「哦」（2026-12-22）：要等到「你好」，再打一遍还得是「你好」。"""
+        for outputs, passed in ((['哦', '你好', '你好'], True), (['你好', '哦'], False)):
+            texts = iter(outputs)
+            with mock.patch.object(m.Gate, 'type_nihao', lambda _gate: next(texts)):
+                self.assertEqual(self.run_substitute(FakeRunner(self.root))['substitutePassed'], passed, outputs)
+        with mock.patch.object(m, 'FIRST_START_SECONDS', -1), mock.patch.object(m.Gate, 'type_nihao', lambda _gate: '哦'):
+            self.assertFalse(self.run_substitute(FakeRunner(self.root))['substitutePassed'])
+
+    def test_emulator_substitute_touches_only_emulators(self):
+        for runner, serial in ((FakeRunner(self.root), 'TABLET'), (FakeRunner(self.root, qemu='0'), 'emulator-5554')):
+            result = self.run_substitute(runner, serial)
+            self.assertFalse(result['substitutePassed'])
+            self.assertFalse(any('install' in c for c in runner.calls))
 
 
 if __name__ == '__main__':

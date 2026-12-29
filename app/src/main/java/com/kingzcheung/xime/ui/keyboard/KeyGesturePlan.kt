@@ -143,10 +143,10 @@ private fun KeyboardInputPreferences.planLeftToRight(
     val english = keyboard == SlideKeyboard.OTHER_LETTERS
     val t9 = keyboard == SlideKeyboard.T9
     val singleLetter = !t9 && !key.twoLetters
-    // KeyboardLayout 的 LocalLetterGlide：这个键盘开着滑行或键盘手写（字母键都打开长按气泡）；单个字母键的拖动才归它。
-    val localLetterGlide = !t9 && (english && kp.glideTyping || keyboard == SlideKeyboard.CHINESE_LETTERS && kp.chineseGlideTyping ||
-        !english && kp.keyboardHandwriting)
-    val letterGlide = singleLetter && localLetterGlide
+    // KeyboardLayout 的 LocalLetterGlide：这个键盘开着滑行（单字母键与合并键拖动均归滑行）或键盘手写（仅单字母键拖动归手写）。
+    val glideOn = !t9 && (english && kp.glideTyping || !english && kp.chineseGlideTyping)
+    val localLetterGlide = glideOn || (!t9 && !english && kp.keyboardHandwriting)
+    val letterGlide = glideOn || (singleLetter && localLetterGlide)
     val t9Glide = t9 && kp.t9GlideTyping
     val flick = t9 && kp.t9FlickLettersActive && key.flick.isNotEmpty()
     val mergedLetters = keyboard == SlideKeyboard.MERGED && kp.fourteenLetterSwipeActive && key.pair != null

@@ -107,8 +107,15 @@ class KeysStayPutWhenComposingStartsTest {
             fun step(next: CandidateState): Int { keys = 0; snapshot.value = next; rule.waitForIdle(); return keys }
             // 先走一轮，笔画表这类第一次打字才读的东西读完再数。
             step(composing("n", listOf("你", "那"), 100L * i + 1)); step(associations.copy(engineRevision = 100L * i + 2))
-            val first = step(composing("n", listOf("你", "那", "呢"), 100L * i + 3))
-            val commit = step(associations.copy(associationCandidates = listOf("是", "有", "我"), engineRevision = 100L * i + 4))
+            // 读笔画表、字体这类后台任务刚好在这时读完，也会让按键重画一次，和组词无关（#1190：CI 机器慢，常碰上）。
+            // 跟着组词走的重组每一轮都有，所以最多量三轮，取最少的一次；有一轮是 0 就不算。
+            var first = Int.MAX_VALUE; var commit = Int.MAX_VALUE
+            for (round in 0 until 3) {
+                first = minOf(first, step(composing("n", listOf("你", "那", "呢"), 100L * i + 3 + 2 * round)))
+                commit = minOf(commit, step(associations.copy(associationCandidates = listOf("是", "有", "我"),
+                    engineRevision = 100L * i + 4 + 2 * round)))
+                if (first == 0 && commit == 0) break
+            }
             if (first > 0 || commit > 0) offenders += "$schema ${slide.joinToString("+") { it.label }.ifEmpty { "关" }}" +
                 "（${mode.label}）：词首重组 $first 次按键，上屏 $commit 次"
         }

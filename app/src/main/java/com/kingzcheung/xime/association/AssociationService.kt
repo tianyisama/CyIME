@@ -117,6 +117,10 @@ object AssociationService {
         if (prefix.isEmpty()) emptyList() else getEnglishAssociations(context, prefix, topK, completeWords, englishOptions, previousWord)
     }
 
+    /** 词表里有没有这个英文整词（忽略大小写）；词表未初始化时返回 false。 */
+    internal fun isKnownEnglishWord(word: String): Boolean =
+        word.isNotEmpty() && trieEngine?.rankOf(word.lowercase()) != null
+
     /** 「拼错时给正确的词」开没开（12-14 起默认开，见 KeyboardInputPreferences.ENGLISH_TYPO_CORRECTION_DEFAULT）。 */
     internal fun typoCorrectionOn(context: Context): Boolean = runCatching {
         com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.englishTypoCorrectionOn(
@@ -174,12 +178,23 @@ object AssociationService {
         // 选过的词排前面（[DirectWordLearning]，同中文引擎记住常选的词）：学过的、以打的字母开头的词也放进来一起排。
         val learned = if (englishOptions) DirectWordLearning.counts(context, ENGLISH_LEARNING) else null
         val learnedHere = learned?.startingWith(prefix).orEmpty()
+        // 个人英文词记忆（cyime_en_memory.txt，含手打的 CyIME / iPhone / Abc123 等）：与 Rime 侧共用同一份记录，
+        // 直接英文键盘也按前缀和精确拼写召回并保留原大小写。
+        val memory = if (englishOptions && completeWords) runCatching {
+            com.kingzcheung.xime.settings.EnglishWordMemory.suggestions(
+                com.kingzcheung.xime.settings.SchemaManager.getRimeDir(context), prefix)
+        }.getOrNull()?.let { m -> memoryKeepingTypedWord(prefix, m, ::isKnownEnglishWord) } else null
+        val memoryByLower = if (memory == null || memory.isEmpty) emptyMap() else buildMap {
+            memory.exact?.let { put(it.lowercase(), it) }
+            memory.prefixes.forEach { put(it.lowercase(), it) }
+        }
         val scored = if (!initialize(context)) emptyList() else {
             val rerank = (lm != null && before != null) || learnedHere.isNotEmpty()
             val byFrequency = trieEngine?.predict(prefix, if (!rerank) topK else maxOf(topK, CONTEXT_POOL)).orEmpty().map { it.text }
             if (!rerank) byFrequency else {
                 val engine = trieEngine
-                val pool = (byFrequency + learnedHere.map { WordLexicon.cased(it, prefix) }).distinctBy { it.lowercase() }
+                val pool = (byFrequency + learnedHere.map { memoryByLower[it.lowercase()] ?: WordLexicon.cased(it, prefix) })
+                    .distinctBy { it.lowercase() }
                 fun base(word: String): Double? = if (lm != null && before != null) lm.cost(before, TypoCorrection.contextKey(word) ?: word.lowercase()).toDouble()
                     else engine?.rankOf(word.lowercase())?.let { TypoCorrection.rankCost(it.second) }
                 val ordered = pool.withIndex().sortedWith(compareBy({ (base(it.value) ?: Double.MAX_VALUE / 2) -
@@ -201,8 +216,9 @@ object AssociationService {
         // 「拼错时给正确的词」（12-14 起默认开）：打的本身不是词时，给只差一处的常用词和拆开的连写词：
         // fime → fine、teh → the、thankyou → thank you、thr → the、ot → of（[TypoCorrection]），按这块键盘上的键距和前一个词排。
         // 还能补全时改正词和补全词放在一起按同一个分数排（thr：the 在 three 前面），不是二选一。
-        val hasPrefix = scored.isNotEmpty() || imported.isNotEmpty()
-        val bundled = if (!spell) scored else trieEngine?.let { engine ->
+        // 个人英文词记忆里已有精确拼写（如已记住 CyIME、输入 cyime）时不再当拼错纠正。
+        val hasPrefix = scored.isNotEmpty() || imported.isNotEmpty() || memory?.isEmpty == false
+        val bundled = if (!spell || memory?.exact != null) scored else trieEngine?.let { engine ->
                 val typed = prefix.lowercase()
                 val fixes = TypoCorrection.scored(typed, ENGLISH_LETTERS, limit = minOf(topK, TypoCorrection.LIMIT),
                     previous = previous, context = lm, splits = true, keys = keyDistance(), rank = engine::rankOf)
@@ -215,8 +231,9 @@ object AssociationService {
                 }
             } ?: scored
         if (!completeWords && hasPrefix && bundled === scored) return emptyList()
-        val words = if (imported.isEmpty() || !completeWords) bundled else
-            (bundled.take(1) + imported + bundled.drop(1)).distinctBy { it.lowercase() }.take(topK)
+        val withMemory = mergeEnglishMemory(prefix, scored, bundled, memory, learned, topK)
+        val words = if (imported.isEmpty() || !completeWords) withMemory else
+            (withMemory.take(1) + imported + withMemory.drop(1)).distinctBy { it.lowercase() }.take(topK)
         val table = contractions
         val completed = if (table == null || !completeWords) words else EnglishContractionCompletion.apply(prefix, words, topK) { word ->
             table.display(word).takeIf { it != word } ?: table.offer(word)
@@ -225,6 +242,58 @@ object AssociationService {
         return if (capitalI)
             (listOf("I") + completed).distinctBy { it.lowercase() }.take(topK)
         else completed
+    }
+
+    /**
+     * 打了大写的词典词（It、Us）不被只是大写位对得上的记忆（IT、US）换掉：记忆里的那个改成补全排在后面。
+     * 打的不是词典词（Cyime）时照旧给记住的 CyIME。
+     */
+    internal fun memoryKeepingTypedWord(
+        prefix: String,
+        memory: com.kingzcheung.xime.settings.EnglishWordMemory.Suggestions,
+        known: (String) -> Boolean,
+    ): com.kingzcheung.xime.settings.EnglishWordMemory.Suggestions {
+        val exact = memory.exact ?: return memory
+        if (exact == prefix || prefix.none { it.isUpperCase() } || !known(prefix)) return memory
+        return memory.copy(exact = null, prefixes = listOf(exact) + memory.prefixes)
+    }
+
+    /**
+     * 把个人英文词记忆（[EnglishWordMemory]）并入英文直出补全：
+     * - 精确匹配（如 cyime → CyIME）排第一位；
+     * - 前缀匹配（如 cy / cyi → CyIME）若词表没有其他补全或曾被点选过，排第一位；否则紧跟词表首位常用补全排第二位；
+     * - 保留记忆词原大小写，不让 DirectWordLearning 的小写副本顶掉它。
+     */
+    internal fun mergeEnglishMemory(
+        prefix: String,
+        scored: List<String>,
+        bundled: List<String>,
+        memory: com.kingzcheung.xime.settings.EnglishWordMemory.Suggestions?,
+        learned: WordPickCounts?,
+        topK: Int,
+    ): List<String> {
+        if (memory == null || memory.isEmpty) return bundled
+        val memoryLower = buildSet {
+            memory.exact?.let { add(it.lowercase()) }
+            memory.prefixes.forEach { add(it.lowercase()) }
+        }
+        val rest = bundled.filterNot { it.lowercase() in memoryLower }
+        val exactList = listOfNotNull(memory.exact)
+        if (memory.prefixes.isEmpty()) return (exactList + rest).take(topK)
+        val (pickedPrefixes, freshPrefixes) = memory.prefixes.partition { (learned?.count(it) ?: 0) > 0 }
+        val hasRealCompletion = scored.any { it != prefix && it.lowercase() !in memoryLower }
+        val merged = if (!hasRealCompletion) {
+            exactList + pickedPrefixes + freshPrefixes + rest
+        } else {
+            var kept = 0
+            var split = 0
+            while (split < rest.size && kept < 1) {
+                if (rest[split] != prefix) kept++
+                split++
+            }
+            exactList + pickedPrefixes + rest.take(split) + freshPrefixes + rest.drop(split)
+        }
+        return merged.distinctBy { it.lowercase() }.take(topK)
     }
 
     /** 英文补全的开关；读不到设置（测试里的空 Context）时当关。 */

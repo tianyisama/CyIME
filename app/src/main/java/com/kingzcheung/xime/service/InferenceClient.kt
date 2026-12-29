@@ -21,6 +21,7 @@ class InferenceClient(context: Context) {
     companion object {
         private const val TAG = "InferenceClient"
         const val MODEL_HANDWRITING = "handwriting"
+        const val MODEL_HANDWRITING_NO_RARE = "handwriting_no_rare"
     }
 
     @Volatile private var service: IInferenceService? = null
@@ -123,10 +124,16 @@ class InferenceClient(context: Context) {
         }
     }
 
-    /** 手写识别：客户端传原始笔画，服务端完成预处理与汉字映射，直接返回候选字。 */
-    suspend fun recognizeHandwriting(points: FloatArray, strokePointCounts: IntArray, topK: Int): List<HandwritingCandidate> = withContext(Dispatchers.IO) {
+    /** 手写识别：客户端传原始笔画，服务端完成预处理与汉字映射，直接返回候选字。[includeRare]=false 供多字切分中间段快速打分。 */
+    suspend fun recognizeHandwriting(
+        points: FloatArray,
+        strokePointCounts: IntArray,
+        topK: Int,
+        includeRare: Boolean = true,
+    ): List<HandwritingCandidate> = withContext(Dispatchers.IO) {
         try {
-            val result = requireService().recognizeHandwriting(MODEL_HANDWRITING, points, strokePointCounts, topK)
+            val modelId = if (includeRare) MODEL_HANDWRITING else MODEL_HANDWRITING_NO_RARE
+            val result = requireService().recognizeHandwriting(modelId, points, strokePointCounts, topK)
             val candidates = mutableListOf<HandwritingCandidate>()
             for (i in result.indices step 2) {
                 val ch = result.getOrNull(i) ?: continue

@@ -83,6 +83,17 @@ if (keystorePropertiesFile.exists()) {
     keystoreProperties.load(keystorePropertiesFile.inputStream())
 }
 
+val qnnSdkDir: String? = run {
+    val localPropsFile = rootProject.file("local.properties")
+    val localProps = Properties()
+    if (localPropsFile.isFile) {
+        localPropsFile.inputStream().use(localProps::load)
+    }
+    (localProps.getProperty("qnn.sdk.dir") ?: System.getenv("QNN_SDK_ROOT"))
+        ?.trim()
+        ?.takeIf { it.isNotEmpty() && File(it, "include/QNN/QnnInterface.h").isFile }
+}
+
 android {
     namespace = "com.kingzcheung.xime"
     sourceSets.getByName("main").assets.srcDir(layout.buildDirectory.dir("generated/plugin-market-assets").get().asFile)
@@ -127,8 +138,8 @@ android {
         // 按发布批次定号：兼容修复升 PATCH，兼容功能升 MINOR 并归零 PATCH。
         // 不兼容变更升 MAJOR；日常编辑不逐次升号。完整规则见 docs/packaging.md。
         // versionCode 是独立递增的交付序号；同批普通版与内置版共用。
-        versionCode = 20261638
-        versionName = "1.16.13"
+        versionCode = 20261665
+        versionName = "1.16.14"
 
 
         // Isolated Compose rendering on a local x86 emulator; ordinary device tests keep the full app.
@@ -138,6 +149,13 @@ android {
         // NDK 配置
         ndk {
             abiFilters += listOf("armeabi-v7a", "arm64-v8a", "x86", "x86_64")
+        }
+        if (qnnSdkDir != null) {
+            externalNativeBuild {
+                cmake {
+                    arguments += "-DQNN_SDK_ROOT=${qnnSdkDir.replace('\\', '/')}"
+                }
+            }
         }
 
         // 构建信息

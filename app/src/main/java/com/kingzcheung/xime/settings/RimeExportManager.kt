@@ -172,6 +172,8 @@ object RimeExportManager {
     }
 
     private fun shouldInclude(relativePath: String, mode: ExportMode): Boolean {
+        // 引擎存 user.yaml 时先写在旁边再换过去，眨眼就没（librime ConfigData::Save），打包时撞上会整份失败。
+        if (relativePath.endsWith(".saving")) return false
         if (mode == ExportMode.FULL_BACKUP) return true
         return when {
             relativePath.startsWith("build/") -> false

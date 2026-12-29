@@ -52,6 +52,23 @@ class KeepKeyboardOnHideTest {
         assertEquals(KeyboardLayoutState.Chinese, vm.keyboardState.value)
     }
 
+    /** 收起超过一分钟、开关关着（#1233）：回字母页，没关掉的常用符号页也回来；大写锁定照旧放回。 */
+    @Test fun expiredPageStaysOnLettersButKeepsCapsLock() {
+        vm.resetKeyboard(true, "rime_ice")
+        vm.doubleTapShift()
+        vm.enterPanel(PanelType.NUMBER)
+        val kept = hide(ascii = true)
+        vm.restoreHiddenKeyboard(kept, page = false)
+        assertEquals(KeyboardPage.Main(MainType.FULL), vm.page.value)
+        assertEquals(ShiftMode.CAPS, vm.shiftMode.value)
+
+        vm.resetKeyboard(false, "rime_ice")
+        vm.enterPanel(PanelType.COMMON_SYMBOL)
+        val symbols = vm.hiddenKeyboard()
+        vm.restoreHiddenKeyboard(symbols, page = false)
+        assertEquals(KeyboardPage.Main(MainType.FULL), vm.page.value)
+    }
+
     @Test fun englishCapsLockStaysLocked() {
         vm.resetKeyboard(true, "rime_ice")
         vm.doubleTapShift()

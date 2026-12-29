@@ -130,6 +130,7 @@ class AsrModelManager(private val context: Context) {
         val firstId = when (mode) {
             SpeechModelCatalog.TWO_PASS -> SpeechModelCatalog.PARAFORMER
             SpeechModelCatalog.ZIPFORMER_TWO_PASS -> SpeechModelCatalog.ZIPFORMER
+            SpeechModelCatalog.XSTREAM_TWO_PASS -> SpeechModelCatalog.XSTREAM
             else -> null
         }
         if (firstId != null) return Selection(mode,
@@ -222,9 +223,9 @@ class AsrModelManager(private val context: Context) {
     // 每个场景默认「自动」= 调度表；也可以指定一个组合（调度表的写法「初稿:第一步,第二步」，与 Windows 相同），指定了
     // 就照它用，不再按表改。没下载的模型开始说话时照常提示去下载。
 
-    /** 听写这种语言能手动选的组合：只列这个版本接得上的（流式 X-ASR 没接）。 */
+    /** 听写这种语言能手动选的组合：只列这个版本接得上的。 */
     internal fun dictationChoices(language: InputLanguage): List<String> = when (language) {
-        InputLanguage.CHINESE -> listOf("paraformer:sensevoice", "paraformer:sensevoice,xasr", "paraformer:", "zipformer:sensevoice", "zipformer:", ":sensevoice")
+        InputLanguage.CHINESE -> listOf("xstream:sensevoice", "xstream:sensevoice,xasr", "xstream:", "paraformer:sensevoice", "paraformer:sensevoice,xasr", "paraformer:", "zipformer:sensevoice", "zipformer:", ":sensevoice")
         InputLanguage.ENGLISH -> listOf("paraformer:sensevoice", "paraformer:", ":sensevoice")
         InputLanguage.JAPANESE -> listOf("zipformer-ja-fp32:", "zipformer-ja-int8:", ":sensevoice")
         else -> emptyList()
@@ -282,6 +283,8 @@ class AsrModelManager(private val context: Context) {
         SpeechModelCatalog.TWO_PASS -> "paraformer:sensevoice"
         SpeechModelCatalog.PARAFORMER -> "paraformer:"
         SpeechModelCatalog.ZIPFORMER_TWO_PASS -> "zipformer:sensevoice"
+        SpeechModelCatalog.XSTREAM_TWO_PASS -> "xstream:sensevoice"
+        SpeechModelCatalog.XSTREAM -> "xstream:"
         SpeechModelCatalog.ZIPFORMER -> "zipformer:"
         SpeechModelCatalog.SENSEVOICE -> ":sensevoice"
         SpeechModelCatalog.ZIPFORMER_JA -> "zipformer-ja-fp32:"
@@ -296,6 +299,7 @@ class AsrModelManager(private val context: Context) {
         return when (draft) {
             "paraformer" -> if (sense) SpeechModelCatalog.TWO_PASS else SpeechModelCatalog.PARAFORMER
             "zipformer" -> if (sense) SpeechModelCatalog.ZIPFORMER_TWO_PASS else SpeechModelCatalog.ZIPFORMER
+            "xstream" -> if (sense) SpeechModelCatalog.XSTREAM_TWO_PASS else SpeechModelCatalog.XSTREAM
             "zipformer-ja-fp32" -> SpeechModelCatalog.ZIPFORMER_JA
             "zipformer-ja-int8" -> SpeechModelCatalog.ZIPFORMER_JA_INT8
             null -> if (sense) SpeechModelCatalog.SENSEVOICE else null
@@ -305,7 +309,7 @@ class AsrModelManager(private val context: Context) {
 
     /** 本机已下载完整的模型（调度表里的名字）。 */
     private fun plannedInstalled(): Set<String> = buildSet {
-        for (id in listOf(SpeechModelCatalog.PARAFORMER, SpeechModelCatalog.ZIPFORMER, SpeechModelCatalog.SENSEVOICE,
+        for (id in listOf(SpeechModelCatalog.XSTREAM, SpeechModelCatalog.PARAFORMER, SpeechModelCatalog.ZIPFORMER, SpeechModelCatalog.SENSEVOICE,
                 SpeechModelCatalog.ZIPFORMER_JA_INT8, SpeechModelCatalog.ZIPFORMER_JA))
             if (runCatching { selection(id).ready }.getOrDefault(false)) SpeechPlanner.policyId(id)?.let(::add)
         if (runCatching { isXasrReady() }.getOrDefault(false)) add("xasr")
@@ -316,8 +320,9 @@ class AsrModelManager(private val context: Context) {
         SpeechPlanner.plan(SpeechPolicy.load(context), scenario, language, DeviceTier.PHONE, plannedInstalled())
     }.getOrNull()
 
-    /** 这一场景、这种语言，调度表选不选 [model] 再认一遍；表里没有这种语言（没测过）时不选，留初稿。 */
+    /** 这一场景、这种语言，调度表选不选 [model] 再认一遍；表里没有这种语言（没测过）时不选，留初稿。日语实测千问不如 SenseVoice 且会编词，一律禁用。 */
     internal fun refinesWith(model: String, scenario: SpeechScenario, language: String): Boolean {
+        if (model == "qwen3" && language == "ja") return false
         if (model == "qwen3") manualQwen(scenario)?.let { return it == QWEN_ON }
         return planned(scenario, language)?.uses(model) == true
     }
@@ -341,10 +346,11 @@ class AsrModelManager(private val context: Context) {
         return when (plan.draft) {
             "paraformer" -> if (sense) SpeechModelCatalog.TWO_PASS else SpeechModelCatalog.PARAFORMER
             "zipformer" -> if (sense) SpeechModelCatalog.ZIPFORMER_TWO_PASS else SpeechModelCatalog.ZIPFORMER
+            "xstream" -> if (sense) SpeechModelCatalog.XSTREAM_TWO_PASS else SpeechModelCatalog.XSTREAM
             "zipformer-ja-fp32" -> SpeechModelCatalog.ZIPFORMER_JA
             "zipformer-ja-int8" -> SpeechModelCatalog.ZIPFORMER_JA_INT8
             null -> if (sense) SpeechModelCatalog.SENSEVOICE else null
-            else -> null   // 调度表里有、这个版本还没接的流式模型（流式 X-ASR）：照旧
+            else -> null   // 调度表里有、这个版本还没接的模型：照旧
         }
     }
 

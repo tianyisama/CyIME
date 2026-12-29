@@ -101,11 +101,76 @@ class FeedbackManagerTest {
         org.junit.Assert.assertEquals("mahjong", FeedbackManager.resolveKeySoundStyle(null, hardware = false))
         org.junit.Assert.assertEquals("default", FeedbackManager.resolveKeySoundStyle("default", hardware = false))
         org.junit.Assert.assertEquals("mahjong", FeedbackManager.resolveKeySoundStyle("mahjong", hardware = false))
+        org.junit.Assert.assertEquals("arctic_fox", FeedbackManager.resolveKeySoundStyle("arctic_fox", hardware = false))
+        org.junit.Assert.assertEquals("arctic_fox", FeedbackManager.resolveKeySoundStyle("arctic_fox", hardware = true))
+        org.junit.Assert.assertEquals("custom", FeedbackManager.resolveKeySoundStyle("custom", hardware = false))
+        org.junit.Assert.assertEquals("custom", FeedbackManager.resolveKeySoundStyle("custom", hardware = true))
     }
 
     @Test fun `removed crisp style falls back to default`() {
         org.junit.Assert.assertEquals("default", FeedbackManager.resolveKeySoundStyle("crisp", hardware = false))
         org.junit.Assert.assertEquals("mahjong", FeedbackManager.resolveKeySoundStyle("crisp", hardware = true))
+    }
+
+    @Test fun `custom sound falls back per slot without overriding voice and handwriting cues`() {
+        val ids = mapOf(
+            "standard" to 1, "space" to 2, "enter" to 3, "delete" to 4,
+            "mahjong:standard" to 11, "mahjong:space" to 12, "mahjong:enter" to 13, "mahjong:delete" to 14,
+            "arctic_fox:standard" to 21, "arctic_fox:space" to 22, "arctic_fox:enter" to 23, "arctic_fox:delete" to 24,
+            "voice_start" to 91, "voice_end" to 92, "handwriting_erase" to 93,
+        )
+        // 极地狐轴：四类按键走极地狐，语音与手写橡皮仍走各自提示音
+        org.junit.Assert.assertEquals(21, FeedbackManager.resolveSoundId(ids, "arctic_fox", "standard"))
+        org.junit.Assert.assertEquals(22, FeedbackManager.resolveSoundId(ids, "arctic_fox", "space"))
+        org.junit.Assert.assertEquals(23, FeedbackManager.resolveSoundId(ids, "arctic_fox", "enter"))
+        org.junit.Assert.assertEquals(24, FeedbackManager.resolveSoundId(ids, "arctic_fox", "delete"))
+        org.junit.Assert.assertEquals(91, FeedbackManager.resolveSoundId(ids, "arctic_fox", "voice_start"))
+        org.junit.Assert.assertEquals(93, FeedbackManager.resolveSoundId(ids, "arctic_fox", "handwriting_erase"))
+
+        // 自定义音效尚未导入文件：四类按键回退 Rain75 紫薇轴，不静音
+        org.junit.Assert.assertEquals(11, FeedbackManager.resolveSoundId(ids, "custom", "standard"))
+        org.junit.Assert.assertEquals(12, FeedbackManager.resolveSoundId(ids, "custom", "space"))
+
+        // 只导入了「普通键」和「空格」：回车/删除自动跟随自定义普通键，语音提示音仍不受影响
+        val withCustom = ids + mapOf("custom:standard" to 31, "custom:space" to 32)
+        org.junit.Assert.assertEquals(31, FeedbackManager.resolveSoundId(withCustom, "custom", "standard"))
+        org.junit.Assert.assertEquals(32, FeedbackManager.resolveSoundId(withCustom, "custom", "space"))
+        org.junit.Assert.assertEquals(31, FeedbackManager.resolveSoundId(withCustom, "custom", "enter"))
+        org.junit.Assert.assertEquals(31, FeedbackManager.resolveSoundId(withCustom, "custom", "delete"))
+        org.junit.Assert.assertEquals(91, FeedbackManager.resolveSoundId(withCustom, "custom", "voice_start"))
+        org.junit.Assert.assertEquals(92, FeedbackManager.resolveSoundId(withCustom, "custom", "voice_end"))
+        org.junit.Assert.assertEquals(93, FeedbackManager.resolveSoundId(withCustom, "custom", "handwriting_erase"))
+    }
+
+    @Test fun `bundled Arctic Fox wav resources are audible and unclipped`() {
+        val rawDir = java.io.File("src/main/res/raw")
+        for (name in listOf("kb_fox_normal.wav", "kb_fox_space.wav", "kb_fox_enter.wav", "kb_fox_backspace.wav")) {
+            val file = java.io.File(rawDir, name)
+            org.junit.Assert.assertTrue("$name missing", file.isFile)
+            val samples = CustomKeySounds.decodeWavStreamToCleanMono44k(file.inputStream())
+            org.junit.Assert.assertNotNull("$name failed WAV decode", samples)
+            val durMs = samples!!.size * 1000.0 / CustomKeySounds.TARGET_SR
+            // 保留完整按下+回弹双段扭簧声，不切成 < 30 ms 的半截脆响
+            org.junit.Assert.assertTrue("$name duration=$durMs ms", durMs in 100.0..240.0)
+            val peak = samples.maxOf { kotlin.math.abs(it) }
+            val peakDb = 20.0 * kotlin.math.log10(peak.toDouble().coerceAtLeast(1e-12))
+            org.junit.Assert.assertTrue("$name peak=$peakDb dBFS", peakDb in -10.0..-1.0)
+        }
+    }
+
+    /** 加一套内置音色：把四个 wav 加进来，不合格就用 KeySoundLoudness.matched 调好再放进去。 */
+    @Test fun `every bundled style sounds equally loud key by key`() {
+        val rawDir = java.io.File("src/main/res/raw")
+        val names = mapOf(KeySoundSlot.STANDARD to listOf("rec_normal", "fox_normal", "key_standard"),
+            KeySoundSlot.SPACE to listOf("rec_space", "fox_space", "key_space"),
+            KeySoundSlot.ENTER to listOf("rec_enter", "fox_enter", "key_enter"),
+            KeySoundSlot.DELETE to listOf("rec_backspace", "fox_backspace", "key_delete"))
+        for ((slot, files) in names) for (name in files) {
+            val samples = CustomKeySounds.decodeWavStreamToCleanMono44k(java.io.File(rawDir, "kb_$name.wav").inputStream())!!
+            val level = KeySoundLoudness.levelDb(samples)
+            org.junit.Assert.assertEquals("$name", KeySoundLoudness.targetDb(slot), level, 1.2)
+            org.junit.Assert.assertTrue("$name", samples.maxOf { kotlin.math.abs(it) } <= KeySoundLoudness.PEAK_CEILING)
+        }
     }
 
     @Test fun `key sounds stay system sounds unless screen-recording capture is switched on`() {

@@ -175,7 +175,7 @@ class SplitKeyboardGeometryTest {
         return placed to gapEdges
     }
 
-    /** 「右半边也放 G 键」：右半 g h j k l 与 y u i o p 上下对齐，左半和中缝不动，总宽不变。 */
+    /** 「右半边也放 G 键」（#1264）：左右外边距对称，h j k l 原位不动，补上的 G 对称探入中缝，总宽不变。 */
     @Test fun rightGLinesUpUnderYuiopAndKeepsTheGap() {
         val width = 600f
         for (stagger in listOf(0f, 0.5f, 1f)) {
@@ -188,22 +188,25 @@ class SplitKeyboardGeometryTest {
             val row = SplitKeyboardGeometry.homeRowWithRightG(middle, split, true, gap, end, unit)
             assertEquals("asdfgghjkl".map { it.toString() }, row.keys)
             assertEquals(5, row.mirrorIndex)
-            assertEquals(0f, row.endInset, 0.0001f)
-            val (topKeys, topGap) = layoutRow(top, 0f, unit, 5, gap, 0f)
+            assertEquals(end, row.endInset, 0.0001f)
+            assertEquals(gap - unit, row.gap, 0.0001f)
             val (plainKeys, plainGap) = layoutRow(middle, start, unit, split, gap, end)
             val (keys, rowGap) = layoutRow(row.keys, start, unit, split, row.gap, row.endInset)
             // 左半 a s d f g 位置不变。
             (0 until 5).forEach { i -> assertEquals(plainKeys[i], keys[i]) }
-            // 右半五键正好在 y u i o p 下面，l 的右边就是行尾。
-            (5 until 10).forEach { i ->
-                assertEquals("stagger=$stagger ${keys[i].first}", topKeys[i].second, keys[i].second, 0.001f)
-                assertEquals(topKeys[i].third, keys[i].third, 0.001f)
+            // 右半 h j k l 保持原位（不向右平移），补上的 g 紧贴在 h 左侧。
+            (5 until 9).forEach { i ->
+                assertEquals("stagger=$stagger ${plainKeys[i].first}", plainKeys[i].second, keys[i + 1].second, 0.001f)
+                assertEquals(plainKeys[i].third, keys[i + 1].third, 0.001f)
             }
+            assertEquals(plainKeys[5].second - unit, keys[5].second, 0.001f)
+            assertEquals(plainKeys[5].second, keys[5].third, 0.001f)
             assertEquals(width, keys.last().third + row.endInset, 0.001f)
-            // 缝的左边不变，右边与上一排一致：中缝矩形（各行缝的公共部分）不变。
-            assertEquals(plainGap!!.first, rowGap!!.first, 0.001f)
-            assertEquals(topGap!!.second, rowGap.second, 0.001f)
-            assertTrue(rowGap.second <= plainGap.second + 0.001f)
+            // 居中中排（stagger=0f，左右均为 0.5u 外边距）下左右两半完全镜像对称：外边距相等、中缝居中。
+            if (stagger == 0f) {
+                assertEquals(keys.first().second, width - keys.last().third, 0.001f)
+                assertEquals(rowGap!!.first, width - rowGap.second, 0.001f)
+            }
         }
     }
 
@@ -221,7 +224,7 @@ class SplitKeyboardGeometryTest {
         plain("asdfghjkl;".map { it.toString() }, 5, enabled = true)
         plain("qwertyuiop".map { it.toString() }, 5, enabled = true)
         plain("zxcvbnm".map { it.toString() }, 4, enabled = true)
-        // 缝加行尾留白放不下一个键：不挤。
+        // 缝本身放不下一个键：不挤。
         plain(middle, 5, enabled = true, gap = 20f, end = 24f, unit = 48f)
     }
 

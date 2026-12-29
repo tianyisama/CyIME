@@ -61,6 +61,46 @@ class ContinuationChoiceTest {
         }
     }
 
+    @Test fun actualPicksUseTheTypedContextWithoutReplacingUnrelatedHomophones() = runBlocking {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("disposableIme") == "true")
+        val app = InstrumentationRegistry.getInstrumentation().targetContext
+        assertTrue(RimeConfigHelper.prepareEngine(app))
+        val engine = RimeEngine.getInstance()
+        assertTrue(engine.ensureSession())
+        assertTrue(engine.switchSchema("rime_ice"))
+        engine.setOption("ascii_mode", false)
+        engine.setIncognito(false)
+        assertTrue(AssociationManager.initialize(app))
+        val original = AssociationManager.learningData(app)
+        AssociationManager.importLearningData(app, PersonalLearningData(), false)
+        fun menu(prefix: String, code: String = "miao"): List<String> {
+            engine.clearQueuedComposition()
+            code.forEach { engine.processQueuedLetterKeyAndGetResult(it.code, 0, prefix) }
+            return engine.getAllCandidates(200).map { it.text }
+        }
+        try {
+            val empty = menu("").first()
+            val sibling = menu("晚上好").first()
+            val wanted = menu("早上好").first { it in listOf("喵", "妙", "秒", "苗") && it != empty && it != sibling }
+            repeat(3) {
+                engine.noteTypedText("早上好")
+                val at = menu("早上好").indexOf(wanted)
+                assertTrue(at >= 0)
+                val result = engine.selectCandidateAtRevision(at, engine.currentCandidateRevision(), global = true)
+                assertEquals(wanted, result?.committedText)
+                engine.noteTypedText(wanted)
+                AssociationManager.recordSelection("早上好", wanted)
+            }
+            assertEquals(wanted, menu("早上好").first())
+            assertEquals(wanted, menu("早上好", "m").first())
+            assertEquals(empty, menu("").first())
+            assertEquals(sibling, menu("晚上好").first())
+        } finally {
+            engine.clearQueuedComposition()
+            AssociationManager.importLearningData(app, original, false)
+        }
+    }
+
     @Test fun partialChoiceUsesConfirmedTextWithoutCommittingOrChangingTheEditorContext() = runBlocking {
         assumeTrue(InstrumentationRegistry.getArguments().getString("disposableIme") == "true")
         val app = InstrumentationRegistry.getInstrumentation().targetContext

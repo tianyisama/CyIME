@@ -58,6 +58,9 @@ class CustomKeyboardLayoutTest {
         val algebra = entry(entry(node, "speller") as YamlMap, "algebra") as YamlList
         // qw、er 两组：点按的代表字母和长按选的另一个字母都能打（不用整表 xlit，xlit 会把 wen 解成“额”）。
         assertEquals(listOf("derive/[w]/q/", "derive/[r]/e/"), algebra.items.takeLast(2).map { (it as YamlScalar).content })
+        // 儿化：这儿 zher 照样能打，少见的（头儿 tour）不给合并键，同 14 键。
+        val erhua = algebra.items.map { (it as YamlScalar).content }.filter { "-" in it && "r/" in it && it.startsWith("abbrev/") }
+        assertEquals(listOf("abbrev/^-(.+)$/\$1r/"), erhua)
         assertFalse(algebra.items.any { (it as YamlScalar).content.startsWith("xlit/abcdefghijklmnopqrstuvwxyz/") })
         // 拼错的写法降成 fuzz（as 合并时 hso 撞上 hao，haole 出瘦了）；它前面的 v/u 写法仍是 derive。
         val rules = algebra.items.map { (it as YamlScalar).content }
@@ -65,6 +68,12 @@ class CustomKeyboardLayoutTest {
         assertFalse(rules.any { it.startsWith("derive/([zcs])h") })
         assertTrue(rules.contains("derive/^([jqxy])u/\$1v/"))
         assertEquals(layout.name, (entry(entry(node, "schema") as YamlMap, "name") as YamlScalar).content)
+        // 停一下只整理整句，不拿按每键一个字母编的 26 键索引补漏键、打反（12-25）；没有合并键的布局照旧补查。
+        assertEquals("", (entry(node, "cyime_omission_schema") as YamlScalar).content)
+        assertFalse(node.entries.keys.any { it.content == "cyime_edit_schema" })
+        val single = Yaml.default.parseToYamlNode(CustomKeyboardLayout.fresh().copy(name = "单键").schema(base)) as YamlMap
+        assertEquals("cyime_omission", (entry(single, "cyime_omission_schema") as YamlScalar).content)
+        assertEquals("cyime_letter_swap", (entry(single, "cyime_edit_schema") as YamlScalar).content)
     }
     @Test fun mergedLayoutEnglishWordsUseTheLayoutsOwnSpelling() {
         // #1005：io、jk 合并时 ok 点按打出来是 ij，英文词表要按本布局的合并键认（雾凇英文只认原字母）。

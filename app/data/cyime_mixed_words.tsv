@@ -16,7 +16,7 @@ CySync	cysync	5000
 # 2026-12-04 B站群友：小鹤 uu'yr'ig 打不出 uu远程（远程桌面软件，搜狗能打）；雾凇只有 UU加速器。
 UU远程	uuyuancheng	5000
 # 中文里常夹、公开语料（LCCC、字幕）和词模型都数不到的英文缩写和词（2026-12-14 他「该打不出来的中英混输还是打不出来」，
-# 雾凇、白霜、jieba、LCCC、词模型 v10d 里都没有或算不常用；他 12-14 说「加」）。Claude 照日常聊天和工作群的说法手写，
+# 雾凇、白霜、jieba、LCCC、词模型 v10d 里都没有或算不常用；他 12-14 说「加」）。照日常聊天和工作群的说法手写，
 # 只收三个字母以上、整串读不成拼音的（OA、MOBA、emmm 能读成拼音，不收；两字母的 HR、PR 由引擎按规律收）。
 # MBTI 和十六型（群聊、社交软件里常说「你是什么MBTI」「我是INFP」）
 MBTI	mbti	5000
@@ -102,3 +102,31 @@ xswl	xswl	5000
 awsl	awsl	5000
 dbq	dbq	5000
 cpdd	cpdd	5000
+# 牌子、游戏、软件和文件格式（2026-12-22 逐个在真引擎上打过，打全了也不出）。
+OLED	oled	5000
+SVIP	svip	5000
+NumPy	numpy	5000
+Jupyter	jupyter	5000
+Agoda	agoda	5000
+IKEA	ikea	5000
+Uniqlo	uniqlo	5000
+Lululemon	lululemon	5000
+Arcteryx	arcteryx	5000
+Roblox	roblox	5000
+Valorant	valorant	5000
+Fortnite	fortnite	5000
+Splatoon	splatoon	5000
+Acer	acer	5000
+Razer	razer	5000
+GoPro	gopro	5000
+DOCX	docx	5000
+FLAC	flac	5000
+PTSD	ptsd	5000
+EMBA	emba	5000
+CSGO	csgo	5000
+citywalk	citywalk	5000
+HipHop	hiphop	5000
+iQOO	iqoo	5000
+Redmi	redmi	5000
+Zara	zara	5000
+xdm	xdm	5000

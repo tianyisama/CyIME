@@ -20,6 +20,7 @@ import java.util.zip.ZipOutputStream
  * - `_xime_backup/prefs/<name>.json`                其他设置文件（[SETTINGS_PREFS]）
  * - `_xime_backup/files/<path>`                     filesDir 下的设置/学习文件（[isFilesEntry]）
  * - `_xime_backup/cells/<name>`                     导入、下载的分类词库（[isCellEntry]），不论是否勾选个人数据
+ * - `_xime_backup/cell_extras/<name>`               同上，导入词库另存的中英混合词和笔画词（[isCellExtraEntry]）；旧版恢复会跳过
  * - `_xime_backup/clipboard.json`                   剪贴板文字记录（[ClipboardExport] 的 JSON，见 [clipboardBackupItems]），
  *   恢复时合并进剪贴板，已有的不重复；旧版恢复不认识这个条目，会跳过
  * - `_xime_backup/typing_stats.txt`                打字统计（只有数字，[TYPING_STATS_ENTRY]），总会带；恢复时合并进现在的统计，
@@ -91,6 +92,7 @@ object BackupManager {
 
     /** 剪贴板记录在备份包里的条目。 */
     internal const val CLIPBOARD_ENTRY = META_PREFIX + "clipboard.json"
+    internal const val QUICK_PHRASES_ENTRY = META_PREFIX + "quick_phrases.json"
 
     /**
      * 备份带哪些剪贴板记录（用户 11-11 转述「备份不包括剪贴板」）：固定的和分组里的总是带；普通历史只在打开
@@ -165,6 +167,15 @@ object BackupManager {
             (name.startsWith("cell_") && (name.endsWith(".dict.yaml") || name.endsWith(".en.txt") || name.endsWith(".stroke.txt"))) ||
             (name.startsWith("word-updates-") && name.endsWith(".json")))
 
+    /**
+     * 导入词库里另存的两份词表：中英混合词（`*.mixed.txt`，U盘、B站）和笔画词库（`*.stroke.txt`）。
+     * 放在 `_xime_backup/cell_extras/` 下，不放进 `cells/`：1.16.13 及以前恢复时见到 `cells/` 里不认识的文件
+     * 会让整份备份恢复失败，见到不认识的目录只会跳过。
+     */
+    internal fun isCellExtraEntry(name: String): Boolean =
+        !name.contains('/') && !name.contains('\\') && !name.startsWith("cell_builtin_") &&
+            name.startsWith("cell_") && (name.endsWith(".mixed.txt") || name.endsWith(".stroke.txt"))
+
     /** rime 目录中属于设置（总是导出）的文件。 */
     internal fun isRimeSettingsFile(relative: String): Boolean =
         (!relative.contains('/') && relative.endsWith(".custom.yaml")) ||
@@ -185,7 +196,8 @@ object BackupManager {
             // 删掉的现算整句（同一串编码不再首选，SentenceBlockList）
             relative == SentenceBlockList.FILE_NAME ||
             // 设置页「删掉的候选」：旧版本长按删掉、现在还屏蔽着的候选（九键、26 键各一份）
-            relative == "t9-suppressed-v1.txt" || relative == "cyime-hidden-candidates.txt" ||
+            relative == LegacySuppression.FILE_NAME || relative == LegacySuppression.RELEASED_NAME ||
+            relative == "cyime-hidden-candidates.txt" ||
             // 补充词库生成的 user_cyime_cells_* 由补充词库设置重建，不算个人词库
             (relative.startsWith("user_") && !relative.startsWith("user_cyime_cells_") && relative.endsWith(".dict.yaml"))
     }
@@ -210,7 +222,63 @@ object BackupManager {
         File(filesDir, CELLS_DIR).listFiles().orEmpty()
             .filter { it.isFile && isCellEntry(it.name) }
             .forEach { result += (META_PREFIX + "cells/" + it.name) to it }
+        File(filesDir, CELLS_DIR).listFiles().orEmpty()
+            .filter { it.isFile && isCellExtraEntry(it.name) }
+            .forEach { result += (META_PREFIX + "cell_extras/" + it.name) to it }
+        com.kingzcheung.xime.service.CustomKeySounds.dir(filesDir).listFiles().orEmpty()
+            .filter { it.isFile && com.kingzcheung.xime.service.CustomKeySounds.isBackupEntry(it.name) }
+            // 恢复时会校验每个音效文件，一个坏的（导入时断电留下的空文件）会让整份备份恢复不了：坏的不导出。
+            .filter { runCatching { com.kingzcheung.xime.service.CustomKeySounds.validateBackupFile(it.name, it) }.isSuccess }
+            .forEach { result += (META_PREFIX + "key_sounds/" + it.name) to it }
         return result.sortedBy { it.first }
+    }
+
+    /**
+     * 选词记录（`*.userdb`，leveldb 目录）在输入法开着时一直在写：拷到一半赶上它整理文件，包里就缺了新文件，
+     * 导出照样说成功，恢复时才发现记录坏了。先整份拷到 [temp]，拷完核对目录没换过文件，换过就重拷；
+     * 日志文件只会往后加，加了不算变（leveldb 自己会丢掉末尾没写完的那条）。一直在变时报错，不写出坏备份。
+     */
+    internal fun copyUserDbs(
+        files: List<Pair<String, File>>,
+        temp: File,
+        copy: (File, File) -> Unit = { from, to -> from.copyTo(to, overwrite = true) },
+    ): List<Pair<String, File>> {
+        fun isUserDb(name: String) = !name.startsWith(META_PREFIX) && name.substringBefore('/').endsWith(".userdb") && '/' in name
+        val (databases, others) = files.partition { isUserDb(it.first) }
+        var folder = 0
+        val copied = databases.groupBy { it.first.substringBeforeLast('/') }.flatMap { (prefix, entries) ->
+            val source = entries.firstOrNull()?.second?.parentFile ?: throw java.io.IOException("找不到选词记录 $prefix")
+            fun state() = source.listFiles().orEmpty().filter { it.isFile && isRimePersonalFile("$prefix/${it.name}") }
+                .associate { it.name to if (it.name.endsWith(".log")) null else it.length() to it.lastModified() }
+            val target = File(temp, "${folder++}")
+            check(target.mkdirs()) { "无法创建备份暂存目录" }
+            repeat(USER_DB_COPY_ATTEMPTS) {
+                target.listFiles().orEmpty().forEach { it.delete() }
+                val before = state()
+                val complete = try {
+                    before.keys.forEach { name -> copy(File(source, name), File(target, name)) }
+                    true
+                } catch (gone: java.io.IOException) {
+                    // 拷的时候被整理掉了才重来；文件还在却读不出（存储满、损坏）照实报。
+                    if (state() == before) throw gone
+                    false
+                }
+                if (complete && state() == before) return@flatMap before.keys.map { "$prefix/$it" to File(target, it) }
+            }
+            throw java.io.IOException("选词记录正在写入，请稍后再备份")
+        }
+        return (others + copied).sortedBy { it.first }
+    }
+
+    private const val USER_DB_COPY_ATTEMPTS = 5
+
+    /** 删掉 [copyUserDbs] 的暂存：只有自己建的两层（每个词库一个文件夹，里面只有拷来的文件），不递归。 */
+    private fun deleteUserDbCopies(temp: File) {
+        temp.listFiles().orEmpty().forEach { folder ->
+            folder.listFiles().orEmpty().forEach { it.delete() }
+            folder.delete()
+        }
+        temp.delete()
     }
 
     /**
@@ -265,7 +333,17 @@ object BackupManager {
         val strippedSettings = stripDeviceState(prefsToJson(settingsPrefs))
         val settings = if (includePersonal) strippedSettings else stripPersonalLearningPrefs(strippedSettings)
         val keySnapshot = KeySettingsBackup.canSnapshotInArchive(settings)
-        val files = localBackupFiles(context.filesDir, includePersonal)
+        val temp = File(context.cacheDir, "backup-${java.util.UUID.randomUUID()}")
+        return try {
+            val files = copyUserDbs(localBackupFiles(context.filesDir, includePersonal), temp)
+            writeArchive(context, output, includePersonal, settings, keySnapshot, files, clipboard, typingStats)
+        } finally {
+            deleteUserDbCopies(temp)
+        }
+    }
+
+    private fun writeArchive(context: Context, output: OutputStream, includePersonal: Boolean, settings: String,
+        keySnapshot: Boolean, files: List<Pair<String, File>>, clipboard: String?, typingStats: String?): Int {
         ZipOutputStream(output).use { zos ->
             fun put(name: String, bytes: ByteArray) {
                 zos.putNextEntry(ZipEntry(name)); zos.write(bytes); zos.closeEntry()
@@ -290,6 +368,10 @@ object BackupManager {
                     put(META_PREFIX + "prefs/$name.json", keepKeys(prefsToJson(prefs), keys).toByteArray(Charsets.UTF_8))
             }
             clipboard?.let { put(CLIPBOARD_ENTRY, it.toByteArray(Charsets.UTF_8)) }
+            runCatching {
+                val phrasesJson = com.kingzcheung.xime.phrases.QuickPhraseStore.getInstance(context).exportJson()
+                put(QUICK_PHRASES_ENTRY, phrasesJson.toByteArray(Charsets.UTF_8))
+            }.onFailure { Log.w(TAG, "quick phrases backup skipped", it) }
             typingStats?.let { put(TYPING_STATS_ENTRY, it.toByteArray(Charsets.UTF_8)) }
             files.forEach { (name, file) ->
                 zos.putNextEntry(ZipEntry(name))
@@ -305,8 +387,16 @@ object BackupManager {
     fun exportTo(context: Context, uri: Uri, includePersonal: Boolean, includeClipboardHistory: Boolean = false): Result<Int> = runCatching {
         val clipboard = clipboardBackupJson(context, includeClipboardHistory)
         val typingStats = typingStatsBackupText(context)
-        val output = context.contentResolver.openOutputStream(uri, "wt") ?: error("无法写入所选位置")
-        output.use { writeLocalBackup(context, it, includePersonal, clipboard, typingStats) }
+        // 先在本机写完整，再动用户选的文件：选的常是上一份备份，边做边写时中途失败，旧的那份也毁了。
+        val archive = File.createTempFile("backup-", ".zip", context.cacheDir)
+        try {
+            val count = archive.outputStream().buffered().use { writeLocalBackup(context, it, includePersonal, clipboard, typingStats) }
+            val output = context.contentResolver.openOutputStream(uri, "wt") ?: error("无法写入所选位置")
+            output.use { out -> archive.inputStream().use { it.copyTo(out) } }
+            count
+        } finally {
+            archive.delete()
+        }
     }.onFailure { Log.e(TAG, "exportTo failed", it) }
 
     /** 备份包字节，内容和「导出备份」一样（WebDAV 上传用）。 */
@@ -451,6 +541,7 @@ object BackupManager {
         // 自定义双拼只备份键位表，方案文件按它重新生成。
         DoublePinyinSchemes.install(context, SchemaManager.getRimeDir(context))
         KeysConfigHelper.loadConfig(context)
+        com.kingzcheung.xime.service.CustomKeySounds.bumpRevision(context)
     }
 
     /** 剪贴板记录、打字统计合并进来，已有的不重复；这一步失败不算恢复失败。只在恢复成功后做（合并的记录退不回去）。 */
@@ -461,6 +552,11 @@ object BackupManager {
                     .importItems(com.kingzcheung.xime.clipboard.ClipboardImport.parse(json))
             }
         }.onFailure { Log.w(TAG, "restore clipboard failed", it) }
+        runCatching {
+            metaTextEntry(bytes, QUICK_PHRASES_ENTRY, 4L * 1024 * 1024)?.let { json ->
+                com.kingzcheung.xime.phrases.QuickPhraseStore.getInstance(context).importJson(json, merge = true)
+            }
+        }.onFailure { Log.w(TAG, "restore quick phrases failed", it) }
         // 打字统计合并进现在的（不覆盖，重装后新打的不丢）；这一步失败也不算恢复失败。
         runCatching {
             typingStatsEntry(bytes)?.let { com.kingzcheung.xime.stats.TypingStats.restoreBackup(context, it) }

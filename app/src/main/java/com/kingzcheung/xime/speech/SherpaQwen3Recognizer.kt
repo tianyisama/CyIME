@@ -11,13 +11,14 @@ import java.io.File
 /**
  * Qwen3-ASR 0.6B INT8 离线深度转写识别器（第三阶段精修 / 长录音与音视频导入）。
  *
- * 与键盘语音输入共享同一套 `filesDir/models/qwen3-asr-0.6b-int8` 模型目录与 [VoiceWords] 用户热词，
+ * 与键盘语音输入共享同一套 `filesDir/models/qwen3-asr-0.6b-int8` 模型目录（提示词不带用户词，见 [defaultHotwords]），
  * 按分块串行解码并在任务空闲或键盘麦克风抢占时立即释放，避免双大模型同时常驻内存。
  */
 internal class SherpaQwen3Recognizer(
     dir: File,
     hotwords: String = "",
     numThreads: Int = 3,
+    context: Context? = null,
 ) : Closeable {
 
     companion object {
@@ -39,17 +40,14 @@ internal class SherpaQwen3Recognizer(
             val step = (total + parts - 1) / parts
             return (0 until parts).map { i -> (i * step) until minOf(total, (i + 1) * step) }.filter { !it.isEmpty() }
         }
-        private const val MAX_HOTWORDS = 24
 
-        fun defaultHotwords(context: Context): String =
-            VoiceWords.forFiles(context.filesDir)
-                .asSequence()
-                .filter { it.user }
-                .map { it.text.trim() }
-                .filter { it.length in 2..24 }
-                .distinct()
-                .take(MAX_HOTWORDS)
-                .joinToString(",")
+        /**
+         * 千问提示词里不放用户词（2026-12-21 回放，同一批长段 ≤20 s 一块）：放 24 个用户词后，他本人的录音字错率
+         * 6.71→12.57%，网络长段 4.36→5.43%，只有那段视频 6.12→5.19%；字数没少，是词被硬塞进句子里。用户词只在
+         * SenseVoice 二遍里按声音把关后用（[VoiceWords]、[CtcHotwordSearch.searchGated]）。
+         */
+        @Suppress("UNUSED_PARAMETER")
+        fun defaultHotwords(context: Context): String = ""
 
         private fun requireFile(dir: File, relative: String): String =
             File(dir, relative).also {
@@ -77,7 +75,7 @@ internal class SherpaQwen3Recognizer(
                     hotwords = hotwords,
                 ),
                 numThreads = numThreads.coerceIn(1, 4),
-                provider = "cpu",
+                provider = SherpaProvider.cpuNoSpin(context),
             ),
         ),
     )

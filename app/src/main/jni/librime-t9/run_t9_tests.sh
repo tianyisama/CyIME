@@ -122,6 +122,8 @@ if [ -n "$ANDROID_SERIAL" ]; then
     REPO="$(cd "${SCRIPT_DIR}/../../../../.." && pwd)"
     REPO_FILES="app/src/main/jni/cmake/RimeDictionary.patch patches/cyime-librime.patch
         app/src/main/jni/cyime_rime/t9_sentence_rescore.cc app/src/main/jni/cyime_rime/t9_joint_decoder.cc
+        app/src/main/jni/cyime_rime/t9_script_options.cc
+        app/src/main/jni/librime_jni/candidate_policy.cc
         app/src/main/assets/rime_chinese/pinyin_14jian.schema.yaml app/src/main/assets/rime_chinese/double_pinyin_flypy_14jian.schema.yaml
         app/src/main/assets/rime_chinese/t9_pinyin.schema.yaml
         app/build-logic/tasks-chinese.gradle.kts"

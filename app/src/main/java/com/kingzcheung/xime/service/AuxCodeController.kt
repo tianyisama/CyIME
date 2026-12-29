@@ -92,6 +92,8 @@ internal class AuxCodeController(private val service: XimeInputMethodService) {
          * 只要布局能用辅助码就收，不看「笔画筛选」开关：这是用户在「键上滑动」里自己选的。
          */
         const val STROKE_FILTER_PREFIX = "stroke_filter:"
+        /** 展开候选页笔画栏旁的「逐字 / 末字」快速切换事件，保留已确认前缀、只重置未完成筛选。 */
+        const val TOGGLE_MODE_KEY = "aux_toggle_mode"
         /** 旧版合并开关（笔画+声调），仅用于向后兼容读取默认值；新版拆分为 [STROKE_KEY] 与 [TONE_KEY]。 */
         const val ENABLED_KEY = "aux_code_enabled"
         /** 笔画筛选开关（展开候选页底部五笔画 + 引导输入 hspnz + 无形码表时的双拼直接笔画），默认关。 */
@@ -110,6 +112,11 @@ internal class AuxCodeController(private val service: XimeInputMethodService) {
         const val UPPERCASE_KEY = "aux_code_uppercase"
         /** 全拼直接辅助（12-13，默认关）：全拼打完拼音直接接两码形码（xiaold → 小），只认拼音里不会出现的两码，完整拼音不受影响。 */
         const val FULL_PINYIN_AUTO_KEY = "aux_code_auto_full_pinyin"
+        /**
+         * 引导（分号、「辅」键、实体键盘 `）后筛哪个字：默认关 = 筛刚打完的最后一个字；开 = 1.15.109 的筛法，整串拼音打完后
+         * 从第一个字开始筛，选掉一段就清空辅助码、接着筛下一个。直接辅助、大写字母、数字声调、划笔画没有引导，照旧管最后一个字。
+         */
+        const val FROM_FIRST_KEY = "aux_code_from_first"
         /** 候选栏右侧显式显示独立「辅」按钮，默认关（仅在需要点「辅」键引导时打开）。 */
         const val CHIP_KEY = "aux_code_show_chip"
 
@@ -139,6 +146,25 @@ internal class AuxCodeController(private val service: XimeInputMethodService) {
         /** 已选形码表且未显式关闭过「分号键引导辅助码」时默认开启，全拼与双拼选表后可直接按 ; 引导辅助码。 */
         fun semicolonEnabled(prefs: android.content.SharedPreferences): Boolean =
             if (prefs.contains(SEMICOLON_KEY)) prefs.getBoolean(SEMICOLON_KEY, false) else hasShapeTable(prefs)
+
+        /**
+         * 筛选方式（逐字筛选 / 末字筛选）：
+         * 统一控制候选页笔画按钮、键盘手势笔画、「辅」键引导、分号引导及引导式形码/声调筛选；
+         * - 用户显式选过 [FROM_FIRST_KEY] 时始终尊重已保存值；
+         * - 已完成首次设置且在旧版配置过辅助码的老用户升级时保留原默认（末字筛选），避免突然改变习惯；
+         * - 新用户：九键、14 键、26 键等全拼默认「逐字筛选」（true），双拼默认「末字筛选」（false）。
+         */
+        fun isFromFirst(prefs: android.content.SharedPreferences, profile: InputProfile): Boolean {
+            if (prefs.contains(FROM_FIRST_KEY)) return prefs.getBoolean(FROM_FIRST_KEY, false)
+            val legacyAuxUser = prefs.getBoolean("setup_completed", false) && (
+                prefs.contains(ENABLED_KEY) ||
+                    prefs.contains(STROKE_KEY) ||
+                    prefs.contains(TONE_KEY) ||
+                    prefs.contains(SpellingPatches.AUX_CODE_KEY)
+                )
+            if (legacyAuxUser) return false
+            return profile.scheme == InputScheme.PINYIN
+        }
 
         fun enabled(prefs: android.content.SharedPreferences): Boolean =
             strokeEnabled(prefs) ||
@@ -174,12 +200,6 @@ internal class AuxCodeController(private val service: XimeInputMethodService) {
         }
 
         /**
-         * 点「辅」后是否弹出笔画+声调小键盘（[AuxCodePad]）：
-         * - 实体键盘或未开启「笔画与声调辅助」时绝不弹小键盘；
-         * - 已选字母形码表（小鹤/自然码）且当前布局支持敲字母/合并字母（26 键、14 键、自建合并键）时走键面形码，不弹小键盘；
-         * - 仅在开启「笔画与声调辅助」且（未选形码表，或当前为九键无法敲字母形码）时弹小键盘。
-         */
-        /**
          * 辅助码开关都关着时，进键前要不要清掉会话。键上划的笔画（只开了「键上滑动：笔画」）要一笔一笔累加到上屏，
          * 不能每个键都清（12-18 他：划一笔能筛，再划就「停了没反应」，每笔都只剩最后一笔）。
          */
@@ -187,6 +207,22 @@ internal class AuxCodeController(private val service: XimeInputMethodService) {
                                      strokeFilterAvailable: Boolean): Boolean =
             open || padOpen || (!session.isEmpty && !(strokeFilterAvailable && session.strokesOnly()))
 
+        /** 筛第一个字时，这些键是在候选里挑（空格、数字、翻页、移动），挑完还要接着筛，不收起引导。 */
+        internal fun picksCandidate(key: String, hardwareKeyCode: Int?): Boolean =
+            key == "space" || key.singleOrNull()?.isDigit() == true || hardwareKeyCode in PICKING_KEYS
+
+        private val PICKING_KEYS = setOf(
+            KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN,
+            KeyEvent.KEYCODE_TAB, KeyEvent.KEYCODE_PAGE_UP, KeyEvent.KEYCODE_PAGE_DOWN, KeyEvent.KEYCODE_MINUS,
+            KeyEvent.KEYCODE_EQUALS, KeyEvent.KEYCODE_LEFT_BRACKET, KeyEvent.KEYCODE_RIGHT_BRACKET,
+        )
+
+        /**
+         * 点「辅」后是否弹出笔画+声调小键盘（[AuxCodePad]）：
+         * - 实体键盘或未开启「笔画与声调辅助」时绝不弹小键盘；
+         * - 已选字母形码表（小鹤/自然码）且当前布局支持敲字母/合并字母（26 键、14 键、自建合并键）时走键面形码，不弹小键盘；
+         * - 仅在开启「笔画与声调辅助」且（未选形码表，或当前为九键无法敲字母形码）时弹小键盘。
+         */
         internal fun shouldUsePad(
             hardware: Boolean,
             strokeToneEnabled: Boolean,
@@ -207,6 +243,8 @@ internal class AuxCodeController(private val service: XimeInputMethodService) {
     private fun strokeOrToneOn(): Boolean = strokeOn() || toneOn()
 
     private fun semicolonTriggerOn(): Boolean = semicolonEnabled(prefs())
+
+    private fun fromFirst(): Boolean = isFromFirst(prefs(), service.uiState.value.inputProfile)
 
     private fun uppercaseAuxOn(): Boolean = prefs().getBoolean(UPPERCASE_KEY, false)
 
@@ -336,7 +374,7 @@ internal class AuxCodeController(private val service: XimeInputMethodService) {
         val result = service.rimeEngine.editAuxCode { input ->
             session.prune(input)
             // 九键删拼音不经 onResult：上一下删掉拼音后，小键盘这条在这里挪到新的结尾。
-            if (reopenPad && !session.isOpen && input.isNotEmpty()) session.toggle(input)
+            if (reopenPad && !session.isOpen && input.isNotEmpty()) session.toggle(input, fromFirst())
             reopenPad = false
             // 小键盘开着、这个字的码已经删空（12-13 平板走查 N3）：不收小键盘，这一下照常删拼音。
             // 以前删空后再按一下就收起小键盘，手指下一下落在主键盘的字母上（26 键是 o），连点删除一定会误打字母。
@@ -360,7 +398,8 @@ internal class AuxCodeController(private val service: XimeInputMethodService) {
     private fun shownStale(): Boolean {
         val shown = service.candidateState.value
         return label != session.label() || open != session.isOpen ||
-            shown.auxCodeLabel != label || shown.auxCodeOpen != open || (!session.isOpen && padOpen)
+            shown.auxCodeLabel != label || shown.auxCodeOpen != open ||
+            shown.auxCodeLeading != session.isLeading || (!session.isOpen && padOpen)
     }
 
     /**
@@ -383,6 +422,22 @@ internal class AuxCodeController(private val service: XimeInputMethodService) {
         val toneDigitCandidate = !hardware && tone != null && toneDigitsOn() &&
             service.keyboardViewModel.keyboardState.value !is com.kingzcheung.xime.ui.keyboard.KeyboardLayoutState.Number &&
             !service.keyRouter.unicodeCodeDigit(key) && !service.keyRouter.continuesPhraseCode(key)
+        if (key == TOGGLE_MODE_KEY) {
+            val next = !fromFirst()
+            prefs().edit().putBoolean(FROM_FIRST_KEY, next).apply()
+            // 中途切换筛选方式：保留已确认文字，只重置未完成的辅助码/笔画条件并刷新候选。
+            val hadCondition = !session.isEmpty || open || padOpen
+            reopenPad = false
+            session.reset()
+            val refreshed = if (hadCondition) {
+                service.rimeEngine.editAuxCode { "" }
+            } else {
+                null
+            }
+            refreshState()
+            if (refreshed != null) publish(refreshed)
+            return true
+        }
         val strokeFilter = key.startsWith(STROKE_FILTER_PREFIX)
         val candidate = key == KEY || key.startsWith(PAD_PREFIX) || strokeFilter || (key == SpellingPatches.AUX_CODE_TRIGGER && hardware) ||
             semicolonAux || toneDigitCandidate || (uppercaseChar != null && uppercaseAuxOn()) || !session.isEmpty
@@ -406,7 +461,10 @@ internal class AuxCodeController(private val service: XimeInputMethodService) {
             consumed = operate(key, tone, toneDigitCandidate, semicolonAux, uppercaseChar, hardware, hardwareEvent, isShifted, input, exactSwipe)
             if (!consumed) {
                 // 补码时按了别的键（空格、回车、标点、候选、Shift+大写字母）：先收起，键照常处理。
-                if (session.isOpen) { session.close(); closeAfter = true }
+                if (session.isOpen && !(session.isLeadingOpen && picksCandidate(key, hardwareEvent?.keyCode))) {
+                    session.close()
+                    closeAfter = true
+                }
                 return@editAuxCode null
             }
             session.spec(::allowed)
@@ -439,7 +497,7 @@ internal class AuxCodeController(private val service: XimeInputMethodService) {
         session.prune(input)
         when {
             key == KEY || key == SpellingPatches.AUX_CODE_TRIGGER || semicolonAux -> {
-                if (!session.toggle(input)) return input.isEmpty() && key == KEY
+                if (!session.toggle(input, fromFirst())) return input.isEmpty() && key == KEY
                 // 分号引导只在字母键盘上敲形码/五笔画 hspnz/数字声调，不把 26 键替换成小键盘；点候选栏「辅」才按需弹小键盘。
                 padOpen = session.isOpen && key == KEY && usesPad(hardware)
                 if (session.isOpen && !padOpen) {
@@ -465,12 +523,12 @@ internal class AuxCodeController(private val service: XimeInputMethodService) {
             key == BACK -> { session.backspace(input); return true }
             key.startsWith(STROKE_FILTER_PREFIX) -> {
                 val stroke = key.removePrefix(STROKE_FILTER_PREFIX).singleOrNull()?.uppercaseChar() ?: return true
-                session.addStrokeAtEnd(input, stroke)
+                session.addStroke(input, stroke, fromFirst())
                 return true
             }
             key.startsWith(PAD_PREFIX) -> {
                 val code = key.removePrefix(PAD_PREFIX).singleOrNull() ?: return true
-                if (!session.isOpen) session.toggle(input)
+                if (!session.isOpen) session.toggle(input, fromFirst())
                 when {
                     code in "hspnz" && strokeOn() -> session.add(code.uppercaseChar())
                     toneOfDigit(code) != null && toneOn() -> session.add(toneOfDigit(code)!!)
@@ -496,7 +554,7 @@ internal class AuxCodeController(private val service: XimeInputMethodService) {
                         return true
                     }
                     c.isDigit() -> {
-                        session.close()
+                        if (!session.isLeadingOpen) session.close()
                         return false
                     }
                     letter in 'a'..'z' && !padOpen -> {
@@ -526,10 +584,17 @@ internal class AuxCodeController(private val service: XimeInputMethodService) {
         val shown = label
         val padShown = padOpen
         val openShown = open
+        val leadingShown = session.isLeading
         service.mainHandler.post {
             val current = service.candidateState.value
-            if (current.auxCodeLabel != shown || current.auxCodePad != padShown || current.auxCodeOpen != openShown)
-                service.candidateState.value = current.copy(auxCodeLabel = shown, auxCodePad = padShown, auxCodeOpen = openShown)
+            if (current.auxCodeLabel != shown || current.auxCodePad != padShown ||
+                current.auxCodeOpen != openShown || current.auxCodeLeading != leadingShown)
+                service.candidateState.value = current.copy(
+                    auxCodeLabel = shown,
+                    auxCodePad = padShown,
+                    auxCodeOpen = openShown,
+                    auxCodeLeading = leadingShown,
+                )
         }
     }
 
@@ -597,7 +662,7 @@ internal class AuxCodeController(private val service: XimeInputMethodService) {
         if (reopenPad) {
             reopenPad = false
             session.prune(result.inputText)
-            if (result.inputText.isNotEmpty() && !session.isOpen) session.toggle(result.inputText)
+            if (result.inputText.isNotEmpty() && !session.isOpen) session.toggle(result.inputText, fromFirst())
             refreshState()
             return
         }
@@ -608,6 +673,19 @@ internal class AuxCodeController(private val service: XimeInputMethodService) {
             return
         }
         if (session.prune(result.inputText) || shownStale()) refreshState()
+    }
+
+    /**
+     * 选了候选、编码还没选完（选词事务里、刷新候选之前调用）：筛第一个字时清掉用过的辅助码，剩下的按没筛的重算一遍，
+     * 引导开着就接着筛下一个字。没这样筛时只看一个字段。
+     */
+    fun onPartialChoice() {
+        if (!session.isLeading) return
+        service.rimeEngine.editAuxCode { input ->
+            session.chosen(input)
+            session.spec(::allowed)
+        }
+        refreshState()
     }
 
     fun reset() {

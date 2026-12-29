@@ -20,6 +20,9 @@ import androidx.core.content.ContextCompat
 import com.kingzcheung.xime.speech.AsrModelManager
 import com.kingzcheung.xime.speech.RefineWindows
 import com.kingzcheung.xime.speech.SecondPassGate
+import com.kingzcheung.xime.speech.SenseVoiceCtc
+import com.kingzcheung.xime.speech.SenseVoiceQnn
+import com.kingzcheung.xime.speech.SherpaProvider
 import com.kingzcheung.xime.speech.SherpaQwen3Recognizer
 import com.kingzcheung.xime.speech.SpeechPlanner
 import com.kingzcheung.xime.speech.SpeechScenario
@@ -504,7 +507,7 @@ class TranscribeEngineService : Service() {
             try {
                 for (chunk in missing) {
                     if (ctl.cancel.get()) return
-                    val text = sense?.let { decodeSenseVoice(it, TranscribeStore.readWavSlice(wavFile, chunk.startSample, chunk.endSample)) }.orEmpty()
+                    val text = sense?.decode(TranscribeStore.readWavSlice(wavFile, chunk.startSample, chunk.endSample)).orEmpty()
                     segments += TranscribeSegment(
                         index = chunk.index,
                         startMs = chunk.startMs,
@@ -525,7 +528,7 @@ class TranscribeEngineService : Service() {
                     )
                 }
             } finally {
-                runCatching { sense?.release() }
+                runCatching { sense?.close() }
             }
         }
         val qwenDir = manager.qwen3Dir()
@@ -603,14 +606,14 @@ class TranscribeEngineService : Service() {
         )
         TranscribeStore.saveTask(this, task)
 
-        // 第一遍：SenseVoice 快速生成完整初稿（RTF ~0.04），跑完立刻释放，不与 Qwen3-ASR 同时占内存
+        // 第一遍：SenseVoice 快速生成完整初稿（RTF ~0.04；高通 NPU 就绪时走 Hexagon HTP），跑完立刻释放，不与 Qwen3-ASR 同时占内存
         if (senseDir != null) {
             val senseRecognizer = createSenseVoice(senseDir)
             try {
                 for (chunk in decoded.chunks) {
                     if (ctl.cancel.get()) return
                     val pcm = TranscribeStore.readWavSlice(wavFile, chunk.startSample, chunk.endSample)
-                    val text = decodeSenseVoice(senseRecognizer, pcm)
+                    val text = senseRecognizer.decode(pcm)
                     segments += TranscribeSegment(
                         index = chunk.index,
                         startMs = chunk.startMs,
@@ -630,7 +633,7 @@ class TranscribeEngineService : Service() {
                     )
                 }
             } finally {
-                runCatching { senseRecognizer.release() }
+                runCatching { senseRecognizer.close() }
             }
         } else {
             decoded.chunks.forEach { chunk ->
@@ -724,7 +727,7 @@ class TranscribeEngineService : Service() {
                     onlineStream = online?.createStream()
 
                     val stage2Text = if (sense != null && rawSamples.size >= 2_400) {
-                        val sv = decodeSenseVoice(sense, rawSamples)
+                        val sv = sense.decode(rawSamples)
                         if (streamingText.isNotBlank() && sv.isNotBlank()) {
                             secondGate.merge(streamingText, sv)
                         } else sv.ifBlank { streamingText }
@@ -838,7 +841,7 @@ class TranscribeEngineService : Service() {
         } finally {
             liveRefiner?.abort()
             runCatching { online?.release() }
-            runCatching { sense?.release() }
+            runCatching { sense?.close() }
         }
 
         // 第三阶段：录音停止并释放流式/初稿模型后，用 Qwen3-ASR 0.6B 串行深度精修各段
@@ -930,8 +933,12 @@ class TranscribeEngineService : Service() {
                         delay(500L)
                         continue
                     }
-                    val q = qwen ?: SherpaQwen3Recognizer(qwenDir, hotwords = hotwords, numThreads = LIVE_QWEN_THREADS)
-                        .also { qwen = it }
+                    val q = qwen ?: SherpaQwen3Recognizer(
+                        qwenDir,
+                        hotwords = hotwords,
+                        numThreads = LIVE_QWEN_THREADS,
+                        context = this@TranscribeEngineService,
+                    ).also { qwen = it }
                     val rate = TranscribeStore.SAMPLE_RATE.toLong()
                     val chunks = window.map { AudioChunk(it.index, it.startMs * rate / 1_000L, it.endMs * rate / 1_000L) }
                     val decisions = refineWindow(q, gate, wavFile, chunks, window.map { it.text })
@@ -1042,8 +1049,12 @@ class TranscribeEngineService : Service() {
                     pos++
                 }
 
-                val activeQwen = qwen ?: SherpaQwen3Recognizer(qwenDir, hotwords = hotwords, numThreads = QWEN_THREADS)
-                    .also { qwen = it }
+                val activeQwen = qwen ?: SherpaQwen3Recognizer(
+                    qwenDir,
+                    hotwords = hotwords,
+                    numThreads = QWEN_THREADS,
+                    context = this,
+                ).also { qwen = it }
                 val decisions = refineWindow(activeQwen, gate, wavFile, window, window.map { byIndex[it.index]?.text.orEmpty() })
                 refinedDone += window.size
 
@@ -1109,6 +1120,8 @@ class TranscribeEngineService : Service() {
             out
         }
         val raw = qwen.decode(pcm) // decode 已截掉结束符并清理
+        if (ThirdPassGate.windowLost(drafts, raw))
+            return drafts.map { ThirdPassGate.Decision(it.trim(), upgraded = false, rejectReason = "window_truncated") }
         val pieces = RefineWindows.splitByDrafts(drafts, raw)
         val decisions = drafts.indices.map { gate.refine(drafts[it], pieces[it]) }.toMutableList()
         val rejected = decisions.indices.filter { i ->
@@ -1137,31 +1150,61 @@ class TranscribeEngineService : Service() {
             },
         )
 
-    private fun createSenseVoice(dir: File): OfflineRecognizer = OfflineRecognizer(
-        config = OfflineRecognizerConfig(
-            modelConfig = OfflineModelConfig(
-                senseVoice = OfflineSenseVoiceModelConfig(
-                    model = File(dir, "model.int8.onnx").absolutePath,
-                    language = "auto",
-                    useInverseTextNormalization = true,
-                ),
-                tokens = File(dir, "tokens.txt").absolutePath,
-                numThreads = 2,
-            ),
-        ),
-    )
+    private interface SenseVoiceDraftRunner : java.io.Closeable {
+        fun decode(samples: FloatArray): String
+    }
 
-    private fun decodeSenseVoice(recognizer: OfflineRecognizer, samples: FloatArray): String {
-        if (samples.isEmpty()) return ""
-        val padded = if (samples.size < 4_000) samples.copyOf(4_000) else samples
-        val stream = recognizer.createStream()
-        return try {
-            stream.acceptWaveform(padded, TranscribeStore.SAMPLE_RATE)
-            recognizer.decode(stream)
-            val r = recognizer.getResult(stream)
-            cleanSenseVoiceText(r.text, r.lang, keepMarks = true).trim()
-        } finally {
-            stream.release()
+    private fun createSenseVoice(dir: File): SenseVoiceDraftRunner {
+        if (SenseVoiceQnn.isCandidate(this, dir)) {
+            val ctc = runCatching { SenseVoiceCtc(dir, threads = 2, context = this, language = "auto") }.getOrNull()
+            if (ctc != null) {
+                return object : SenseVoiceDraftRunner {
+                    override fun decode(samples: FloatArray): String {
+                        if (samples.isEmpty()) return ""
+                        val padded = if (samples.size < 4_000) samples.copyOf(4_000) else samples
+                        val r = ctc.run(padded)
+                        val ids = ArrayList<Int>()
+                        var prev = -1
+                        for (f in r.frames) {
+                            val id = f.ids[0]
+                            if (id != prev && id != SenseVoiceCtc.BLANK) ids.add(id)
+                            prev = id
+                        }
+                        return cleanSenseVoiceText(ctc.text(ids.toIntArray()), r.lang, keepMarks = true).trim()
+                    }
+                    override fun close() = ctc.close()
+                }
+            }
+        }
+        val recognizer = OfflineRecognizer(
+            config = OfflineRecognizerConfig(
+                modelConfig = OfflineModelConfig(
+                    senseVoice = OfflineSenseVoiceModelConfig(
+                        model = File(dir, "model.int8.onnx").absolutePath,
+                        language = "auto",
+                        useInverseTextNormalization = true,
+                    ),
+                    tokens = File(dir, "tokens.txt").absolutePath,
+                    numThreads = 2,
+                    provider = SherpaProvider.cpuNoSpin(this),
+                ),
+            ),
+        )
+        return object : SenseVoiceDraftRunner {
+            override fun decode(samples: FloatArray): String {
+                if (samples.isEmpty()) return ""
+                val padded = if (samples.size < 4_000) samples.copyOf(4_000) else samples
+                val stream = recognizer.createStream()
+                return try {
+                    stream.acceptWaveform(padded, TranscribeStore.SAMPLE_RATE)
+                    recognizer.decode(stream)
+                    val r = recognizer.getResult(stream)
+                    cleanSenseVoiceText(r.text, r.lang, keepMarks = true).trim()
+                } finally {
+                    stream.release()
+                }
+            }
+            override fun close() = recognizer.release()
         }
     }
 
@@ -1174,6 +1217,7 @@ class TranscribeEngineService : Service() {
                 ),
                 tokens = File(dir, "tokens.txt").absolutePath,
                 numThreads = 1,
+                provider = SherpaProvider.cpuNoSpin(this),
             ),
             enableEndpoint = false,
         ),

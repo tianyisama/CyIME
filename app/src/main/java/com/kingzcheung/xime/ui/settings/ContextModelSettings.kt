@@ -31,23 +31,33 @@ internal fun ContextModelSettings() {
     }
     SettingsSection(title = "前文预测") {
         Column(Modifier.selectableGroup()) {
-            (listOf(ContextPrediction.NATIVE to "原生排序") + ContextModelCatalog.models.map { it.id to it.name })
+            (listOf(ContextPrediction.NATIVE to "原生排序", ContextPrediction.SMART to "智能组合") + ContextModelCatalog.models.map { it.id to it.name })
                 .forEachIndexed { index, (id, name) ->
+                    val smart = id == ContextPrediction.SMART
+                    val asset = if (smart) ContextModelCatalog.LIGHT else id
+                    val available = id == ContextPrediction.NATIVE || asset in ready
                     if (index > 0) HorizontalDivider(Modifier.padding(horizontal = 16.dp))
                     Row(Modifier.fillMaxWidth().heightIn(min = 56.dp)
                         .testTag("context-model-$id")
-                        .selectable(selected == id, enabled = id == ContextPrediction.NATIVE || id in ready, role = Role.RadioButton) {
+                        .selectable(selected == id, enabled = available, role = Role.RadioButton) {
                             selected = id
                             ContextPrediction.select(context, id)
                         }.padding(start = 12.dp, end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                        RadioButton(selected == id, onClick = null, enabled = id == ContextPrediction.NATIVE || id in ready)
-                        Text(name, Modifier.weight(1f).padding(start = 8.dp))
-                        if (id != ContextPrediction.NATIVE && id !in ready) {
-                            when (val state = downloads[id]) {
+                        RadioButton(selected == id, onClick = null, enabled = available)
+                        Column(Modifier.weight(1f).padding(start = 8.dp, top = 10.dp, bottom = 10.dp)) {
+                            Text(name)
+                            if (smart) {
+                                val kind = if (ContextModelCatalog.STANDARD in ready) "标准前文模型" else "轻量前文模型"
+                                Text("整句用原生排序，单字、简拼和未打完的拼音用$kind",
+                                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                        if (!available) {
+                            when (val state = downloads[asset]) {
                                 is ModelDownloadState.Downloading -> CircularProgressIndicator(
                                     progress = { state.progress }, modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
                                 else -> TextButton(onClick = {
-                                    ModelManager.getModel(id)?.let { ModelManager.downloadModelInBackground(context, it) }
+                                    ModelManager.getModel(asset)?.let { ModelManager.downloadModelInBackground(context, it) }
                                 }) { Text(if (state is ModelDownloadState.Error) "重试" else "获取") }
                             }
                         }

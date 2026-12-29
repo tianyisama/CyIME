@@ -40,6 +40,23 @@ class ClipboardTranslatorTest {
         override fun download(from: String, to: String): String? = null
     }
 
+    /** 以前直接交给 OkHttp，抛出来的异常没人接：一打开翻译键盘就退出，异常文字里还带着整个密钥。 */
+    @Test fun aKeyOrHeaderWithChineseIsExplainedInsteadOfCrashing() {
+        fun check(vararg headers: Pair<String, String>) = ClipboardTranslator.unsendableHeader(mapOf(*headers))
+        assertNull(check("Content-Type" to "application/json", "Authorization" to "Bearer sk-abc_123.XYZ"))
+        val key = check("Authorization" to "Bearer sk-secret密钥")
+        assertEquals("密钥里有多余的文字，请重新粘贴密钥", key)
+        assertFalse(key!!.contains("sk-secret"))
+        assertTrue(check("Authorization" to "Bearer sk-abc", "X-Title" to "翻译")!!.contains("X-Title"))
+        assertNotNull(check("X-Title" to "a\nb"))
+        assertNull(check("X-Title" to "CyIME\tkeyboard ~"))
+        // 查过能发的，OkHttp 真的收
+        okhttp3.Request.Builder().url("https://example.com/").header("X-Title", "CyIME\tkeyboard ~").build()
+        org.junit.Assert.assertThrows(IllegalArgumentException::class.java) {
+            okhttp3.Request.Builder().url("https://example.com/").header("X-Title", "翻译")
+        }
+    }
+
     @Test fun onlineIsPreferredOverOfflineWhenApiConfigured() = runTest {
         val provider = OnlineTranslateProvider.OpenAi("https://api.example.com/v1", "gpt-4o-mini", "sk-test123456")
         val offline = FakeOffline()

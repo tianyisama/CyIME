@@ -47,13 +47,14 @@ engine:
     - punct_translator
     - reverse_lookup_translator
     - table_translator
-    - lua_translator@date_translator # 自定义系统变量输出
+    - lua_translator@*date_translator # 自定义系统变量输出
   filters:
     # 设置 › 中文输入 › 中文输出 的几项（时间日期、表情、符号名、化学式、繁体输出）五笔也要生效（12-14：设置写什么就做到什么，
     # 同笔画、仓颉、九键）。表按简体词查，放在转繁体之前。
     # 日文汉字、韩文汉字、粤语字（设置 › 中文输入，默认关）：五笔码表里也有（沢 伝 佢 …约 700 个），关着时不出，同仓颉、笔画，见 lua/cyime_char_lists.lua。
     - lua_filter@*cyime_char_lists
     - cyime_datetime
+    - simplifier@cyime_emoji_all
     - simplifier@emoji
     - simplifier@cyime_symbols
     - simplifier@cyime_chemistry
@@ -132,6 +133,11 @@ recognizer:
 emoji:
   option_name: emoji
   opencc_config: emoji.json
+  inherit_comment: false
+
+cyime_emoji_all:
+  option_name: cyime_emoji_all
+  opencc_config: cyime_emoji_all.json
   inherit_comment: false
 
 cyime_symbols:

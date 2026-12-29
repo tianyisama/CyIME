@@ -284,7 +284,8 @@ object T9Glide {
             val spelling = (if (doublePinyin == null) syllable else doublePinyin.code(syllable)) ?: return@mapNotNull null
             digits(spelling)?.let { Triple(syllable, spelling, it) }
         }
-        return codes.asSequence().filter { it != typed && GlideDecoder.collapseRepeats(it) == line }.distinct().flatMap { code ->
+        val topAlternatives = codes.take(3).toSet()
+        return codes.asSequence().filter { it != typed && (GlideDecoder.collapseRepeats(it) == line || it in topAlternatives) }.distinct().flatMap { code ->
             syllables.filter { (_, _, keys) -> code.startsWith(keys) && !typed.startsWith(keys) }
                 .sortedByDescending { it.third.length }
                 .map { (syllable, spelling, keys) -> LineReading(syllable, spelling, code, keys.length) }

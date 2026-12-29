@@ -238,9 +238,11 @@ object SetupGuidePlanner {
         SpeechModelCatalog.ZIPFORMER -> "旧版中文边说边出字"
         SpeechModelCatalog.ZIPFORMER_JA_INT8, SpeechModelCatalog.ZIPFORMER_JA -> "日语专用语音模型"
         BuiltinModelCatalog.SPEAKER_MODEL -> "字幕：说话人识别"
-        CandidateModelCatalog.NGRAM -> "整句模型（完整版）"
-        CandidateModelCatalog.NGRAM_SMALL -> "整句模型（精简版）"
+        CandidateModelCatalog.NGRAM -> "整句模型（旗舰版）"
+        CandidateModelCatalog.NGRAM_ENHANCED -> "整句模型（增强·推荐）"
+        CandidateModelCatalog.NGRAM_SMALL -> "整句模型（均衡版）"
         CandidateModelCatalog.NGRAM_LITE -> "整句模型（轻量版）"
+        CandidateModelCatalog.SECOND_OPINION -> "长句第二意见模型"
         CandidateModelCatalog.GRAMMAR -> "九键语法增强(旧)"
         HANDWRITING -> "手写识别"
         else -> id
@@ -455,7 +457,7 @@ object SetupGuidePlanner {
             else -> "${facts.device}剩余空间不到 3 GB，先用「停顿后出字」可少占 226 MB。"
         }
 
-        // 整句模型：完整 198 MB、精简 49 MB、小 24 MB。已经有哪一档就留哪一档。
+        // 整句模型：完整 214 MB、精简 49 MB、小 24 MB。已经有哪一档就留哪一档。
         // 全拼选了九键就是用九键，“用九键打字吗”那题不再问。用拼音打中文就要它：26 键全拼、双拼的整句也用。
         val usesModel = keepsSentenceModel(facts, answers)
         // 有内存焦虑用小模型；手机上只有更大的一档、又没联网下不了小模型时先留着，不让打字没模型可用。
@@ -463,11 +465,14 @@ object SetupGuidePlanner {
         var t9Model = if (!usesModel) null else when {
             saver && (liteReachable || CandidateModelCatalog.NGRAM_TIERS.none(::available)) -> CandidateModelCatalog.NGRAM_LITE
             CandidateModelCatalog.NGRAM in facts.installed && !veryTight -> CandidateModelCatalog.NGRAM
+            CandidateModelCatalog.NGRAM_ENHANCED in facts.installed && !veryTight -> CandidateModelCatalog.NGRAM_ENHANCED
             CandidateModelCatalog.NGRAM_SMALL in facts.installed -> CandidateModelCatalog.NGRAM_SMALL
             CandidateModelCatalog.NGRAM_LITE in facts.installed -> CandidateModelCatalog.NGRAM_LITE
             CandidateModelCatalog.NGRAM in facts.inPackage && !veryTight -> CandidateModelCatalog.NGRAM
+            CandidateModelCatalog.NGRAM_ENHANCED in facts.inPackage && !veryTight -> CandidateModelCatalog.NGRAM_ENHANCED
             // 12-02 他：新下的让人在小模型和完整模型里选（[asksSentenceModel]），强烈推荐小模型，默认就是它。
             answers.sentenceModel == CandidateModelCatalog.NGRAM && !tight -> CandidateModelCatalog.NGRAM
+            answers.sentenceModel == CandidateModelCatalog.NGRAM_ENHANCED && !tight -> CandidateModelCatalog.NGRAM_ENHANCED
             else -> CandidateModelCatalog.NGRAM_LITE
         }
 
@@ -492,6 +497,8 @@ object SetupGuidePlanner {
                 { if (xasr) { xasr = false; true } else false },
                 { if (streaming && !available(SpeechModelCatalog.PARAFORMER)) { streaming = false; true } else false },
                 { if (t9Model == CandidateModelCatalog.NGRAM && !available(CandidateModelCatalog.NGRAM)) {
+                    t9Model = CandidateModelCatalog.NGRAM_LITE; true } else false },
+                { if (t9Model == CandidateModelCatalog.NGRAM_ENHANCED && !available(CandidateModelCatalog.NGRAM_ENHANCED)) {
                     t9Model = CandidateModelCatalog.NGRAM_LITE; true } else false },
             )
             var downgraded = false
@@ -564,8 +571,9 @@ object SetupGuidePlanner {
         SpeechModelCatalog.ZIPFORMER_JA_INT8, SpeechModelCatalog.ZIPFORMER_JA -> "保留当前使用的日语识别模型。"
         BuiltinModelCatalog.SPEAKER_MODEL -> "用于区分字幕中的说话人。"
         CandidateModelCatalog.NGRAM -> "根据常用表达调整整句候选顺序，支持九键、14 键、26 键和双拼。"
+        CandidateModelCatalog.NGRAM_ENHANCED -> "默认推荐整句模型，支持九键、14 键、26 键和双拼，占用约 96 MB。"
         CandidateModelCatalog.NGRAM_SMALL -> "支持九键、14 键、26 键和双拼，占用约 49 MB。"
-        CandidateModelCatalog.NGRAM_LITE -> "支持九键、14 键、26 键和双拼，占用 24 MB。"
+        CandidateModelCatalog.NGRAM_LITE -> "支持九键、14 键、26 键和双拼，占用约 16 MB。"
         HANDWRITING -> "手写输入所需，占用 7 MB。"
         else -> ""
     }
@@ -577,8 +585,8 @@ object SetupGuidePlanner {
             SpeechModelCatalog.PARAFORMER -> "优先节省内存：先用「停顿后出字」。以后可在语音设置中再下载边说边出字的模型。".takeIf { voiceNeeded }
             SpeechModelCatalog.XASR -> "优先节省内存：移除整句定稿模型（136 MB）。可在语音设置中重新下载。"
                 .takeIf { answers.voice != VoiceUse.NEVER }
-            CandidateModelCatalog.NGRAM, CandidateModelCatalog.NGRAM_SMALL ->
-                "优先节省内存：改用轻量版整句模型（24 MB）。".takeIf { t9Model == CandidateModelCatalog.NGRAM_LITE }
+            CandidateModelCatalog.NGRAM, CandidateModelCatalog.NGRAM_ENHANCED, CandidateModelCatalog.NGRAM_SMALL ->
+                "优先节省内存：改用轻量版整句模型（16 MB）。".takeIf { t9Model == CandidateModelCatalog.NGRAM_LITE }
             else -> null
         }
     }
@@ -601,7 +609,7 @@ object SetupGuidePlanner {
             else -> "未使用日语识别。"
         }
         BuiltinModelCatalog.SPEAKER_MODEL -> "未启用字幕。"
-        CandidateModelCatalog.NGRAM, CandidateModelCatalog.NGRAM_SMALL, CandidateModelCatalog.NGRAM_LITE ->
+        CandidateModelCatalog.NGRAM, CandidateModelCatalog.NGRAM_ENHANCED, CandidateModelCatalog.NGRAM_SMALL, CandidateModelCatalog.NGRAM_LITE ->
             if (t9Model == null) "未使用拼音输入。" else "仅保留所选版本的整句模型。"
         CandidateModelCatalog.GRAMMAR -> if (t9Model == null) "未使用拼音输入。" else "已使用整句模型，无需此模型。"
         else -> ""
@@ -617,9 +625,11 @@ object SetupGuidePlanner {
         SpeechModelCatalog.ZIPFORMER_JA_INT8 -> "Zipformer · 日语轻量"
         SpeechModelCatalog.ZIPFORMER_JA -> "Zipformer · 日语原版"
         BuiltinModelCatalog.SPEAKER_MODEL -> "声纹模型"
-        CandidateModelCatalog.NGRAM -> "整句模型（完整版）"
-        CandidateModelCatalog.NGRAM_SMALL -> "整句模型（精简版）"
+        CandidateModelCatalog.NGRAM -> "整句模型（旗舰版）"
+        CandidateModelCatalog.NGRAM_ENHANCED -> "整句模型（增强·推荐）"
+        CandidateModelCatalog.NGRAM_SMALL -> "整句模型（均衡版）"
         CandidateModelCatalog.NGRAM_LITE -> "整句模型（轻量版）"
+        CandidateModelCatalog.SECOND_OPINION -> "长句第二意见模型"
         CandidateModelCatalog.GRAMMAR -> "九键语法增强"
         HANDWRITING -> "手写模型"
         else -> ""
@@ -632,7 +642,8 @@ object SetupGuidePlanner {
         SpeechModelCatalog.SENSEVOICE, SpeechModelCatalog.PARAFORMER, SpeechModelCatalog.XASR, SpeechModelCatalog.QWEN3_ASR_06B, SpeechModelCatalog.ZIPFORMER,
         SpeechModelCatalog.ZIPFORMER_JA_INT8, SpeechModelCatalog.ZIPFORMER_JA -> "语音"
         BuiltinModelCatalog.SPEAKER_MODEL -> "字幕"
-        CandidateModelCatalog.NGRAM, CandidateModelCatalog.NGRAM_SMALL, CandidateModelCatalog.NGRAM_LITE, CandidateModelCatalog.GRAMMAR -> "整句"
+        CandidateModelCatalog.NGRAM, CandidateModelCatalog.NGRAM_ENHANCED, CandidateModelCatalog.NGRAM_SMALL,
+        CandidateModelCatalog.NGRAM_LITE, CandidateModelCatalog.SECOND_OPINION, CandidateModelCatalog.GRAMMAR -> "整句"
         HANDWRITING -> "手写"
         else -> ""
     }

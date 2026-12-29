@@ -16,6 +16,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
@@ -82,6 +83,10 @@ data class BubbleDrawData(
     val reveal: Float = 1f,
     /** 整个气泡的透明度，出现和松手淡出用。 */
     val alpha: Float = 1f,
+    val glassEnabled: Boolean = false,
+    val liquidGlass: Boolean = false,
+    val isDark: Boolean = false,
+    val densityScale: Float = 1f,
 )
 
 /** 按压气泡抬起后的滞留时长：随抬起瞬间消失看不清键位提示（主流输入法约 50~80ms），取中值。 */
@@ -194,6 +199,9 @@ fun rememberSwipeBubbleDrawData(
     accentColor: Color = Color(0xFF8F73E2),
     keyWidth: Float,
     keyboardWidth: Float,
+    glassEnabled: Boolean = false,
+    liquidGlass: Boolean = false,
+    isDark: Boolean = keyTextColor.luminance() > 0.5f,
 ): BubbleDrawData? {
     val context = LocalContext.current
     val showPressBubble = LocalKeyboardInputPreferences.current.showPressBubble
@@ -216,7 +224,10 @@ fun rememberSwipeBubbleDrawData(
     }
 
     return measureSwipeBubble(swipeState, keyBounds, keyBackgroundColor, keyTextColor, accentColor,
-        keyWidth, keyboardWidth, LocalDensity.current, bubbleReferenceHeightDp(), longPressIconBitmaps)
+        keyWidth, keyboardWidth, LocalDensity.current, bubbleReferenceHeightDp(), longPressIconBitmaps,
+        glassEnabled = glassEnabled && !swipeState.isDanger,
+        liquidGlass = liquidGlass && !swipeState.isDanger,
+        isDark = isDark)
 }
 
 @Composable
@@ -226,7 +237,9 @@ internal fun bubbleReferenceHeightDp() =
 internal fun measureSwipeBubble(swipeState: SwipeState, keyBounds: Rect, keyBackgroundColor: Color,
     keyTextColor: Color, accentColor: Color, keyWidth: Float, keyboardWidth: Float, density: Density,
     referenceHeightDp: Float, longPressIconBitmaps: List<Bitmap> = emptyList(),
-    keyLabelTypeface: Typeface = AppFonts.keyLabelTypeface): BubbleDrawData? {
+    keyLabelTypeface: Typeface = AppFonts.keyLabelTypeface,
+    glassEnabled: Boolean = false, liquidGlass: Boolean = false,
+    isDark: Boolean = keyTextColor.luminance() > 0.5f): BubbleDrawData? {
     val isLongPressMode = swipeState.isLongPress && swipeState.longPressItems.isNotEmpty()
     val displayText = if (isLongPressMode) null
         else if (swipeState.isPressed) swipeState.pressedText
@@ -347,6 +360,10 @@ internal fun measureSwipeBubble(swipeState: SwipeState, keyBounds: Rect, keyBack
         accentArgb = accentArgb,
         gapPx = gapPx,
         capsulePadPx = capsulePadPx,
+        glassEnabled = glassEnabled,
+        liquidGlass = liquidGlass,
+        isDark = isDark,
+        densityScale = density.density,
     )
 }
 
@@ -370,7 +387,10 @@ internal fun paintSwipeBubble(canvas: android.graphics.Canvas, data: BubbleDrawD
         val bodyRight = lerp(startCenter + startWidth / 2f, fullRight, reveal)
         val radius = data.bodyHeightPx / 2f
         bubbleFillPaint.color = fade(data.bgColor, alpha)
-        if (data.isLongPressMode) {
+        if (data.glassEnabled) {
+            // 半透明玻璃不画底层实心阴影（否则阴影从半透明底板下透出来整块发灰），改为玻璃高光边与顶部微光。
+            bubbleFillPaint.clearShadowLayer()
+        } else if (data.isLongPressMode) {
             bubbleFillPaint.setShadowLayer(
                 data.shadowRadiusPx * 0.75f,
                 0f,
@@ -381,6 +401,20 @@ internal fun paintSwipeBubble(canvas: android.graphics.Canvas, data: BubbleDrawD
             bubbleFillPaint.setShadowLayer(data.shadowRadiusPx, 0f, 0f, fade(SHADOW_COLOR, alpha))
         }
         canvas.drawRoundRect(bodyLeft, 0f, bodyRight, data.bodyHeightPx, radius, radius, bubbleFillPaint)
+        if (data.glassEnabled) {
+            paintFloatingGlassRim(
+                canvas = canvas,
+                left = bodyLeft,
+                top = 0f,
+                right = bodyRight,
+                bottom = data.bodyHeightPx,
+                radius = radius,
+                isDark = data.isDark,
+                liquidGlass = data.liquidGlass,
+                alpha = alpha,
+                density = data.densityScale,
+            )
+        }
 
         // 长按胶囊依靠键盘压暗遮罩与正上方实心高亮圆对齐锚点，不再画脱离的小三角；仅普通单键按压浮标保留指向尖角。
         val keyTop = data.bodyHeightPx + data.gapPx

@@ -30,8 +30,8 @@ enum class LayoutFeature(
     SYLLABLE_RAIL("左栏选读音", PINYIN_FAMILY, setOf(LayoutNeed.LETTER_KEYS)),
     /** 「辅」键 / 实体键盘 ` 后面接形码、笔画、声调筛字。 */
     AUX_CODE("辅助码", PINYIN_FAMILY, setOf(LayoutNeed.LETTER_OR_DIGIT_KEYS)),
-    /** 中文滑行输入（字母键上划过一串字母出词）。 */
-    CHINESE_GLIDE("中文滑行输入", PINYIN_FAMILY + InputScheme.EXTERNAL, setOf(LayoutNeed.ONE_KEY_PER_LETTER)),
+    /** 中文滑行输入（字母键、14/17/18 键、乱序十七与自建合并键上划过一串编码出词）。 */
+    CHINESE_GLIDE("中文滑行输入", PINYIN_FAMILY + InputScheme.EXTERNAL, setOf(LayoutNeed.LETTER_KEYS, LayoutNeed.TAP_EXTENDS_CODE)),
     /** 键上滑动选了「笔画筛选」：打拼音时在键上划横竖撇点折筛字（12-13 按键盘选，见 ui/keyboard/KeySlides）。 */
     KEY_SLIDE_STROKE("打拼音时划笔画", PINYIN_FAMILY, setOf(LayoutNeed.LETTER_OR_DIGIT_KEYS)),
     /** 键上滑动选了「键盘手写」：在字母键上直接写字（12-13 起合并键也能，GitHub 1044）。 */
@@ -43,7 +43,7 @@ enum class LayoutFeature(
     PEN_KEYBOARD_INK("键盘上用笔写字", ALL_SCHEMES, setOf(LayoutNeed.TYPED_KEYS)),
     /** 按住删除键连删以后下滑撤回，放回这次连删掉的字（12-07 长按优化）。每种布局都有删除键，什么都不要求。 */
     HELD_DELETE_UNDO("按住删除连删后下滑撤回", ALL_SCHEMES, emptySet()),
-    /** 长按删除候选以后键盘顶上 3 秒「撤销」（12-07 长按优化）。候选栏各布局共用。 */
+    /** 长按删除候选以后键盘顶上 2 秒「撤销」（12-07 长按优化）。候选栏各布局共用。 */
     FORGET_UNDO("删除候选后撤销", ALL_SCHEMES, emptySet()),
     /**
      * 记住上次停在的数字/符号页（群友 12-13）：数字键盘、符号面板是各布局共用的同一块，记的是页不是键，
@@ -83,7 +83,17 @@ enum class LayoutFeature(
     KEY_CURSOR("左右滑移动光标", ALL_SCHEMES, setOf(LayoutNeed.LETTER_OR_DIGIT_KEYS, LayoutNeed.FREE_LEFT_RIGHT)),
     /** 「键上手势 › 左右滑选字母 / 拂动选字母」（12-18）：一个键上有几个字母，滑出其中一个。 */
     KEY_LETTER_SLIDE("键上滑出选字母", CHINESE_SCHEMES, setOf(LayoutNeed.SLIDE_OUT_LETTERS)),
+    /**
+     * 打着中文时字母键上滑、下滑、长按打的数字接在打的字母后面原样上屏（群友 12-19：h2o、bo1bo2、s1s 连着打，
+     * 打 h 上滑 2 成了「和2」）。数字行照旧先上屏候选（11-21 误触），见 ImeTextCommit.literalSubmission。
+     * 要 26 个字母各占一个键：合并键、九键、笔画、注音送进引擎的是键码，原样上屏不是用户按的字母，照旧先上屏候选。
+     */
+    CORNER_DIGIT_AFTER_LETTERS("打着中文时角标数字接在字母后面", LETTER_CODE_SCHEMES, setOf(LayoutNeed.ONE_KEY_PER_LETTER)),
 }
+
+/** 编码就是键上字母的中文方案（拼音、双拼、五笔、导入方案）；仓颉键上是字根，不算。 */
+private val LETTER_CODE_SCHEMES: Set<InputScheme> get() = setOf(InputScheme.PINYIN, InputScheme.DOUBLE_PINYIN, InputScheme.WUBI,
+    InputScheme.WUBI_PINYIN, InputScheme.EXTERNAL)
 
 private val PINYIN_FAMILY: Set<InputScheme> get() = setOf(InputScheme.PINYIN, InputScheme.DOUBLE_PINYIN)
 
@@ -221,7 +231,7 @@ object LayoutFeatures {
             "九键用自己的纠错（设置里「九键纠错」），按数字键算") { t, _ -> t.tap == TapCode.DIGIT },
         LayoutException(LayoutFeature.PAUSE_CORRECTION, "有合并键的布局（除 14 键全拼）：17/18 键、自建十八键等、14 键双拼",
             LayoutExceptionKind.NOT_YET,
-            "引擎补漏键、打反是按每键一个字母（或 14 键全拼的大写代表字母）写的；合并键送代表字母，补进去的字母要换成代表字母，引擎还没做") { t, s ->
+            "引擎补漏键、打反是按每键一个字母（或 14 键全拼的大写代表字母）写的；合并键送代表字母，补进去的字母要换成代表字母，引擎还没做。14 键双拼、自建合并键停一下照样整理整句，只是不补查") { t, s ->
             t.mergedKeys && !(t.tap == TapCode.MERGED_CAPITAL && s == InputScheme.PINYIN)
         },
         LayoutException(LayoutFeature.SYLLABLE_RAIL, "九键", LayoutExceptionKind.OTHER_ENTRY,
@@ -232,8 +242,6 @@ object LayoutFeatures {
             "九键英文一个键三四个字母，长按出这个键的大写、数字、小写，是九键自己的一套") { t, _ ->
             t.tap == TapCode.DIGIT
         },
-        LayoutException(LayoutFeature.CHINESE_GLIDE, "有合并键的布局（14/17/18 键、自建十八键等）", LayoutExceptionKind.NOT_YET,
-            "一个键上几个字母，滑过的轨迹要像九键滑行那样按键组解码，还没做") { t, _ -> t.mergedKeys },
         LayoutException(LayoutFeature.KEY_LETTER_SLIDE, "内置 17/18 键、导入的合并键布局", LayoutExceptionKind.NOT_YET,
             "这些方案的编码要么整条是原字母、要么整条换成每个键的代表字母，滑出的右边字母和别的键混在一个音节里对不上，引擎还没做") { t, _ ->
             t.mergedKeys && !t.slideOutLetters

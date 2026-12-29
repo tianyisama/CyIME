@@ -3,6 +3,7 @@ package com.kingzcheung.xime.settings
 import android.content.Context
 import android.util.Log
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -82,7 +83,7 @@ object SchemaManifestManager {
         withContext(Dispatchers.IO) {
             val file = getRegistryFile(context)
             file.parentFile?.mkdirs()
-            file.writeText(registry.toString(2))
+            CellDictionaryStore.writeAtomic(file, registry.toString(2))
         }
     }
 
@@ -103,7 +104,7 @@ object SchemaManifestManager {
         withContext(Dispatchers.IO) {
             val file = getManifestFile(context, schemeId)
             file.parentFile?.mkdirs()
-            file.writeText(manifest.toString(2))
+            CellDictionaryStore.writeAtomic(file, manifest.toString(2))
         }
     }
 
@@ -206,7 +207,19 @@ object SchemaManifestManager {
         context: Context, schemeId: String, displayName: String, version: String,
         fromMarket: Boolean, staged: File, targets: List<String>,
         overwriteUserConfig: Boolean = false,
-    ): List<String> {
+    ): List<String> = installStagedFiles(context, schemeId, displayName, version, fromMarket, staged, targets,
+        overwriteUserConfig) { it }
+
+    /**
+     * 同上，[finish] 是文件和清单都写好以后还要做的事（下载依赖、登记、启用）。它失败或被取消也整个退回：
+     * 不然说着「安装失败」，盘上却留着装了一半、没登记也没启用的方案（已知反例 CE-005）。
+     */
+    internal suspend fun <T> installStagedFiles(
+        context: Context, schemeId: String, displayName: String, version: String,
+        fromMarket: Boolean, staged: File, targets: List<String>,
+        overwriteUserConfig: Boolean = false,
+        finish: suspend (List<String>) -> T,
+    ): T {
         val rimeDir = SchemaManager.getRimeDir(context)
         val registryBefore = loadRegistry(context).toString()
         val manifestBefore = loadManifest(context, schemeId)?.toString()
@@ -249,16 +262,32 @@ object SchemaManifestManager {
             check(createManifest(context, schemeId, displayName, version, fromMarket, installed)) {
                 "无法保存安装清单"
             }
-            return installed
+            return finish(installed)
         } catch (failure: Exception) {
-            for ((name, hash) in priorFiles) {
-                val dest = safeTarget(rimeDir, name)
-                if (hash == null) dest.delete()
-                else versionFile(context, hash).copyTo(dest, overwrite = true)
+            // 离开页面取消的，这里的协程已经取消：不隔开，下面第一处挂起就再抛一次，退到一半停下。
+            withContext(NonCancellable) {
+                // 一样退不回去不连累别的。
+                suspend fun undo(what: String, step: suspend () -> Unit) = try { step() } catch (e: Exception) {
+                    Log.e(TAG, "rollback of $schemeId: $what failed", e)
+                }
+                for ((name, hash) in priorFiles) undo(name) {
+                    val dest = safeTarget(rimeDir, name)
+                    if (hash == null) dest.delete()
+                    else versionFile(context, hash).copyTo(dest, overwrite = true)
+                }
+                undo("registry") {
+                    // 只退自己写的那几个文件；[finish] 里下载的依赖登记过的留着。
+                    val before = JSONObject(registryBefore).optJSONObject("files") ?: JSONObject()
+                    val now = loadRegistry(context)
+                    val files = now.optJSONObject("files") ?: JSONObject()
+                    for (name in priorFiles.keys) before.optJSONObject(name)?.let { files.put(name, it) } ?: files.remove(name)
+                    saveRegistry(context, now.put("files", files))
+                }
+                undo("manifest") {
+                    if (manifestBefore == null) deleteManifest(context, schemeId)
+                    else saveManifest(context, schemeId, JSONObject(manifestBefore))
+                }
             }
-            saveRegistry(context, JSONObject(registryBefore))
-            if (manifestBefore == null) deleteManifest(context, schemeId)
-            else saveManifest(context, schemeId, JSONObject(manifestBefore))
             throw failure
         }
     }
@@ -710,8 +739,8 @@ object SchemaManifestManager {
         entry.put("sha256", hash).put("size", destination.length())
         manifestFiles.put(relative, JSONObject().put("sha256", hash).put("size", destination.length()))
         copyToBuiltinBackup(destination, SchemaManager.getMarketDir(context, BUILTIN_PACKAGE_ID), relative)
-        manifestFile.writeText(manifest.toString(2))
-        registryFile.writeText(registry.toString(2))
+        CellDictionaryStore.writeAtomic(manifestFile, manifest.toString(2))
+        CellDictionaryStore.writeAtomic(registryFile, registry.toString(2))
     }
 
     /** 启动升级只允许更新仍由 builtin 单独管理且未被用户修改的旧文件。 */

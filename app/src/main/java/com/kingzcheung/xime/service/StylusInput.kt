@@ -9,9 +9,13 @@ import android.content.res.Configuration
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewGroup
+import android.view.Window
 import android.view.inputmethod.CursorAnchorInfo
+import android.widget.FrameLayout
 import androidx.annotation.RequiresApi
 import androidx.core.content.ContextCompat
 import com.kingzcheung.xime.handwriting.HandwritingEngine
@@ -79,6 +83,8 @@ internal class StylusFieldInk(
     private val context: Context,
     private val scope: CoroutineScope,
     private val host: Host,
+    private val recognizeOverride: (suspend (List<List<StrokePoint>>) -> List<OverlappedHandwritingRecognizer.Segment>)? = null,
+    private val hasModelOverride: (() -> Boolean)? = null,
 ) {
     interface Host {
         val enabled: Boolean
@@ -96,8 +102,14 @@ internal class StylusFieldInk(
         suspend fun performGesture(plan: StylusGesturePlan): Boolean = false
         suspend fun performInsertTextGesture(point: ScreenPoint, text: String): Boolean = false
         fun commit(text: String)
+        /** 原地替换刚上屏的文字（仅在核对光标前文本与 [expectedText] 完全一致时执行，绝不误删）。 */
+        fun replaceJustCommitted(expectedText: String, replacement: String): Boolean = false
+        /** 认出的字上屏前的写法：中文开着「繁體輸出」时转成正体（同手写板、语音，#1295），其他时候原样。 */
+        fun shown(text: String): String = text
         fun finish()
         fun finishConnectionless(text: CharSequence) { finish() }
+        /** 屏幕坐标是否落在当前可见的软键盘/工具栏区域内：若落点在键盘或工具栏上，立即结束输入框直写，绝不当成笔迹。 */
+        fun isPointOnKeyboard(rawX: Float, rawY: Float): Boolean = false
     }
 
     private sealed interface PendingResolution {
@@ -110,14 +122,33 @@ internal class StylusFieldInk(
             val plan: StylusGesturePlan.InsertHandwrittenText,
             val segments: List<OverlappedHandwritingRecognizer.Segment>,
         ) : PendingResolution
+
+        /** 等下一个字时用笔点了别处：不认，马上结束手写。 */
+        data object TapElsewhere : PendingResolution
     }
 
+    /** 认完一个字后等下一个字（#1202）。 */
+    private val followUp = StylusFollowUp(scope)
+    /** 正在认、刚认完的那一批笔迹：认完上屏时笔迹已经清掉，靠它知道字写在哪。 */
+    private var recognizedInk: List<List<StrokePoint>> = emptyList()
+
     private val mutex = Mutex()
+    private val chineseRecognizer = OverlappedHandwritingRecognizer(
+        hanWideRatio = OverlappedHandwritingRecognizer.HAN_WIDE_RATIO,
+    )
+    private var container: FrameLayout? = null
     private var view: StylusInkView? = null
+    private var correctionBar: StylusCorrectionBarView? = null
+    private var wrappedWindow: Window? = null
+    private var activeStylusSession = false
     private var connectionless = false
     private var pendingResolution: PendingResolution? = null
     var latestAnchorInfo: CursorAnchorInfo? = null
         private set
+
+    internal val inkViewForTest: StylusInkView? get() = view
+    internal val correctionBarForTest: StylusCorrectionBarView? get() = correctionBar
+    internal val sessionForTest: HandwritingInputSession get() = session
 
     private val gesturePlaceholderSegment = listOf(
         OverlappedHandwritingRecognizer.Segment(
@@ -143,7 +174,7 @@ internal class StylusFieldInk(
     private val session: HandwritingInputSession = HandwritingInputSession(
         scope = scope,
         pauseMillis = ::effectivePauseMs,
-        recognize = { strokes ->
+        recognize = recognizing@{ strokes ->
             val (screenOffset, editorSnap, isConnless) = withContext(Dispatchers.Main.immediate) {
                 Triple(
                     view?.screenOffset() ?: ScreenPoint(0f, 0f),
@@ -151,21 +182,32 @@ internal class StylusFieldInk(
                     connectionless,
                 )
             }
+            recognizedInk = strokes
+            if (!isConnless && followUp.isTapElsewhere(strokes, currentDensity())) {
+                pendingResolution = PendingResolution.TapElsewhere
+                return@recognizing gesturePlaceholderSegment
+            }
             val plan = if (isConnless) null else {
                 val screenStrokes = StylusHandwritingGestures.offsetStrokesToScreen(strokes, screenOffset.x, screenOffset.y)
                 StylusHandwritingGestures.classify(screenStrokes, currentDensity(), editorSnap)
             }
             when (plan) {
                 is StylusGesturePlan.InsertHandwrittenText -> {
-                    val contentSegments = recognizeForLanguage(
-                        context, host.activeLanguage(), strokes.drop(1), host.pauseMs, mutex,
+                    val contentStrokes = strokes.drop(1)
+                    val contentSegments = recognizeOverride?.invoke(contentStrokes) ?: recognizeForLanguage(
+                        context, host.activeLanguage(), contentStrokes, host.pauseMs, mutex,
+                        chineseRecognizer = chineseRecognizer,
                     )
                     pendingResolution = PendingResolution.InsertText(plan, contentSegments)
                     contentSegments.ifEmpty { gesturePlaceholderSegment }
                 }
                 null -> {
                     pendingResolution = null
-                    recognizeForLanguage(context, host.activeLanguage(), strokes, host.pauseMs, mutex)
+                    recognizeOverride?.invoke(strokes)
+                        ?: recognizeForLanguage(
+                            context, host.activeLanguage(), strokes, host.pauseMs, mutex,
+                            chineseRecognizer = chineseRecognizer,
+                        )
                 }
                 else -> {
                     pendingResolution = PendingResolution.DirectGesture(plan, strokes)
@@ -181,6 +223,10 @@ internal class StylusFieldInk(
                 null -> commitRecognizedSegments(segments)
                 is PendingResolution.DirectGesture -> handleDirectGesture(resolution)
                 is PendingResolution.InsertText -> handleInsertTextGesture(resolution)
+                PendingResolution.TapElsewhere -> {
+                    view?.invalidate()
+                    if (!hasInk()) finishActiveSession()
+                }
             }
         },
         onKey = {},
@@ -188,10 +234,74 @@ internal class StylusFieldInk(
 
     private fun hasInk(): Boolean = session.strokes.isNotEmpty() || session.currentStroke.isNotEmpty()
 
+    private fun dismissCorrectionBar() {
+        correctionBar?.dismiss()
+    }
+
+    private fun inkBoundsOf(strokes: List<List<StrokePoint>>): FloatArray? {
+        var x0 = Float.POSITIVE_INFINITY
+        var y0 = Float.POSITIVE_INFINITY
+        var x1 = Float.NEGATIVE_INFINITY
+        var y1 = Float.NEGATIVE_INFINITY
+        var any = false
+        for (st in strokes) {
+            for (pt in st) {
+                any = true
+                if (pt.x < x0) x0 = pt.x
+                if (pt.y < y0) y0 = pt.y
+                if (pt.x > x1) x1 = pt.x
+                if (pt.y > y1) y1 = pt.y
+            }
+        }
+        return if (any) floatArrayOf(x0, y0, x1, y1) else null
+    }
+
+    private fun showCorrectionOffer(offer: StylusCorrectionPlanner.Offer, anchorInk: List<List<StrokePoint>>) {
+        val bar = correctionBar ?: return
+        val hostView = container ?: view ?: return
+        val cw = hostView.width.takeIf { it > 0 } ?: context.resources.displayMetrics.widthPixels
+        val ch = hostView.height.takeIf { it > 0 } ?: context.resources.displayMetrics.heightPixels
+        val bounds = inkBoundsOf(anchorInk)
+        bar.show(
+            offer = offer,
+            inkBounds = bounds,
+            containerWidth = cw,
+            containerHeight = ch,
+            onPick = { alt ->
+                val cur = bar.activeOffer ?: return@show
+                val replaced = host.replaceJustCommitted(cur.committed, alt)
+                if (replaced) {
+                    HandwritingTemplates.learnSelection(context, alt)
+                    val next = StylusCorrectionPlanner.afterPick(cur, alt)
+                    if (next.alternatives.isNotEmpty()) {
+                        showCorrectionOffer(next, anchorInk)
+                        followUp.wait(anchorInk, ::hasInk, FOLLOW_UP_AFTER_PICK_MS) {
+                            dismissCorrectionBar()
+                            finishActiveSession()
+                        }
+                    } else {
+                        dismissCorrectionBar()
+                    }
+                } else {
+                    dismissCorrectionBar()
+                }
+            },
+            onDismiss = {
+                dismissCorrectionBar()
+                if (!hasInk()) finishActiveSession()
+            },
+        )
+    }
+
+    /** 每段的首选连起来，按 [Host.shown] 的写法。 */
+    private fun firstText(segments: List<OverlappedHandwritingRecognizer.Segment>): String =
+        segments.mapNotNull { it.candidates.firstOrNull()?.char }.joinToString("").let { if (it.isEmpty()) it else host.shown(it) }
+
     private fun commitRecognizedSegments(segments: List<OverlappedHandwritingRecognizer.Segment>) {
-        val text = segments.mapNotNull { it.candidates.firstOrNull()?.char }.joinToString("")
+        val text = firstText(segments)
         if (connectionless) {
             if (text.isNotEmpty()) HandwritingTemplates.learnSelection(context, text)
+            dismissCorrectionBar()
             view?.invalidate()
             if (!hasInk()) finishActiveSession(text)
             return
@@ -202,8 +312,32 @@ internal class StylusFieldInk(
             HandwritingTemplates.learnSelection(context, text)
         }
         view?.invalidate()
-        // 认完这一批、笔没在写：结束这次手写，笔又能点别处（不然系统要等 10 秒没动静才放）。
-        if (!hasInk()) finishActiveSession()
+        // 认完这一批、笔没在写：若有备选候选则弹出轻量悬浮纠错条，并适当延后收起以便点选修正；
+        // 继续落笔写下一个字时纠错条零延迟收起，不吞首笔。
+        if (text.isEmpty()) {
+            dismissCorrectionBar()
+            if (!hasInk()) finishActiveSession()
+        } else {
+            val offer = StylusCorrectionPlanner.buildOffer(segments)?.let { raw ->
+                val shownCommitted = host.shown(raw.committed)
+                val shownAlts = raw.alternatives.map { host.shown(it) }.filter { it.isNotEmpty() && it != shownCommitted }.distinct()
+                if (shownAlts.isEmpty()) null else raw.copy(committed = shownCommitted, alternatives = shownAlts)
+            }
+            if (offer != null && !hasInk()) {
+                showCorrectionOffer(offer, recognizedInk)
+                val waitMs = if (offer.lowConfidence) FOLLOW_UP_LOW_CONF_MS else FOLLOW_UP_HIGH_CONF_MS
+                followUp.wait(recognizedInk, ::hasInk, waitMs) {
+                    dismissCorrectionBar()
+                    finishActiveSession()
+                }
+            } else {
+                dismissCorrectionBar()
+                followUp.wait(recognizedInk, ::hasInk) {
+                    dismissCorrectionBar()
+                    finishActiveSession()
+                }
+            }
+        }
     }
 
     private fun handleDirectGesture(resolution: PendingResolution.DirectGesture) {
@@ -211,6 +345,7 @@ internal class StylusFieldInk(
             val applied = host.performGesture(resolution.plan)
             if (applied) {
                 FileLogger.i("Stylus") { "gesture applied: ${resolution.plan::class.simpleName}" }
+                dismissCorrectionBar()
                 view?.invalidate()
                 if (!hasInk()) finishActiveSession()
                 return@launch
@@ -223,12 +358,16 @@ internal class StylusFieldInk(
             }
             // 单笔横线/竖线/∨/⌒/○ 宿主未命中任何已有文字时，自动回退按普通手写认字上屏。
             val fallbackSegments = withContext(Dispatchers.Default) {
-                recognizeForLanguage(context, host.activeLanguage(), resolution.rawStrokes, host.pauseMs, mutex)
+                recognizeOverride?.invoke(resolution.rawStrokes)
+                    ?: recognizeForLanguage(
+                        context, host.activeLanguage(), resolution.rawStrokes, host.pauseMs, mutex,
+                        chineseRecognizer = chineseRecognizer,
+                    )
             }
             if (!hasInk()) {
                 commitRecognizedSegments(fallbackSegments)
             } else {
-                val text = fallbackSegments.mapNotNull { it.candidates.firstOrNull()?.char }.joinToString("")
+                val text = firstText(fallbackSegments)
                 if (text.isNotEmpty() && !connectionless) {
                     host.commit(text)
                     HandwritingTemplates.learnSelection(context, text)
@@ -239,7 +378,7 @@ internal class StylusFieldInk(
     }
 
     private fun handleInsertTextGesture(resolution: PendingResolution.InsertText) {
-        val text = resolution.segments.mapNotNull { it.candidates.firstOrNull()?.char }.joinToString("")
+        val text = firstText(resolution.segments)
         if (text.isEmpty()) {
             view?.invalidate()
             if (!hasInk()) finishActiveSession()
@@ -255,6 +394,9 @@ internal class StylusFieldInk(
     }
 
     private fun finishActiveSession(connectionlessText: CharSequence = "") {
+        followUp.cancel()
+        dismissCorrectionBar()
+        activeStylusSession = false
         val wasConnectionless = connectionless
         connectionless = false
         if (wasConnectionless) host.finishConnectionless(connectionlessText) else host.finish()
@@ -276,6 +418,14 @@ internal class StylusFieldInk(
 
     fun onStartInput() {
         latestAnchorInfo = null
+        followUp.cancel()
+        dismissCorrectionBar()
+        activeStylusSession = false
+        pendingResolution = null
+        chineseRecognizer.reset()
+        view?.resetStrokeState()
+        session.clear()
+        view?.invalidate()
     }
 
     fun onCursorAnchorInfo(info: CursorAnchorInfo) {
@@ -283,13 +433,81 @@ internal class StylusFieldInk(
     }
 
     private fun hasModelForLanguage(lang: InputLanguage): Boolean =
-        HandwritingEngine.hasModel(context, lang) ||
+        hasModelOverride?.invoke() ?: (HandwritingEngine.hasModel(context, lang) ||
             (lang == InputLanguage.ENGLISH && com.kingzcheung.xime.handwriting.EnglishWordRecognizer.isAvailable(context)) ||
-            (lang == InputLanguage.JAPANESE && com.kingzcheung.xime.handwriting.CyInkJaRecognizer.isAvailable(context))
+            (lang == InputLanguage.JAPANESE && com.kingzcheung.xime.handwriting.CyInkJaRecognizer.isAvailable(context)))
 
-    /** 系统察觉到笔要写了（悬停在输入框上）：先预取排版并后台加载模型。 */
+    /**
+     * 预挂墨迹窗与窗口级事件兜底：
+     * - 在 [prepare]（系统探测到悬停/即将起笔）阶段即挂载 [StylusInkView] 完成首帧测量布局；
+     * - 安装 [StylusWindowCallback] 兜底，即便首帧 [StylusInkView] 尚未完成 layout（宽/高为 0）或被容器跳过命中测试，
+     *   仍将手写笔首笔事件直达 [StylusInkView.onPenFromWindow]，消除首笔消失。
+     */
+    private fun ensureInkWindowAttached(): StylusInkView? {
+        val window = host.window() ?: return null
+        val root = container ?: FrameLayout(window.context).apply {
+            setBackgroundColor(Color.TRANSPARENT)
+        }.also { container = it }
+        val ink = view ?: StylusInkView(window.context, session).also {
+            it.onStrokeBegan = { dismissCorrectionBar() }
+            view = it
+            root.addView(
+                it,
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                ),
+            )
+        }
+        if (correctionBar == null) {
+            val bar = StylusCorrectionBarView(window.context)
+            correctionBar = bar
+            root.addView(
+                bar,
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ),
+            )
+        }
+        if (root.parent == null) {
+            window.setContentView(root)
+        }
+        installWindowCallback(window)
+        return ink
+    }
+
+    private fun installWindowCallback(window: Window) {
+        if (wrappedWindow === window) return
+        val existing = window.callback ?: return
+        if (existing is StylusWindowCallback) {
+            wrappedWindow = window
+            return
+        }
+        window.callback = StylusWindowCallback(
+            wrapped = existing,
+            isActive = { activeStylusSession },
+            currentInk = { view },
+            shouldSkipFallback = { ev -> correctionBar?.containsWindowEvent(ev) == true },
+            onTouchOutsideEditor = { ev ->
+                if (ev.actionMasked == MotionEvent.ACTION_DOWN &&
+                    view?.isInStroke() != true &&
+                    host.isPointOnKeyboard(ev.rawX, ev.rawY)
+                ) {
+                    finishActiveSession()
+                    true
+                } else {
+                    false
+                }
+            },
+        )
+        wrappedWindow = window
+    }
+
+    /** 系统察觉到笔要写了（悬停或即将落笔）：预挂墨迹窗、预取排版并后台加载模型。 */
     fun prepare() {
         if (!host.enabled) return
+        ensureInkWindowAttached()
         host.requestEditorLayout()
         scope.launch(Dispatchers.IO) {
             val lang = host.activeLanguage()
@@ -319,25 +537,92 @@ internal class StylusFieldInk(
             FileLogger.w("Stylus", "field ink refused: no handwriting model for $lang")
             return false
         }
-        val window = host.window() ?: return false
+        val ink = ensureInkWindowAttached() ?: return false
+        followUp.cancel()
+        dismissCorrectionBar()
+        activeStylusSession = true
         connectionless = isConnectionless
         pendingResolution = null
         if (initialAnchor != null) latestAnchorInfo = initialAnchor
         if (!isConnectionless) host.requestEditorLayout()
-        val ink = view ?: StylusInkView(window.context, session).also { view = it }
-        if (ink.parent == null) window.setContentView(ink)
+        ink.resetStrokeState()
         session.clear()
         ink.invalidate()
+        FileLogger.i("Stylus") {
+            "attachInkWindow connless=$isConnectionless inkSize=${ink.width}x${ink.height} lang=$lang"
+        }
         prepare()
         return true
     }
 
     /** 这次手写结束（系统超时、我们认完、输入框没了）：没认完的笔迹丢掉，不上屏半个字。 */
     fun finished() {
+        followUp.cancel()
+        dismissCorrectionBar()
+        activeStylusSession = false
         connectionless = false
         pendingResolution = null
+        chineseRecognizer.reset()
+        view?.resetStrokeState()
         session.clear()
         view?.invalidate()
+    }
+
+    companion object {
+        private const val FOLLOW_UP_LOW_CONF_MS = 2800L
+        private const val FOLLOW_UP_HIGH_CONF_MS = 1800L
+        private const val FOLLOW_UP_AFTER_PICK_MS = 1800L
+    }
+}
+
+/**
+ * 手写墨迹窗的 [Window.Callback] 包装器：
+ * 解决首次进入输入框时 `StylusInkView` 尚未完成首帧 layout（`0×0`）导致 `DecorView` 命中测试失败、
+ * 第一笔完整丢失且无墨迹的问题。正常布局完成后优先走标准视图树分发；若未触达墨迹视图且未被浮条消费，
+ * 则兜底直达 [StylusInkView.onPenFromWindow]，且同一事件绝不重复入栈。
+ */
+internal class StylusWindowCallback(
+    private val wrapped: Window.Callback,
+    private val isActive: () -> Boolean,
+    private val currentInk: () -> StylusInkView?,
+    private val shouldSkipFallback: (MotionEvent) -> Boolean,
+    private val onTouchOutsideEditor: (MotionEvent) -> Boolean = { false },
+) : Window.Callback by wrapped {
+
+    override fun dispatchTouchEvent(event: MotionEvent?): Boolean {
+        if (event == null || !isActive()) {
+            return wrapped.dispatchTouchEvent(event)
+        }
+        val ink = currentInk() ?: return wrapped.dispatchTouchEvent(event)
+        val isStylus = isStylusMotionEvent(event) ||
+            (ink.isInStroke() && event.actionMasked == MotionEvent.ACTION_CANCEL)
+        if (!isStylus) {
+            return wrapped.dispatchTouchEvent(event)
+        }
+        if (onTouchOutsideEditor(event)) {
+            return false
+        }
+        ink.clearDispatchMarker()
+        if (ink.width > 0 && ink.height > 0) {
+            val handled = wrapped.dispatchTouchEvent(event)
+            if (ink.wasDispatched() || shouldSkipFallback(event)) {
+                return handled
+            }
+        } else if (shouldSkipFallback(event)) {
+            return wrapped.dispatchTouchEvent(event)
+        }
+        ink.onPenFromWindow(event)
+        return true
+    }
+
+    companion object {
+        internal fun isStylusMotionEvent(event: MotionEvent): Boolean {
+            if (event.pointerCount <= 0) return false
+            val tool = event.getToolType(0)
+            return tool == MotionEvent.TOOL_TYPE_STYLUS ||
+                tool == MotionEvent.TOOL_TYPE_ERASER ||
+                (event.source and InputDevice.SOURCE_STYLUS) == InputDevice.SOURCE_STYLUS
+        }
     }
 }
 
@@ -373,14 +658,58 @@ internal class StylusInkView(context: Context, private val session: HandwritingI
     }
 
     private val locationBuf = IntArray(2)
+    private val windowLocationBuf = IntArray(2)
     private val curveBuf = ArrayList<Float>(256)
     private var token = -1
+    private var inStroke = false
     private var erasing = false
     private var lastErase: StrokePoint? = null
     private var eraserCursor: ScreenPoint? = null
+    private var dispatchedInCurrentPass = false
+    var onStrokeBegan: (() -> Unit)? = null
 
     init {
         setBackgroundColor(Color.TRANSPARENT)
+    }
+
+    internal fun clearDispatchMarker() {
+        dispatchedInCurrentPass = false
+    }
+
+    internal fun wasDispatched(): Boolean = dispatchedInCurrentPass
+
+    internal fun isInStroke(): Boolean = inStroke
+
+    internal fun resetStrokeState() {
+        token = -1
+        inStroke = false
+        erasing = false
+        lastErase = null
+        eraserCursor = null
+    }
+
+    internal fun onPenFromWindow(event: MotionEvent) {
+        if (event.actionMasked == MotionEvent.ACTION_DOWN || (!inStroke && event.actionMasked == MotionEvent.ACTION_MOVE)) {
+            FileLogger.i("Stylus") {
+                "window fallback captured action=${event.actionMasked} inkSize=${width}x${height} hist=${event.historySize}"
+            }
+        }
+        if (width > 0 && height > 0) {
+            getLocationInWindow(windowLocationBuf)
+            val ox = windowLocationBuf[0].toFloat()
+            val oy = windowLocationBuf[1].toFloat()
+            if (ox != 0f || oy != 0f) {
+                val copy = MotionEvent.obtain(event)
+                try {
+                    copy.offsetLocation(-ox, -oy)
+                    onPen(copy)
+                } finally {
+                    copy.recycle()
+                }
+                return
+            }
+        }
+        onPen(event)
     }
 
     fun screenOffset(): ScreenPoint {
@@ -395,7 +724,16 @@ internal class StylusInkView(context: Context, private val session: HandwritingI
                 (event.buttonState and (MotionEvent.BUTTON_STYLUS_PRIMARY or MotionEvent.BUTTON_SECONDARY)) != 0)
     }
 
+    private fun startStroke(pts: List<StrokePoint>) {
+        val first = pts.firstOrNull() ?: return
+        onStrokeBegan?.invoke()
+        token = session.begin(first)
+        if (pts.size > 1) session.moveAll(token, pts.drop(1))
+        inStroke = true
+    }
+
     fun onPen(event: MotionEvent) {
+        dispatchedInCurrentPass = true
         fun points(): List<StrokePoint> = (0 until event.historySize).map {
             StrokePoint(event.getHistoricalX(it), event.getHistoricalY(it), event.getHistoricalEventTime(it), pen = true,
                 pressure = event.getHistoricalPressure(it))
@@ -406,17 +744,19 @@ internal class StylusInkView(context: Context, private val session: HandwritingI
                 erasing = isPenErasing(event)
                 lastErase = null
                 if (erasing) {
+                    inStroke = false
                     session.erase(pts, eraserRadiusPx, null)
                     lastErase = pts.lastOrNull()
                     eraserCursor = lastErase?.let { ScreenPoint(it.x, it.y) }
                 } else {
                     eraserCursor = null
-                    token = session.begin(pts.last())
+                    startStroke(pts)
                 }
             }
             MotionEvent.ACTION_MOVE -> {
                 if (!erasing && isPenErasing(event)) {
-                    session.end(token, cancelled = true)
+                    if (inStroke) session.end(token, cancelled = true)
+                    inStroke = false
                     erasing = true
                     lastErase = null
                 }
@@ -424,6 +764,12 @@ internal class StylusInkView(context: Context, private val session: HandwritingI
                     session.erase(pts, eraserRadiusPx, lastErase)
                     lastErase = pts.lastOrNull()
                     eraserCursor = lastErase?.let { ScreenPoint(it.x, it.y) }
+                } else if (!inStroke) {
+                    // 系统/厂商 ROM 在笔已移动后才接管手写窗时，可能只回放 ACTION_MOVE 而不补 ACTION_DOWN：
+                    // 自动以此帧首点起笔并保留全部历史采样，绝不丢弃首笔。
+                    FileLogger.i("Stylus") { "recovered orphan ACTION_MOVE as stroke start pts=${pts.size}" }
+                    eraserCursor = null
+                    startStroke(pts)
                 } else {
                     session.moveAll(token, pts)
                 }
@@ -431,16 +777,25 @@ internal class StylusInkView(context: Context, private val session: HandwritingI
             MotionEvent.ACTION_UP -> {
                 if (erasing) {
                     session.erase(pts, eraserRadiusPx, lastErase)
+                } else if (!inStroke) {
+                    if (pts.isNotEmpty()) {
+                        startStroke(pts)
+                        session.end(token)
+                    }
                 } else {
                     session.moveAll(token, pts)
                     session.end(token)
                 }
+                inStroke = false
+                token = -1
                 erasing = false
                 lastErase = null
                 eraserCursor = null
             }
             MotionEvent.ACTION_CANCEL -> {
-                if (!erasing) session.end(token, cancelled = true)
+                if (!erasing && inStroke) session.end(token, cancelled = true)
+                inStroke = false
+                token = -1
                 erasing = false
                 lastErase = null
                 eraserCursor = null

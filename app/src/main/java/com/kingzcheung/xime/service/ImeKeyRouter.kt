@@ -3,8 +3,7 @@ package com.kingzcheung.xime.service
 import android.util.Log
 import android.view.KeyEvent
 import com.kingzcheung.xime.keyboard.KeyboardPage
-import com.kingzcheung.xime.keyboard.LetterTouch
-import com.kingzcheung.xime.keyboard.LetterKeyContext
+import com.kingzcheung.xime.keyboard.LiveTouch
 import com.kingzcheung.xime.keyboard.MainType
 import com.kingzcheung.xime.keyboard.OverlayRoute
 import com.kingzcheung.xime.rime.RimeCandidate
@@ -87,6 +86,11 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
             ui.currentSchemaId, ui.inputSessionId, ui.inputTarget, service.rimeEngine.currentCandidateRevision())
     }
 
+    /** 停一下整理换了候选（[revision] 是整理前的版本），见 [ChineseGlideDeleteHistory.refined]。在按键线程调用。 */
+    internal fun onRefined(revision: Long) {
+        if (chineseGlideDeleteEnabled()) chineseGlideDeletes.refined(revision, chineseGlideState())
+    }
+
     private fun chineseCodeSyllables(code: String, result: com.kingzcheung.xime.rime.RimeProcessResult?,
         allowIncomplete: Boolean = false): List<String>? {
         val ui = service.uiState.value
@@ -103,17 +107,8 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         }.getOrNull()
     }
     @Volatile internal var letterNeighbors: Pair<String, String> = "" to ""
-
-    private fun letterTouch(key: String): LetterTouch? {
-        val touch = LetterTouch.forKey(key) ?: return null
-        val state = service.uiState.value
-        return touch.takeIf {
-            !state.isAsciiMode && !state.inputTarget.isInternal && !service.isSecretEditor() &&
-                !com.kingzcheung.xime.settings.IncognitoState.active &&
-                state.inputProfile.scheme == com.kingzcheung.xime.settings.InputScheme.PINYIN &&
-                state.inputProfile.layout.kind == com.kingzcheung.xime.settings.LayoutKind.ALPHABETIC
-        }
-    }
+    /** A04: worker 在 DEL #1 刚把引擎组合删空时的 engineRevision，供紧邻的 DEL #2 识别尚未落地的旧 uiComposing。 */
+    @Volatile private var compositionClearedByWorkerRev: Long = -1L
     private val hardwareNavigation = HardwareCandidateNavigation()
     private val hardwareSelectionRevision = androidx.compose.runtime.mutableIntStateOf(0)
     internal val usesDirectFieldInput: Boolean get() = service.editorInputPolicy.directInput &&
@@ -136,6 +131,8 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
             else -> EnterKeyAction.enter(options, type, terminal, appSend = SettingsPreferences.isEnterSendsEnabled(service),
                 hint = info?.hintText)
         }
+        // 回车换行、发送前，若光标前紧挨着手打的混合大小写/带数字英文词（如 CyIME、GPT4），一并记进英文记忆。
+        rememberEnglishBeforeCursor(ic)
         // Ctrl+回车在没声明动作的框里执行「发送」；有的应用不理这个动作，见 [sendWithFallback]。
         if (ctrl && !terminal && plan == EnterKeyAction.EditorAction(android.view.inputmethod.EditorInfo.IME_ACTION_SEND))
             return sendWithFallback(ic, info?.packageName)
@@ -161,6 +158,19 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
             EnterKeyAction.ShiftEnterKey -> com.kingzcheung.xime.keyboard.CtrlShortcuts.shiftEnterKeyEvents(
                 android.os.SystemClock.uptimeMillis()).forEach(ic::sendKeyEvent)
         }
+    }
+
+    /** 句末直接按回车换行或发送时，不经 commitTextSilently；在此补记光标前的混合大小写/带数字英文词（无痕、密码、联系人、粘贴的除外）。 */
+    private fun rememberEnglishBeforeCursor(ic: android.view.inputmethod.InputConnection) {
+        if (service.uiState.value.inputTarget.isInternal || service.isSecretEditor() ||
+            com.kingzcheung.xime.settings.IncognitoState.active) return
+        val before = runCatching { ic.getTextBeforeCursor(64, 0)?.toString() }.getOrNull() ?: return
+        if (com.kingzcheung.xime.contacts.ContactSuggestions.isActive &&
+            com.kingzcheung.xime.settings.EnglishWordMemory.endsWithWord(before,
+                com.kingzcheung.xime.contacts.ContactSuggestions::isContactWord, delimiterLength = 0)) return
+        com.kingzcheung.xime.settings.EnglishWordMemory.rememberTyped(
+            com.kingzcheung.xime.settings.SchemaManager.getRimeDir(service), before, delimiterLength = 0,
+            typed = (ic as? TrackedInputConnection)?.typed?.text.orEmpty())
     }
 
     private fun sendShortcutGuide(used: Boolean, messageField: Boolean = true) {
@@ -299,6 +309,15 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         return commitDirectFieldLiteral(text, phrases, numbers)
     }
 
+    /** 按键填进密码、号码、数字框；一段里数字和别的字符混着时先后不乱（[KeyFieldText]）。 */
+    private fun typeInKeyField(literal: String) = KeyFieldText.type(literal, periodIsKey(),
+        key = { service.sendKeyChar(it) },
+        period = { service.sendDownUpKeyEvents(KeyEvent.KEYCODE_PERIOD) },
+        whole = { service.currentInputConnection?.commitText(it, 1) })
+
+    /** 数字框的小数点也按键发（KEYCODE_PERIOD）：只认按键的价格框收不到 commitText 的「.」（#92）。 */
+    private fun periodIsKey() = service.editorInputPolicy.field.kind == EditorFieldPolicy.Kind.NUMBER
+
     /** 数字键盘左栏、数字行上现在的各格（没改过就是默认的 + - * / 和 1-0）。 */
     private fun sideCellTexts(): List<String> {
         val prefs = SettingsPreferences.getPrefsPublic(service)
@@ -320,13 +339,9 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
             // only handle key events. sendKeyChar sends digits as KEYCODE_0..9, as stock IMEs do,
             // and still commits any other character as text.
             if (service.currentInputConnection == null) return@withEditor false
-            // 数字框的小数点也按键发（KEYCODE_PERIOD）：只认按键的价格框收不到 commitText 的「.」（#92）。
-            val numberField = service.editorInputPolicy.field.kind == EditorFieldPolicy.Kind.NUMBER
-            literal.forEach { c ->
-                if (numberField && c == '.') service.sendDownUpKeyEvents(KeyEvent.KEYCODE_PERIOD)
-                else service.sendKeyChar(c)
-            }
-            if (phrases.isNotEmpty() || numbers != null) offerDirectFieldDigitPhrases(phrases, numbers)
+            typeInKeyField(literal)
+            val hasQuickPhrases = com.kingzcheung.xime.phrases.QuickPhraseStore.getInstance(service).hasAnyItems()
+            if (phrases.isNotEmpty() || numbers != null || hasQuickPhrases) offerDirectFieldDigitPhrases(phrases, numbers)
             return@withEditor true
         }
         val committed = service.currentInputConnection?.commitText(literal, 1) == true
@@ -414,7 +429,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         service.candidateState.value = CandidateState()
         val literal = service.editorInputPolicy.field.typedLiteral(word)
         if (literal.isEmpty() || service.currentInputConnection == null) return false
-        literal.forEach { service.sendKeyChar(it) }
+        typeInKeyField(literal)
         return true
     }
 
@@ -458,8 +473,16 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         if (DigitPhrases.typedDigits(before) != state.digitPhraseText) return false
         val literal = service.editorInputPolicy.field.typedLiteral(com.kingzcheung.xime.settings.PhraseLineBreaks.typed(word))
         if (literal.isEmpty()) return false
-        repeat(state.digitPhraseText.length) { service.sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL) }
-        literal.forEach { service.sendKeyChar(it) }
+        if (KeyFieldText.allKeys(literal, periodIsKey())) {
+            repeat(state.digitPhraseText.length) { service.sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL) }
+            typeInKeyField(literal)
+        } else {
+            // 短语里有别的字符（0571-8888）：退格按键发、字符用 commitText 会乱，删和写都走输入连接。
+            ic.beginBatchEdit()
+            ic.deleteSurroundingText(state.digitPhraseText.length, 0)
+            ic.commitText(literal, 1)
+            ic.endBatchEdit()
+        }
         return true
     }
 
@@ -502,7 +525,8 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
     internal suspend fun offerDigitPhrases() {
         val numbers = if (NumberHistory.isEnabled(service)) NumberHistory.load(service) else null
         val phrases = if (DigitPhrases.isEnabled(service)) DigitPhrases.phrases(service) else emptyList()
-        if (phrases.isEmpty() && numbers == null) return
+        val hasQuickPhrases = com.kingzcheung.xime.phrases.QuickPhraseStore.getInstance(service).hasAnyItems()
+        if (phrases.isEmpty() && numbers == null && !hasQuickPhrases) return
         val finished = withEditor { showDigitPhrases(phrases, numbers) }
         // 上一串打完了的数字：记一次（文件在后台写）。
         finished?.let { NumberHistory.record(service, it) }
@@ -544,11 +568,12 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         NumberHistory.record(service, finished)
     }
 
-    /** 打数字给的那一组：先是「我的短语」，再是记下的常用数字。 */
+    /** 打数字给的那一组：独立常用语（含前 3 位自动联想与快捷码）→「我的短语」→ 记下的常用数字。 */
     private fun digitWords(typed: String, phrases: List<com.kingzcheung.xime.settings.DictEntry>, numbers: NumberMemory?): List<String> {
         val code = DigitPhrases.code(typed)
+        val quickPhrases = com.kingzcheung.xime.phrases.QuickPhraseStore.getInstance(service).suggestForDigits(code)
         val learned = numbers?.suggestions(code).orEmpty()
-        return (DigitPhrases.matching(code, phrases) + learned).distinct().take(DigitPhrases.LIMIT)
+        return (quickPhrases + DigitPhrases.matching(code, phrases) + learned).distinct().take(DigitPhrases.LIMIT)
     }
 
     /**
@@ -1124,21 +1149,20 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         return true
     }
 
-    /** 实体键盘：非英文、没在打字、光标前是数字时，. , : 照半角上屏（#527、#548；. , 随自动半角开关）。 */
+    /** 实体键盘：非英文、没在打字、光标前是数字且开启数字后自动半角时，. , : 照半角上屏（#527、#548）。 */
     private suspend fun keepsDigitSeparatorHalfWidth(key: String): Boolean =
         !service.uiState.value.isAsciiMode && service.t9PartialSegments.isEmpty() &&
             service.rimeEngine.readQueuedInput().isNullOrEmpty() &&
-            (key == ":" || SettingsPreferences.isDigitSmartPunctuationEnabled(service)) &&
+            SettingsPreferences.isDigitSmartPunctuationEnabled(service) &&
             digitSeparatorStaysHalfWidth(key, withEditor {
                 runCatching { service.editorConnection()?.getTextBeforeCursor(1, 0) }.getOrNull() })
 
     /**
-     * 实体键盘数字后的 . ,：照半角上屏；选的是全角标点且开着开关时记下来，接着打的不是数字就改成 。，、（[DigitSeparatorGuess]，11-25）。
-     * 冒号（12:30）照旧只上半角。
+     * 实体键盘数字后的 . , :：照半角上屏；选的是全角标点且开着开关时记下来，接着打的不是数字就改成 。，、（[DigitSeparatorGuess]，11-25）。
      */
     private suspend fun commitDigitSeparator(key: String) {
         val committed = commitHardwareLiteral(key)
-        if (committed && key.length == 1 && key[0] in ".,") withEditor {
+        if (committed && key.length == 1 && key[0] in ".,:") withEditor {
             if (service.textCommit.digitSeparatorAllowed() && service.textCommit.isFullWidthPunctuation())
                 service.digitSeparatorGuess.arm(key[0], DigitSeparatorGuess.fullFor(key[0], service.textCommit.isJapaneseProfile()))
         }
@@ -1150,14 +1174,24 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
             block()
         }
 
+    // 交给主线程的候选画面编到几号、画到几号。通道只留最新一份，所以比编号，不数个数。
+    private val framesPublished = java.util.concurrent.atomic.AtomicLong()
+    @Volatile private var frameApplied = 0L
+
+    /** 按键已经算完、画面还没画上去：这时 [CandidateState.isComposing] 还是按键前的样子。先看队列空没空，再看这个。 */
+    internal val hasUnshownFrame: Boolean get() = framesPublished.get() != frameApplied
+
     private fun publishUi(block: suspend () -> Unit) {
         val owner = InputCommandOwner.requireOwner()
+        val frame = framesPublished.incrementAndGet()
         service.uiEventChannel.trySend {
-            if (service.inputReadiness.accepts(owner.admission) && service.uiState.value.inputSessionId == owner.editor) {
-                KeyLatencyProbe.handed()
-                withContext(owner.context()) { block() }
-                KeyLatencyProbe.applied()
-            }
+            try {
+                if (service.inputReadiness.accepts(owner.admission) && service.uiState.value.inputSessionId == owner.editor) {
+                    KeyLatencyProbe.handed()
+                    withContext(owner.context()) { block() }
+                    KeyLatencyProbe.applied()
+                }
+            } finally { frameApplied = frame }
         }
     }
 
@@ -1196,13 +1230,15 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
     internal val englishAutoSpace = EnglishAutoSpace()
 
     /**
-     * 紧跟自动空格的键：空格不再多打，句末标点放到空格前面，右括号去掉空格；返回 true 表示这个键已处理完。
+     * 紧跟自动空格的键：空格不再多打，句末标点删掉词后多余空格（仅当「标点后自动加空格」开启时在标点后补空格），
+     * 右括号去掉空格；返回 true 表示这个键已处理完。
      * 其他键、或光标前已不是刚上屏的“词+空格”时返回 false，键照常处理、空格保留。
      */
     internal suspend fun consumeEnglishAutoSpace(key: String): Boolean {
         if (EnglishAutoSpace.isNeutral(key)) return false
         val armed = englishAutoSpace.take() ?: return false
-        val replacement = EnglishAutoSpace.replacementFor(key) ?: return false
+        val punctuationSpace = englishPunctuationSpaceEnabled()
+        val replacement = EnglishAutoSpace.replacementFor(key, punctuationSpace) ?: return false
         return withEditor {
             if (service.uiState.value.inputTarget.isInternal) return@withEditor false
             val ic = service.currentInputConnection ?: return@withEditor false
@@ -1216,7 +1252,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                 // 宿主不收标点就把空格放回去，什么都不丢。
                 if (!service.commitTextAndPredict(replacement, isPaste = false, allowPrediction = false).accepted) ic.commitText(" ", 1)
                 // 开着「标点后自动加空格」时，换到标点后面的空格同样只管下一个键：连打 ... ?! 空格一直留在最后。
-                else if (replacement.length == 2 && replacement[1] == ' ' && englishPunctuationSpaceEnabled())
+                else if (replacement.length == 2 && replacement[1] == ' ' && punctuationSpace)
                     englishAutoSpace.arm(replacement.substring(0, 1))
             } finally {
                 ic.endBatchEdit()
@@ -1312,7 +1348,8 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                 val textBefore = previewContext ?: service.editorConnection()?.getTextBeforeCursor(64, 0)?.toString().orEmpty()
                 val replaceSupported = service.supportsEnglishCandidateReplace()
                 val previous = previousGlide(state, textBefore, replaceSupported)
-                val wordCase = glideCase(case, previous == null && (if (previewContext != null) sentenceStart == true else capitalizeEnglishHere()))
+                val wordCase = glideCase(case, previous == null && !ExplicitLowercase.consumeWord() &&
+                    (if (previewContext != null) sentenceStart == true else capitalizeEnglishHere()))
                 fun planFor(previous: com.kingzcheung.xime.glide.PreviousGlide?) = com.kingzcheung.xime.glide.planGlideCommit(
                     candidates, wordCase, previous,
                     com.kingzcheung.xime.glide.glideContextWord(if (previous != null) textBefore.dropLast(previous.text.length) else textBefore),
@@ -1366,7 +1403,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         val textBefore = runCatching { service.editorConnection()?.getTextBeforeCursor(64, 0)?.toString() }.getOrNull().orEmpty()
         val previous = previousGlide(state, textBefore, service.supportsEnglishCandidateReplace())
         val before = com.kingzcheung.xime.glide.glideContextWord(if (previous != null) textBefore.dropLast(previous.text.length) else textBefore)
-        val sentenceStart = previous == null && capitalizeEnglishHere()
+        val sentenceStart = previous == null && !service.keyboardViewModel.isAutoCapsSuppressed && capitalizeEnglishHere()
         return { candidates, case ->
             val plan = com.kingzcheung.xime.glide.planGlideCommit(candidates, glideCase(case, sentenceStart), previous, before,
                 com.kingzcheung.xime.glide.GlideLexicon.loadedBigrams(), com.kingzcheung.xime.glide.GlideLexicon.loadedContractions())
@@ -1462,7 +1499,8 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
     private fun prepareGlideAlternatives(code: String, alternatives: List<String>,
         contact: com.kingzcheung.xime.glide.GlideEndpoints?) {
         val holder = service.candidateTransform.glideAlternatives
-        val codes = alternatives.filter { it.isNotEmpty() && it != code }.distinct().take(GlideAlternatives.MAX)
+        val cap = if (alternatives.size > GlideAlternatives.MAX) GlideAlternatives.LOW_CONFIDENCE_MAX else GlideAlternatives.MAX
+        val codes = alternatives.filter { it.isNotEmpty() && it != code }.distinct().take(cap)
         if (codes.isEmpty()) { holder.clear(); return }
         val schema = service.uiState.value.currentSchemaId
         val session = service.uiState.value.inputSessionId
@@ -1637,6 +1675,20 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
     }
 
     /**
+     * 字母键 [point] 的落点（keyboard/TouchCosts.kt），邻键纠错关着（[neighbors] 为空）时不交。双拼（12-25）也交，
+     * 引擎只在停一下整理整句时用（方案的 cyime_touch_on_pause_only），打字途中照旧按邻键表、固定代价。14 键（12-22）按键码算，
+     * [merged] = 两个字母的键。自建的合并键布局量不齐 26 个字母的位置，本来就没有落点。
+     */
+    private fun touchEntry(point: LiveTouch.Down?, merged: Boolean, neighbors: String, use: Boolean): String? {
+        if (point == null) return null
+        val profile = service.uiState.value.inputProfile
+        if (neighbors.isEmpty() || !LiveTouch.sentFor(profile.scheme)) return null
+        if (profile.layout == com.kingzcheung.xime.settings.InputLayout.MERGED14)
+            return point.entry(use, com.kingzcheung.xime.keyboard.LiveMergedKeys.fourteen)
+        return if (merged) null else point.entry(use)
+    }
+
+    /**
      * 屏幕字母键按下（主线程，[ImeKeyboardCallbacks] 的按下回调）：按下就开始算、抬手才显示（用户 12-02 定，1.16）。
      * 正常打拼音、双拼、14 键时把这个字母先排进按键队列送进引擎（[com.kingzcheung.xime.rime.RimeEngine.speculateKey]），
      * 抬手确认是点按后 [routeKeyPress] 照常走完，到送引擎那一步直接取先算好的结果。显示时机不变（还是抬手）。
@@ -1672,7 +1724,8 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         val admission = service.inputReadiness.ticket() ?: return
         val schemaId = state.currentSchemaId
         val geometry = letterNeighbors
-        val neighbors = LetterKeyContext(if (geometry.first == schemaId) geometry.second else "", letterTouch(key))
+        val neighbors = if (geometry.first == schemaId) geometry.second else ""
+        val point = LiveTouch.capture(if (group) letter.uppercaseChar() else letter, use = false)
         commandOwner(admission).runInline {
             service.inputCommands.submit(InputCommandOwner.requireOwner().context(), kind = "key_spec") spec@{
                 InputCommandOwner.requireOwner().requireCurrent(service.inputReadiness, service.uiState.value.inputSessionId)
@@ -1680,8 +1733,13 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                     service.uiState.value.currentSchemaId != schemaId) return@spec
                 val code = if (group) service.rimeEngine.mergedLetterKeyCode(letter) else letter.code
                 // 首键的上文：和抬手时 routeKeyPress 读 letterContext 同一条件、同一读法（在锁外读）。
-                val context = service.readCompositionContext()
-                service.rimeEngine.speculateKey(code, schemaId, neighbors, context)
+                val context = if (service.candidateState.value.inputText.isEmpty() &&
+                    service.t9PartialSegments.isEmpty() && !service.isSecretEditor())
+                    service.sentenceContextBefore()
+                else null
+                // 按键落点（12-21）：邻键纠错开着、这块键盘量到了字母键位时，把手指按在键的哪里一起交给引擎。
+                val touch = touchEntry(point, group, neighbors, use = false)
+                service.rimeEngine.speculateKey(code, schemaId, neighbors, context, touch)
             }
         }
     }
@@ -1698,14 +1756,18 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         if (!service.candidateState.value.canSpeculateLetterKey() || service.hasInlinePinyinCaretInside()) return
         val admission = service.inputReadiness.ticket() ?: return
         val schemaId = service.uiState.value.currentSchemaId
+        val touch = com.kingzcheung.xime.keyboard.LiveTouch.entryFor(key[0], use = false,
+            com.kingzcheung.xime.keyboard.LiveMergedKeys.nine)
         commandOwner(admission).runInline {
             service.inputCommands.submit(InputCommandOwner.requireOwner().context(), kind = "key_spec") spec@{
                 InputCommandOwner.requireOwner().requireCurrent(service.inputReadiness, service.uiState.value.inputSessionId)
                 if (!service.inputReadiness.accepts(admission) || hasPendingCandidateCommit ||
                     service.uiState.value.currentSchemaId != schemaId) return@spec
                 // 上文：和抬手时九键 onDigitPressed 读的同一条件（ImeKeyboardCallbacks 的 t9LeftContext）。
-                val context = service.readCompositionContext()
-                service.rimeEngine.speculateT9Digit(key[0].code, schemaId, context)
+                val context = if (service.candidateState.value.inputText.isNotEmpty() ||
+                    service.t9PartialSegments.isNotEmpty() || service.isSecretEditor()) null
+                else service.sentenceContextBefore()
+                service.rimeEngine.speculateT9Digit(key[0].code, schemaId, context, touch)
             }
         }
     }
@@ -1745,17 +1807,20 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         // 空串会越界崩溃（2026-09-14 真机实证：滑动手势 commit 值为空时触发）。
         if (key.isEmpty()) return
         val admission = service.inputReadiness.ticket() ?: return
+        // 这一下是不是锁着大写打的：要在主线程、键盘把单次 Shift 放掉之前读（下面的按键命令可能晚一点才跑）。
+        val capsLocked = hardwareEvent?.isCapsLockOn
+            ?: (service.keyboardViewModel.shiftMode.value == com.kingzcheung.xime.viewmodel.ShiftMode.CAPS)
         // 笔画筛选后空格上屏所见首选（#991）。和退格的 onConsumeStrokeDelete 一样在提交命令前问一下键盘。
         if (key == "space" && hardwareEvent == null && service.keyboardCallbacks?.onStrokeFilterSpace?.invoke() == true) return
         if (key != "delete" && service.candidateState.value.isDeletionRecovery) dismissDeletionRecovery()
         val manualSpacePick = selectedEnglishCompletion.take(key, hardwareEvent != null)
-        val touch = if (hardwareEvent == null && !isShifted && !mergedKey) letterTouch(key) else null
         // Capture what Space meant at touch time; a later Next tap must not change this queued commit.
         val spaceSnapshot = service.candidateState.value.takeIf {
             hardwareEvent == null && key == "space" &&
                 (it.candidates.isNotEmpty() || it.focusedT9AssociationIndex != null) &&
                 it.usesT9CandidateNavigation(service.uiState.value.inputProfile)
         }
+        val spacePress = if (key == "space" && hardwareEvent == null) service.sessionController.takeSpacePress() else null
         // A language key does not edit text. Keep an outstanding voice final while the
         // language observer decides whether this is the same native/English pair.
         if (key != "ime_switch") service.voiceRecognitionHandler.abandonPendingOnManualInput()
@@ -1898,11 +1963,15 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
             key == "enter" -> "enter"
             key.length == 1 && key[0].isLetter() -> "letter"
             key.length == 1 && key[0].isDigit() -> "digit"
+            key.length == 1 -> "mark"
             else -> "key"
         }
         if (latencyKind == "letter" && hardwareEvent == null) KeyLatencyProbe.fired(service.uiState.value.inputProfile.layout.id)
         val inputContext = InputCommandOwner.requireOwner().context()
         val commandContext = if (submittingGlide) inputContext + glideBatch.asContextElement(true) else inputContext
+        // 在本次点按回调内取走坐标。等按键队列运行到这里时，下一拍可能已经按下甚至取消。
+        val point = if (hardwareEvent == null && key.length == 1 && key[0] in 'a'..'z')
+            LiveTouch.capture(if (mergedKey) key[0].uppercaseChar() else key[0], use = true) else null
         service.inputCommands.submit(commandContext, kind = latencyKind) command@{
             KeyLatencyProbe.started()
             try {
@@ -1937,7 +2006,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
             // 分号是编码键的方案（微软双拼）或中排分号键/分号引导辅助码排进队列后遇到空闲态：没在打字时点屏幕上的分号键按全半角标点上屏。
             if (hardwareEvent == null && key == ";" && schemeCode == null &&
                 (semicolonIsCode() || (!service.uiState.value.isAsciiMode &&
-                    service.uiState.value.inputProfile.language == com.kingzcheung.xime.settings.InputLanguage.CHINESE)) &&
+                    service.uiState.value.inputProfile.language.symbolsAsPrinted)) &&
                 service.t9PartialSegments.isEmpty() &&
                 service.rimeEngine.readQueuedInput().isNullOrEmpty()) {
                 service.textCommit.literalSubmission(semicolonPunctuation(), preserveWidth = true)?.invoke()
@@ -2174,9 +2243,10 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
             // Literal English input has no decoder work and must not wait for its lock.
             // 邻键纠错只对触屏有意义：物理键盘按键是精确的，不做邻键纠错。
             val geometry = letterNeighbors
-            val neighbors = if (hardwareEvent == null && geometry.first == service.uiState.value.currentSchemaId)
-                geometry.second else ""
-            service.rimeEngine.setLetterKeyContext(LetterKeyContext(neighbors, touch))
+            val neighborMap = if (hardwareEvent == null && geometry.first == service.uiState.value.currentSchemaId) geometry.second else ""
+            service.rimeEngine.setNeighborMap(neighborMap)
+            // 按键落点（12-21，keyboard/TouchCosts.kt）：和按下时先算的那一键交同一段，邻键纠错关着或实体键盘时不交。
+            val touch = touchEntry(point, mergedKey, neighborMap, use = true)
             // 设置页的候选开关（中英混输、繁体输出、时间日期、表情、符号名、希腊字母、生僻字）：设置一变已由
             // XimeInputMethodService 的设置监听立刻写进引擎；Rime 选项随会话重建而清零，按键前再补一次。
             // 只在变了时写，免得每键触发选项通知。独立排队的九键数字由切方案时同步。
@@ -2460,15 +2530,28 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                     }
                 }
                 "space" -> {
-                    if (spaceSnapshot != null) {
+                    // 打完最后一个字母马上按、或按的时候候选正在整理：按整理后的那一版上屏。
+                    val pick = if (spacePress == null || !spaceRefines() ||
+                        candState.pendingEnglishText.isNotEmpty() || spaceSnapshot?.isComposing == false) null
+                    else (spaceSnapshot ?: candState).let {
+                        service.sessionController.refineForSpace(it, it.spaceCandidateIndex(state.inputProfile), spacePress)
+                    }
+                    if (pick?.text != null) {
+                        commitPreparedText(pick.text, isT9Schema(state.currentSchemaId))
+                        return@command
+                    }
+                    val candState = pick?.state ?: candState
+                    // 九键抬手时记下的候选已经上屏（连按空格）、或刷新后没有候选：照下面普通的空格处理。
+                    if (spaceSnapshot != null && (pick == null || pick.state.isComposing && pick.state.candidates.isNotEmpty())) {
                         if (!spaceSnapshot.isComposing) withEditor {
                             if (spaceSnapshot.hasSameSelectionSource(service.candidateState.value) &&
                                 spaceSnapshot.associationCandidates == service.candidateState.value.associationCandidates) {
                                 selectAssociation(spaceSnapshot.focusedT9AssociationIndex ?: return@withEditor)
                             }
-                        } else if (!withEditor { commitHeldCandidateEnglish(spaceSnapshot, spaceSnapshot.highlightedCandidateIndex) }) {
-                            selectCandidateAsync(spaceSnapshot.highlightedCandidateIndex, snapshot = spaceSnapshot,
-                                explicitChoice = spaceSnapshot.highlightedCandidateIndex > 0)
+                        } else {
+                            val held = pick?.state ?: spaceSnapshot
+                            val index = pick?.index ?: spaceSnapshot.highlightedCandidateIndex
+                            if (!withEditor { commitHeldCandidateEnglish(held, index) }) selectCandidateAsync(index, snapshot = held, explicitChoice = index > 0)
                         }
                         return@command
                     }
@@ -2491,7 +2574,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                         if (hardwareEvent == null) requestEnglishNextWords(committedWord)
                     } else if (candState.isComposing) {
                         if (candState.candidates.isNotEmpty()) {
-                            val index = candState.spaceCandidateIndex(state.inputProfile)
+                            val index = pick?.index ?: candState.spaceCandidateIndex(state.inputProfile)
                             if (hardwareEvent != null || !withEditor { commitHeldCandidateEnglish(candState, index) }) {
                                 selectCandidateAsync(index, snapshot = candState,
                                     explicitChoice = index > 0 && index == candState.highlightedCandidateIndex)
@@ -2752,8 +2835,14 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                             // Transformer、KFC 由英文词库和自动大写给出），已打的拼音不被顶上屏。
                             // 实体键盘的 Caps Lock 键本身不一样：按下那一下先把已打的拼音原样上屏（照电脑上的习惯，
                             // 见 onKeyDown），之后锁着大写打的字母才从这里进组字。
+                            // 中文全拼、双拼里大写字母并进拼音，是为了打着拼音接 DNA 这类大写（zuogeDNAjiance）、锁着大写打缩写。
+                            // 没在打拼音时按一下 Shift 打的大写字母直接上屏，和其他方案一样，不用再去候选栏点（12-20 群友录屏）。
+                            // 英文单词方案和字母表里有大写的第三方方案（大写是编码）照旧进组字。
                             val capitalsInRime = isShiftedChinese && !mergedKey && service.t9PartialSegments.isEmpty() &&
-                                (state.typesEnglishCapitals() || externalCapitalInRime(char[0]))
+                                (state.currentSchemaId == com.kingzcheung.xime.settings.InputModes.ENGLISH_WORDS ||
+                                    externalCapitalInRime(char[0]) ||
+                                    state.composesEnglishInChinese() &&
+                                    (capsLocked || service.rimeEngine.readQueuedInput()?.isNotEmpty() == true))
                             // 其余方案（如 14 键的大写代表合并键）不能把大写当英文编码：已打的字母按原样连同大写字母上屏，
                             // 不丢弃拼音（与桌面端“整串按原样处理”一致）。
                             if (isShiftedChinese && !capitalsInRime && (service.rimeEngine.readQueuedInput()?.isNotEmpty() == true ||
@@ -2781,12 +2870,15 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                                 service.rimeEngine.setOption("_cyime_autocap", wordsSentenceCap)
                                 wordsAutoCapped = wordsSentenceCap
                             }
-                            val letterContext = if (isChinese && isLetter && !state.isAsciiMode && candState.inputText.isEmpty())
-                                service.readCompositionContext() else null
+                            // 上文（同九键 t9LeftContext）：只在屏上没有编码、要开始新一轮组词时读一次光标前 16 个字。
+                            val letterContext = if (isChinese && isLetter && !state.isAsciiMode && candState.inputText.isEmpty() &&
+                                service.t9PartialSegments.isEmpty() && !service.isSecretEditor())
+                                service.sentenceContextBefore()
+                            else null
                             val result = if (capitalsInRime || wordsSentenceCap) service.rimeEngine.processQueuedKeyAndGetResult(char.uppercase()[0].code, 0)
                                 else if (isChinese && isLetter && candState.inputText.isEmpty())
-                                    service.rimeEngine.processQueuedLetterKeyAndGetResult(keyCode, mask, letterContext)
-                                else service.rimeEngine.processQueuedKeyAndGetResult(keyCode, mask)
+                                    service.rimeEngine.processQueuedLetterKeyAndGetResult(keyCode, mask, letterContext, touch)
+                                else service.rimeEngine.processQueuedKeyAndGetResult(keyCode, mask, touch)
                             if (result.processed) {
                                 if (isShiftedChinese && !capitalsInRime && result.committedText != char) {
                                     service.rimeEngine.clearComposition()
@@ -2921,6 +3013,14 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         }
     }
 
+    /** 空格是上屏首选的中文键盘：先整理再上屏，见 ImeSessionController.refineForSpace。 */
+    private fun spaceRefines(): Boolean {
+        val state = service.uiState.value
+        return !state.isAsciiMode && service.isChineseMode &&
+            state.inputProfile.language == com.kingzcheung.xime.settings.InputLanguage.CHINESE &&
+            state.inputProfile.mode == com.kingzcheung.xime.settings.InputMode.KEYBOARD
+    }
+
     /** Returns false when the key should continue through ordinary input handling. */
     private suspend fun processHardwareCandidateKey(event: KeyEvent, pageAtBoundary: Boolean = false,
         associationDigits: Boolean = false): Boolean {
@@ -2937,6 +3037,23 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         }
         hardwareNavigation.startPress(key, repeat = event.repeatCount > 0)
 
+        // 实体键盘也一样：打完最后一个字母马上按空格，先整理再上屏；看清了才按的、已经用方向键或 Tab 移开首选的不动。
+        if (key == HardwareCandidateKey.SPACE && event.repeatCount == 0 && spaceRefines()) {
+            val ready = withEditor {
+                service.candidateState.value.takeIf { it.isComposing && it.pendingEnglishText.isEmpty() &&
+                    !service.sessionController.wasSeen(it, event.eventTime) &&
+                    (hardwareNavigation.selectedIndex(hardwareCandidateSnapshot(it, false, false)) ?: 0) == 0 }
+            }
+            val pick = ready?.let { service.sessionController.refineForSpace(it, 0, SpacePress(event.eventTime)) }
+            // 看清了才按、首选却刚好在按下前被整理换掉：和屏幕上的空格一样，上屏看见的那个。
+            if (pick != null && (pick.text != null || pick.index != 0)) {
+                hardwareNavigation.retainPress(key)
+                if (pick.text != null) commitPreparedText(pick.text, isT9Schema(service.uiState.value.currentSchemaId))
+                else selectCandidateAsync(pick.index, snapshot = pick.state)
+                withEditor { publishHardwareCandidateSelection() }
+                return true
+            }
+        }
         // This read waits for the engine lock and never consumes commit text. In
         // particular, a rapid letter followed by an arrow cannot see an old empty UI.
         val composition = service.rimeEngine.readQueuedComposition()
@@ -3171,7 +3288,9 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
             if (step.committed.isNotEmpty()) {
                 service.commitText(step.committed)
             }
-            if (step.pending.isNotEmpty()) {
+            if (service.hostSwallowsText()) {
+                // 远程桌面、终端：没拼完的字母写进组合区就直接发走了，拼成假名再写。
+            } else if (step.pending.isNotEmpty()) {
                 ic?.setComposingText(step.pending, 1)
             } else {
                 ic?.finishComposingText()
@@ -3185,7 +3304,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         if (!directJapaneseRomaji.backspace()) return false
         val remaining = directJapaneseRomaji.pending
         withEditor {
-            val ic = service.currentInputConnection
+            val ic = service.currentInputConnection.takeUnless { service.hostSwallowsText() }
             if (remaining.isNotEmpty()) ic?.setComposingText(remaining, 1)
             else ic?.setComposingText("", 1)
         }
@@ -3228,7 +3347,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
             service.predictionManager.invalidatePendingPredictions()
             val current = service.candidateState.value
             val previous = hangul.composing
-            val useSpan = !service.uiState.value.inputTarget.isInternal && !service.isTerminalEditor()
+            val useSpan = !service.uiState.value.inputTarget.isInternal && !service.hostSwallowsText()
             val step = hangul.input(
                 jamo = typed,
                 ic = if (useSpan) service.currentInputConnection else null,
@@ -3283,7 +3402,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
     private suspend fun deleteHangulLetter(): Boolean {
         if (!hangul.isActive) return false
         val next = withEditor<Pair<Boolean, CandidateState?>> {
-            val useSpan = !service.uiState.value.inputTarget.isInternal && !service.isTerminalEditor()
+            val useSpan = !service.uiState.value.inputTarget.isInternal && !service.hostSwallowsText()
             val result = hangul.backspace(
                 ic = if (useSpan) service.currentInputConnection else null,
                 useComposingSpan = useSpan,
@@ -3458,12 +3577,28 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         if (!state.isDeletionRecovery) associationWordAt(state, index)?.let(com.kingzcheung.xime.stats.TypingStats::onAssociationPicked)
         // 直接上屏的语言记住从候选里选的词（不是打的原样字母，也不学拆开的两个词），下次排前面（DirectWordLearning）。
         // 无痕模式、密码框不学。
-        if (!state.isDeletionRecovery && !emailSuffix && picked != null && !picked.equals(prefix, ignoreCase = true) &&
+        if (!state.isDeletionRecovery && !emailSuffix && picked != null &&
             ' ' !in picked && picked.any { it.isLetter() } && !com.kingzcheung.xime.settings.IncognitoState.active && !service.isSecretEditor()) {
-            service.uiState.value.let { ui ->
-                if (ui.isAsciiMode) com.kingzcheung.xime.association.AssociationService.ENGLISH_LEARNING
-                else ui.inputProfile.language.takeIf { it.typesLettersDirectly }?.id
-            }?.let { language -> com.kingzcheung.xime.association.DirectWordLearning.record(service, language, picked) }
+            val ui = service.uiState.value
+            val isEnglishDirect = ui.isAsciiMode || ui.inputProfile.language == com.kingzcheung.xime.settings.InputLanguage.ENGLISH
+            if (!picked.equals(prefix, ignoreCase = true)) {
+                (if (ui.isAsciiMode) com.kingzcheung.xime.association.AssociationService.ENGLISH_LEARNING
+                else ui.inputProfile.language.takeIf { it.typesLettersDirectly }?.id)
+                    ?.let { language -> com.kingzcheung.xime.association.DirectWordLearning.record(service, language, picked) }
+            }
+            // 英文直出：点选第 0 项原词确认非词库词（CyIME、Cyletix）或再次点选混合大小写/带数字词时，记入/刷新 cyime_en_memory.txt。
+            val isContact = com.kingzcheung.xime.contacts.ContactSuggestions.isActive &&
+                com.kingzcheung.xime.contacts.ContactSuggestions.isContactWord(picked)
+            if (isEnglishDirect && !isContact) {
+                val explicitRaw = index == 0 && state.showsTypedEnglishWord &&
+                    (com.kingzcheung.xime.settings.EnglishWordMemory.isShaped(picked) ||
+                        com.kingzcheung.xime.settings.EnglishWordMemory.isLearnable(picked) &&
+                        !com.kingzcheung.xime.association.AssociationService.isKnownEnglishWord(picked))
+                if (explicitRaw || com.kingzcheung.xime.settings.EnglishWordMemory.isShaped(picked)) {
+                    com.kingzcheung.xime.settings.EnglishWordMemory.remember(
+                        com.kingzcheung.xime.settings.SchemaManager.getRimeDir(service), picked)
+                }
+            }
         }
         if (autoSpace) associationWordAt(state, index)?.let(englishAutoSpace::arm)
         if (caret != null && picked != null) selectedEnglishCompletion.arm(prefix, picked,
@@ -3572,6 +3707,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         com.kingzcheung.xime.report.TypoReports.onWholeDeleted(word)
         if (!SettingsPreferences.isUnlearnRejectedCommit(service)) return
         // 繁体输出时词库里记的是简体（#698），减学习按简体对；输入框里比对仍用显示的 word。
+        com.kingzcheung.xime.association.AssociationManager.undoSelection(service.rimeEngine.learnedText(word))
         val taken = service.rimeEngine.unlearn("${service.rimeEngine.learnedText(word)}\t1" +
             service.rimeEngine.rejectedCommit.takePairUndo(word))
         Log.d(XimeInputMethodService.TAG, "rejected commit unlearned: $taken")
@@ -3654,9 +3790,14 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         // 「退格不删建议条」打开时条不算挡退格的候选（#929）；关着（默认）时和以前一样，退格先收起条。
         val keepBar = com.kingzcheung.xime.clipboard.clipboardBarKeepsOnDelete(service)
         val strip = if (keepBar) clipboardStripOnly(candState) else CandidateState()
+        val engineComposing = service.rimeEngine.compositionActiveForDeletion()
+        // A04: 快速连按退格时，上一拍 DEL #1 已在 worker 清空引擎组合但主线程 uiEventChannel 尚未消费；
+        // 识别该已清空 revision，避免 DEL #2 被过期的 uiComposing 误判成 COMPOSITION 而静默吞掉。
+        val uiComposing = (candState.isComposing || candState.inputText.isNotEmpty() || candState.preeditText.isNotEmpty()) &&
+            !(engineComposing == false && candState.engineRevision != 0L && candState.engineRevision == compositionClearedByWorkerRev)
         val target = deletionTarget(
-            engineComposing = service.rimeEngine.compositionActiveForDeletion(),
-            uiComposing = candState.isComposing || candState.inputText.isNotEmpty() || candState.preeditText.isNotEmpty(),
+            engineComposing = engineComposing,
+            uiComposing = uiComposing,
             partialSegments = service.t9PartialSegments.isNotEmpty(),
             pendingEnglish = candState.pendingEnglishText.isNotEmpty(),
             // 删字后放回的那一组、打数字给的短语不挡退格：接着删照常删字（见 DeletionRecovery、DigitPhrases）。
@@ -3758,6 +3899,9 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                 val result = service.rimeEngine.deleteCompositionAndGetResult()
                 if (owner != service.uiState.value.inputSessionId) return
                 if (result.inputText.isEmpty()) {
+                    if (service.t9PartialSegments.isEmpty()) {
+                        compositionClearedByWorkerRev = candState.engineRevision
+                    }
                     // T9 部分提交：剩余编码删完后，已上屏/ composing 的部分候选词无法用
                     // RIME 退格删除，会一直卡在候选栏。这里撤销最近一次部分提交：
                     // 清空自己持有的 composing 区域并从累积列表移除，不删除宿主正文。
@@ -3788,16 +3932,19 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                 sendTransformedResult(result) { if (service.calculatorEngine.isActive()) updateCalculatorCandidates() }
             }
 
-            // 3. 联想词或剪贴板：仅清空候选栏，不回删已上屏字符
+            // 3. 联想词或剪贴板：仅清空候选栏，不回删已上屏字符（A04: 切回主线程改 Compose State，不跨线程竞争）
             target == DeletionTarget.CANDIDATES -> {
-                service.candidateState.value = service.candidateState.value.copy(
-                    candidates = emptyList(),
-                    candidateComments = emptyList(),
-                    associationCandidates = emptyList(),
-                    isShowingRecentClipboard = false
-                )
-                // 候选展开页：联想/剪贴板候选清空后无内容，收起
-                service.maybeCollapseCandidatePage()
+                withEditor {
+                    if (owner != service.uiState.value.inputSessionId) return@withEditor
+                    service.candidateState.value = service.candidateState.value.copy(
+                        candidates = emptyList(),
+                        candidateComments = emptyList(),
+                        associationCandidates = emptyList(),
+                        isShowingRecentClipboard = false
+                    )
+                    // 候选展开页：联想/剪贴板候选清空后无内容，收起
+                    service.maybeCollapseCandidatePage()
+                }
             }
 
             // 4. 无候选也无编码：直接回删已上屏文本
@@ -3872,7 +4019,9 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
             commandOwner(service.inputReadiness.ticket() ?: return)
         }
         service.inputCommands.submit(owner.context(), kind = kind) {
-            owner.requireCurrent(service.inputReadiness, service.uiState.value.inputSessionId)
+            owner.requireCurrent(service.inputReadiness, service.uiState.value.inputSessionId) {
+                service.noteInputDropped("command_session_expired")
+            }
             block()
         }
     }
@@ -3899,6 +4048,11 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         if (hasPendingCandidateCommit) return
         val displayed = service.candidateState.value
         val refined = if (fromTap) service.rimeEngine.refinedRevision(snapshot.engineRevision) else null
+        // 点的时候还有字母在排队：词还在新候选里就按新位置选它。再进来时两边编码相同，不会反复重入。
+        if (fromTap) snapshot.typedAheadTapIndex(displayed, index, expandedCandidate != null)?.let { moved ->
+            val row = if (expandedCandidate != null) displayed.expandedCandidates[moved] else null
+            return selectCandidateAsync(moved, row, displayed, fromTap = true)
+        }
         val relocated = if (refined != null && snapshot.inputText == displayed.inputText)
             refinedTapIndex(snapshot, index, expandedCandidate != null, refined) else null
         if (!snapshot.hasSameSelectionSource(displayed) && !snapshot.stillOffers(displayed, index, expandedCandidate) &&
@@ -3972,6 +4126,10 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
             null
         }
 
+        // 编码已经删光、候选栏里只剩前面选好的词（见 buildT9DisplayState）：点它是上屏这些词，不是再选一个。选词前看，选完编码就空了。
+        val onlyChosenWords = isT9 && candidatePinyin.isNullOrEmpty() && service.t9PartialSegments.isNotEmpty() &&
+            service.rimeEngine.readQueuedInput()?.isEmpty() == true
+
         // 在 RIME 真正 select/commit 之前，先同步通知 T9 控制器消费数字。
         // 控制器返回 true 表示输入序列已被该候选词完整消费，服务层应视为 full commit。
         // 传入候选文本用于 C++ (comment, text) 双条件精确定位（注释歧义防错码）。
@@ -3997,7 +4155,8 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         val selection = if (isT9) {
             null
         } else if (relocated != null) {
-            service.rimeEngine.selectCandidateAtRevision(relocated, revision, global = true) ?: return
+            service.rimeEngine.selectCandidateAtRevision(relocated, revision, global = true, explicitChoice = explicitChoice,
+                typedTail = service.predictionManager.typedSelectionTail) ?: return
         } else if (glideInput != null) {
             selectGlideAlternative(snapshot, index) ?: return
         } else {
@@ -4009,7 +4168,8 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
             } else {
                 index
             }
-            service.rimeEngine.selectCandidateAtRevision(rimeIndex, snapshot.engineRevision, explicitChoice = explicitChoice) ?: return
+            service.rimeEngine.selectCandidateAtRevision(rimeIndex, snapshot.engineRevision, global = false, explicitChoice = explicitChoice,
+                typedTail = service.predictionManager.typedSelectionTail) ?: return
         }
         val glideEntry = service.candidateTransform.glideAlternatives.entry
         service.candidateTransform.glideAlternatives.clear()
@@ -4043,7 +4203,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
             // 无拼音注释 candidatePinyin==null），则只提交累积的 partial 文本，避免重复。
             val partialTexts = service.t9PartialSegments.map { it.text }
             val fullCommitText = if (isT9 && partialTexts.isNotEmpty()) {
-                if (candidatePinyin == null) {
+                if (candidatePinyin == null || onlyChosenWords) {
                     partialTexts.joinToString("")
                 } else {
                     partialTexts.joinToString("") + textToMerge
@@ -4055,7 +4215,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
             val autoSpace = !isT9 && wordsAutoSpaceAfter(fullCommitText)
             val delivered = deliverCandidateCommit(PendingCandidateCommit(
                 InputCommandOwner.requireOwner(), if (autoSpace) "$fullCommitText " else fullCommitText, isT9,
-                rememberContinuation = (fromTap || index > 0) && glideInput == null && snapshot.inputText.isNotEmpty()
+                rememberContinuation = explicitChoice && glideInput == null && snapshot.inputText.isNotEmpty()
             ))
             if (delivered.accepted && !isT9) learnGlide(glideEntry, snapshot, glideInput ?: snapshot.inputText)
             if (delivered.accepted && pairs != null && edit != null && fullCommitText == pairs.sentence &&
@@ -4067,6 +4227,8 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                 withEditor { requestWordsSchemeNextWords() }
             }
         } else {
+            // 筛第一个字的辅助码：选掉一段就清空，剩下的接着筛（九键的剩余数字要等下面重发之后才定）。
+            if (!isT9) auxCode.onPartialChoice()
             withEditor {
                 if (isT9) {
                     // partial commit：累积候选文本与拼音，供合并显示与 full commit 调频拼接。
@@ -4083,7 +4245,10 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                 }
             }
             // Rebuild remaining code on the worker, within this selection's FIFO slot.
-            if (isT9) service.keyboardCallbacks?.onT9ForceSendToRime?.invoke()
+            if (isT9) {
+                service.keyboardCallbacks?.onT9ForceSendToRime?.invoke()
+                auxCode.onPartialChoice()
+            }
         }
     }
 
@@ -4151,7 +4316,9 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                 // 不再另记一遍「上文最后一个字＋联想词」（以前这样记，同一次上屏里的字被算两次）。
                 service.submitText(text, pending.caret).also { result ->
                     if (result == TextCommitResult.ACCEPTED_HOST && pending.rememberContinuation && pending.learnSelection &&
-                        service.isChineseMode && !service.isSecretEditor() && !service.uiState.value.inputTarget.isInternal)
+                        service.isChineseMode && !service.isSecretEditor() && !service.uiState.value.inputTarget.isInternal &&
+                        (service.currentInputEditorInfo?.imeOptions ?: 0) and
+                            android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING == 0)
                         service.predictionManager.recordPinyinSelection(text)
                 }
             } },
@@ -4166,6 +4333,8 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                     FileLogger.w("ImeKeyRouter", "Selected T9 phrase was committed but learning failed (missing captured code or dictionary write failure)")
                 }
                 if (it.t9) service.rimeEngine.clearQueuedT9Composition() else service.rimeEngine.clearQueuedComposition()
+                // 整段上屏了：辅助码的引导、小键盘、标签一起收，不等下一个键。
+                auxCode.reset()
                 withEditor {
                     discardPendingCandidateCommit()
                     service.keyboardViewModel.setCandidatePageExpanded(false)
@@ -4360,10 +4529,15 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         forgetUndo.dismiss()
         if (usesDirectFieldInput || hasPendingCandidateCommit) return
         service.composeViewRef?.let { service.feedbackManager.performKeyPressEffect(view = it) }
-        if (commitHeldCandidateEnglish(snapshot, index, global)) return
+        // Keep the upstream 250 ms protection when its capture and the drawn row
+        // belong to the same input. A queued key may have moved to another frame.
+        val pressed = CandidatePressSnapshot.consume(index, global, snapshot)
+        val source = if (pressed.sameKeysAs(snapshot) &&
+            service.rimeEngine.refinedRevision(pressed.engineRevision) == snapshot.engineRevision) pressed else snapshot
+        if (commitHeldCandidateEnglish(source, index, global)) return
         postRimeJob("select_snapshot") {
-            if (global) selectCandidateGlobalAsync(index, snapshot)
-            else selectCandidateAsync(index, snapshot = snapshot, fromTap = true)
+            if (global) selectCandidateGlobalAsync(index, source)
+            else selectCandidateAsync(index, snapshot = source, fromTap = true)
         }
     }
 
@@ -4410,7 +4584,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                 candidateComments = emptyList()
             )
         } else {
-            val snapshot = service.candidateState.value
+            val snapshot = CandidatePressSnapshot.consume(index, global = false, fallback = service.candidateState.value)
             if (commitHeldCandidateEnglish(snapshot, index)) return
             postRimeJob("select") {
                 selectCandidateAsync(index, snapshot = snapshot, fromTap = true)
@@ -4532,7 +4706,8 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         val selectedAssoc = hardwareCandidateSelection(state, english, service.predictionManager.hasPendingPrediction)
         if (selectedAssoc != null && state.associationCandidates.isNotEmpty() && !state.isShowingRecentClipboard) {
             val word = state.associationCandidates.getOrNull(selectedAssoc).orEmpty()
-            showForgetResult(word, -1)
+            if (word.isNotEmpty()) forgetAssociationCandidate(word)
+            else showForgetResult(word, -1)
             return true
         }
         return false
@@ -4540,9 +4715,16 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
 
     internal fun forgetHardwareEnglishCompletion(word: String, prefix: String) {
         val sessionId = service.uiState.value.inputSessionId
+        val ui = service.uiState.value
+        val langId = if (ui.isAsciiMode) com.kingzcheung.xime.settings.InputLanguage.ENGLISH.id else ui.inputProfile.language.id
         postRimeJob {
-            val result = service.rimeEngine.forgetEnglishCompletion(word, demoteDictionary = true)
+            val directRemoved = runCatching {
+                com.kingzcheung.xime.association.DirectWordLearning.forget(service, langId, word)
+            }.isSuccess
+            val rimeResult = service.rimeEngine.forgetEnglishCompletion(word, demoteDictionary = true)
+            val result = if (rimeResult in 3..4) rimeResult else if (directRemoved) 3 else rimeResult
             withEditor {
+                englishCompletionCache.clear()
                 if (service.uiState.value.inputSessionId != sessionId) return@withEditor
                 val current = service.candidateState.value
                 if (result in 3..4 && current.pendingEnglishText == prefix) {
@@ -4551,6 +4733,34 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                     )
                 }
                 showForgetResult(word, result)
+            }
+        }
+    }
+
+    /** 触屏长按或实体键盘删联想/英文补全候选：英文走个人词表+降权，中文联想清个人学习并写入屏蔽表。 */
+    internal fun forgetAssociationCandidate(word: String) {
+        if (word.isEmpty()) return
+        val state = service.candidateState.value
+        if (state.isShowingRecentClipboard || state.isDeletionRecovery || state.isDigitPhraseList || state.isFieldPhraseList) return
+        if (state.pendingEnglishText.isNotEmpty()) {
+            forgetHardwareEnglishCompletion(word, state.pendingEnglishText)
+            return
+        }
+        val contextText = service.predictionManager.lastCommittedText
+        val sessionId = service.uiState.value.inputSessionId
+        // 立刻从当前联想栏移除，不让用户等 IO。
+        service.candidateState.value = state.copy(
+            associationCandidates = state.associationCandidates.filterNot { it == word },
+        )
+        postRimeJob("forget-association") {
+            val done = service.predictionManager.forgetAssociation(contextText, word)
+            withEditor {
+                if (service.uiState.value.inputSessionId != sessionId) return@withEditor
+                val message = if (done) "已忘记联想「$word」，以后手打会自动恢复" else "未能忘记联想「$word」"
+                forgetUndo.notice(message)
+                android.os.Handler(android.os.Looper.getMainLooper()).post {
+                    android.widget.Toast.makeText(service, message, android.widget.Toast.LENGTH_SHORT).show()
+                }
             }
         }
     }
@@ -4575,7 +4785,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         val ui = service.uiState.value
         // 忘之前问引擎这条是不是它现拼的整句（不是按字数猜），没学习记录时提示才说得准。
         val sentence = service.rimeEngine.firstSentenceWords(target.text) != null
-        // 动手前留底，删掉后 3 秒内能撤销（12-07）；底没留成照样删，只是不出「撤销」。
+        // 动手前留底，删掉后 2 秒内能撤销（12-07 定 3 秒，12-21 缩短）；底没留成照样删，只是不出「撤销」。
         val outcome = if (com.kingzcheung.xime.settings.LayoutFeatures.supports(
                 com.kingzcheung.xime.settings.LayoutFeature.FORGET_UNDO, ui.inputProfile))
             service.rimeEngine.forgetCandidateUndoable(
@@ -4588,6 +4798,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
             forgetTypedEnglish = ui.typesEnglishCapitals(), demoteDictionaryEnglish = ui.composesEnglishInChinese(),
         ), null)
         val result = outcome.result
+        if (result in setOf(1, 3)) service.predictionManager.forgetWord(target.text)
         FileLogger.i(XimeInputMethodService.TAG,
             "ForgetCandidate: len=${target.text.length} global=$global index=${target.index} result=$result undo=${outcome.undo != null}")
         // 原生删除失败也可能已经换了候选版本。九键须连同左栏、插件和滑行备选一起重读。
@@ -4613,14 +4824,23 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         }
     }
 
-    /** 左右滑走「已忘记…」那一行（12-11）：只收起提示，和 3 秒到时、按键收起同一条路。 */
+    /** 左右滑走「已忘记…」那一行（12-11）：只收起提示，和到时、按键收起同一条路。 */
     internal fun dismissForgetUndo() = forgetUndo.dismiss()
 
     private fun refreshAfterForget(schemaId: String) {
         val refreshT9 = service.keyboardCallbacks?.onT9RefreshAfterPreeditEdit
         if (isT9Schema(schemaId) && refreshT9 != null) refreshT9() else service.updateUI()
     }
-    
+
+    /**
+     * 没有按键、候选却重新排过了（固定，切繁体、表情这类开关）：引擎重排时，停一下整理好的那句不在了，要再整理一次。
+     * 九键交回 T9InputController 刷新，它停一下照样整理；以前只重画，九键的首选退回没整理的那句，停多久都不变（2026-12-26）。
+     * 其他键盘重画时自己会排。没在打字的照旧只重画。在主线程上调用。
+     */
+    internal fun refreshRemadeMenu() {
+        if (service.candidateState.value.isComposing) refreshAfterForget(service.uiState.value.currentSchemaId) else service.updateUI()
+    }
+
     internal fun pageDown() {
         postRimeJob {
             service.rimeEngine.pageDown()
@@ -4653,7 +4873,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         service.composeViewRef?.let { service.feedbackManager.performKeyPressEffect(view = it) }
         // 入队前先按全局索引取全量候选：调用线程读到的 expandedCandidates 正是
         // UI 渲染的同一份列表；入队后再取可能被编码刷新清空/重建而扑空
-        val snapshot = service.candidateState.value
+        val snapshot = CandidatePressSnapshot.consume(globalIndex, global = true, fallback = service.candidateState.value)
         if (commitHeldCandidateEnglish(snapshot, globalIndex, global = true)) return
         postRimeJob("select") {
             selectCandidateGlobalAsync(globalIndex, snapshot)
@@ -4673,14 +4893,20 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
             }
             val displayed = service.candidateState.value
             val refined = service.rimeEngine.refinedRevision(snapshot.engineRevision)
+            // 同 selectCandidateAsync：点的时候又打进了字母，词还在就按新位置选。
+            snapshot.typedAheadTapIndex(displayed, globalIndex, true)?.let { return selectCandidateGlobalAsync(it, displayed) }
             val relocated = if (refined != null && snapshot.inputText == displayed.inputText)
                 refinedTapIndex(snapshot, globalIndex, true, refined) else null
             if (!snapshot.stillOffers(displayed, globalIndex, expandedCandidate) &&
-                relocated == null) return
+                relocated == null) {
+                FileLogger.w("InputLatency", "candidate tap dropped: expanded source changed")
+                return
+            }
             if (service.japaneseInputController.commit(globalIndex)) return
             val resolved = if (refined == null) globalIndex
                 else relocated ?: return
-            val selection = service.rimeEngine.selectCandidateAtRevision(resolved, refined ?: snapshot.engineRevision, global = true) ?: return
+            val selection = service.rimeEngine.selectCandidateAtRevision(resolved, refined ?: snapshot.engineRevision,
+                global = true, explicitChoice = true, typedTail = service.predictionManager.typedSelectionTail) ?: return
             val glideEntry = service.candidateTransform.glideAlternatives.entry
             service.candidateTransform.glideAlternatives.clear()
             com.kingzcheung.xime.stats.TypingStats.onCandidatePicked(globalIndex,
@@ -4699,6 +4925,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                 }
             } else {
                 // 引擎未产生 commit（选中后继续组句的多段场景）：刷新组合态
+                auxCode.onPartialChoice()
                 withEditor {
                     service.updateUI()
                 }
@@ -4782,7 +5009,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
             val done = service.rimeEngine.setCandidatePinnedAtRevision(text, pinned, snapshot.engineRevision)
             FileLogger.i(XimeInputMethodService.TAG, "PinCandidate: len=${text.length} pinned=$pinned result=$done")
             if (done) {
-                withEditor { service.updateUI() }
+                withEditor { refreshRemadeMenu() }
             } else if (pinned) {
                 android.os.Handler(android.os.Looper.getMainLooper()).post {
                     android.widget.Toast.makeText(service, "「$text」不能固定", android.widget.Toast.LENGTH_SHORT).show()
@@ -4802,7 +5029,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
             val done = service.rimeEngine.setCandidatePinnedAtPlace(text, place, snapshot.engineRevision)
             FileLogger.i(XimeInputMethodService.TAG, "PinCandidateAt: len=${text.length} place=$place result=$done")
             if (done) {
-                withEditor { service.updateUI() }
+                withEditor { refreshRemadeMenu() }
             } else {
                 android.os.Handler(android.os.Looper.getMainLooper()).post {
                     android.widget.Toast.makeText(service, "「$text」不能固定", android.widget.Toast.LENGTH_SHORT).show()
@@ -4812,11 +5039,9 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
     }
 
     internal fun showForgetResult(text: String, result: Int, sentence: Boolean = false) {
-        val message = forgetMessage(text, result, sentence)
-        forgetUndo.notice(message)
-        android.os.Handler(android.os.Looper.getMainLooper()).post {
-            android.widget.Toast.makeText(service, message, android.widget.Toast.LENGTH_SHORT).show()
-        }
+        // 只在键盘顶上那一行说（实体键盘候选窗同样显示这一行）；不再另弹系统 Toast：
+        // 同一句话出现两遍，Toast 还压在应用上多留两秒（12-21 群友：提示停太久）。
+        forgetUndo.notice(forgetMessage(text, result, sentence))
     }
 
     /**
@@ -4831,6 +5056,7 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
             3 -> "已忘记「$text」，以后再选会重新学习"
             4 -> "「$text」以后排到后面，再选它就回到原位"
             com.kingzcheung.xime.rime.FORGET_SENTENCE_BLOCKED -> "这串编码不再首选这条整句「$text」，手选一次就回到原位"
+            com.kingzcheung.xime.rime.FORGET_DEMOTED -> "「$text」已移到后排，手选一次就回到原位"
             2 -> if (sentence) "「$text」为即时组句（无个人词频），可按数字或长按拆词分段重选"
                 else "「$text」没有学习记录，排序不变"
             else -> "「$text」没有学习记录，排序不变"

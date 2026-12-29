@@ -32,7 +32,7 @@ import org.robolectric.annotation.GraphicsMode
 import java.io.File
 
 @RunWith(AndroidJUnit4::class)
-@Config(sdk = [34], application = Application::class, qualifiers = "w400dp-h800dp-xhdpi")
+@Config(sdk = [34], application = Application::class, qualifiers = "w700dp-h800dp-xhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class SchemaSwitchesPanelAndPresetsTest {
     @get:Rule val rule = createAndroidComposeRule<androidx.activity.ComponentActivity>()
@@ -47,29 +47,41 @@ class SchemaSwitchesPanelAndPresetsTest {
         KeyboardThemes.reload(app)
 
         val switches = listOf(
+            SchemaSwitchUiState(name = "ascii_mode", states = listOf("中", "Ａ"), currentIndex = 0),
             SchemaSwitchUiState(name = "traditionalization", states = listOf("简", "繁"), currentIndex = 0),
+            SchemaSwitchUiState(name = "full_shape", states = listOf("半角", "全角"), currentIndex = 1),
             SchemaSwitchUiState(name = "emoji", states = listOf("💀", "😄"), currentIndex = 1),
             SchemaSwitchUiState(name = "search_single_char", states = listOf("正常", "单字"), currentIndex = 0),
             SchemaSwitchUiState(options = listOf("zh_simp", "zh_tw", "zh_hk"), states = listOf("简体", "台湾", "香港"), currentIndex = 1),
-            SchemaSwitchUiState(name = "full_shape", states = listOf("半角", "全角"), currentIndex = 1),
         )
         val toggled = mutableListOf<String>()
         var closed = false
 
+        val allSchemes = listOf(
+            SchemaInfo("rime_ice", "拼音", "", "", ""),
+            SchemaInfo("t9_pinyin", "九键", "", "", ""),
+            SchemaInfo("pinyin_14jian", "14键", "", "", ""),
+            SchemaInfo("double_pinyin_flypy", "小鹤双拼", "", "", ""),
+            SchemaInfo("double_pinyin_microsoft", "微软双拼", "", "", ""),
+            SchemaInfo("double_pinyin_jiajia", "拼音加加", "", "", ""),
+            SchemaInfo("double_pinyin_znabc", "智能ABC双拼", "", "", ""),
+            SchemaInfo("double_pinyin_ziranma", "自然码", "", "", ""),
+        )
+
         rule.setContent {
             MaterialTheme {
                 SchemaListView(
-                    schemas = schemas,
+                    schemas = allSchemes,
                     currentSchemaId = "rime_ice",
-                    backgroundColor = Color.White,
-                    accentColor = Color.Blue,
-                    keyTextColor = Color.Black,
-                    keyBgColor = Color(0xFFEEEEEE),
+                    backgroundColor = Color(0xFF1B1C1E),
+                    accentColor = Color(0xFFD6DCE5),
+                    keyTextColor = Color(0xFFE8EAED),
+                    keyBgColor = Color(0xFF33363B),
                     onSelectSchema = {},
                     onClose = { closed = true },
                     schemaSwitches = switches,
                     onToggleSchemaSwitch = { toggled.add(schemaSwitchKey(it)) },
-                    modifier = Modifier.requiredSize(400.dp, 280.dp),
+                    modifier = Modifier.requiredSize(640.dp, 240.dp),
                 )
             }
         }
@@ -97,6 +109,40 @@ class SchemaSwitchesPanelAndPresetsTest {
 
         assertEquals(listOf("traditionalization", "zh_simp,zh_tw,zh_hk"), toggled)
         assertFalse("点击方案开关不应自动收起面板", closed)
+    }
+
+    @Test
+    fun `方案开关文案统一规范化不暴露骷髅头和反向状态`() {
+        val emojiOff = presentSchemaSwitch(SchemaSwitchUiState(name = "emoji", states = listOf("💀", "😄"), currentIndex = 0))
+        assertEquals(
+            SwitchPresentation.FeatureToggle("表情", false, "候选表情已关闭", "开启候选表情"),
+            emojiOff,
+        )
+        val singleChar = presentSchemaSwitch(SchemaSwitchUiState(name = "search_single_char", states = listOf("正常", "单字"), currentIndex = 1))
+        assertEquals(
+            SwitchPresentation.FeatureToggle("辅码单字", true, "辅码单字优先已开启", "关闭辅码单字优先"),
+            singleChar,
+        )
+        val ascii = presentSchemaSwitch(SchemaSwitchUiState(name = "ascii_mode", states = listOf("中", "Ａ"), currentIndex = 0))
+        assertEquals(
+            SwitchPresentation.PairToggle("中", "英", 0, "中文", "英文"),
+            ascii,
+        )
+        val cangjieSimp = presentSchemaSwitch(SchemaSwitchUiState(name = "simplification", states = listOf("繁", "简"), currentIndex = 1))
+        assertEquals(
+            SwitchPresentation.PairToggle("简", "繁", 0, "简体", "繁体"),
+            cangjieSimp,
+        )
+        val fullWidth = presentSchemaSwitch(SchemaSwitchUiState(name = "full_shape", states = listOf("半角", "全角"), currentIndex = 1))
+        assertEquals(
+            SwitchPresentation.PairToggle("全角", "半角", 0, "全角标点", "半角标点"),
+            fullWidth,
+        )
+        val multi = presentSchemaSwitch(SchemaSwitchUiState(options = listOf("a", "b", "c"), states = listOf("简体", "台湾", "香港"), currentIndex = 1))
+        assertEquals(
+            SwitchPresentation.MultiCycle("台湾", 1, 3, "台湾", "香港"),
+            multi,
+        )
     }
 
     @Test

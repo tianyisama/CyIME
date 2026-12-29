@@ -39,6 +39,29 @@ class DictionarySubscriptionTest {
 
     private fun activate(store: CellDictionaryStore) = store.activate(store.read().selected, store.read().selectedEnglish) { _, _, _ -> }
 
+    @Test fun subscribedMixedWordsSurviveRollbackAndRetireWithTheirVersion() = runBlocking {
+        val store = CellDictionaryStore(temp.newFolder())
+        val source = DictionarySubscriptionStore(store).add("测试", fileUrl, DictionarySubscription.FILE)
+        val mixed = "# Rime user dictionary\nU盘\tu pan \tc=0 d=0 t=1\n".toByteArray()
+        val transport = Transport().apply { replies[fileUrl] = Transport.Reply(mixed, "v1") }
+        val manager = DictionarySubscriptionManager(store, transport)
+        manager.sync(source.id, selectNew = true)
+        val old = store.read().selected.single()
+        activate(store)
+        assertTrue(store.mixedWordsFile(old).readText().contains("U盘"))
+        transport.replies[fileUrl] = Transport.Reply(second, "v2")
+        manager.sync(source.id)
+        store.updateState { it.copy(builtinUpdatePending = true) }
+        assertThrows(IOException::class.java) {
+            store.activate(setOf(old), true) { ids, _, _ -> if (old !in ids) throw IOException("deploy") }
+        }
+        assertTrue(store.mixedWordsFile(old).exists())
+        assertTrue(CellWordAutoUpdate.shouldApply(store.read()))
+        activate(store)
+        assertFalse(store.mixedWordsFile(old).exists())
+        assertFalse(store.read().pending)
+    }
+
     @Test fun directSubscriptionKeepsItsIdentityAndReplacesWordsOnlyAfterDeployment() = runBlocking {
         val store = CellDictionaryStore(temp.newFolder())
         val sources = DictionarySubscriptionStore(store)

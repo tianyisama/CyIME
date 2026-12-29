@@ -16,7 +16,7 @@ class LayoutGestureMenuItemsTest {
 
     @Test fun eachLayoutShowsOnlyItsOwnToggles() {
         assertEquals(listOf(ToolbarButton.GLIDE, ToolbarButton.T9_FLICK, ToolbarButton.FLICK_DISC), shown(LayoutKind.T9))
-        assertEquals(listOf(ToolbarButton.FOURTEEN_SWIPE, ToolbarButton.FLICK_DISC), shown(LayoutKind.MERGED))
+        assertEquals(listOf(ToolbarButton.GLIDE, ToolbarButton.FOURTEEN_SWIPE, ToolbarButton.FLICK_DISC), shown(LayoutKind.MERGED))
         assertEquals(listOf(ToolbarButton.KANA_HINTS, ToolbarButton.FLICK_DISC), shown(LayoutKind.KANA_KEYPAD))
         assertEquals(listOf(ToolbarButton.GLIDE), shown(LayoutKind.ALPHABETIC))
         for (kind in listOf(LayoutKind.HANDWRITING, LayoutKind.NUMBER, LayoutKind.STROKE_KEYPAD))

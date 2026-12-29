@@ -64,12 +64,19 @@ internal fun AuxCodeSettingsContent(back: () -> Unit) {
         mutableStateOf(prefs.getBoolean(AuxCodeController.CHIP_KEY, false))
     }
     val currentSchemaId = remember(context) { SettingsPreferences.getCurrentSchema(context) }
+    val currentProfile = remember(currentSchemaId) {
+        com.kingzcheung.xime.settings.InputProfiles.describe(currentSchemaId)
+    }
+    var fromFirst by remember(context, currentProfile) {
+        mutableStateOf(AuxCodeController.isFromFirst(prefs, currentProfile))
+    }
     val currentSchemaUsesSemicolon = remember(currentSchemaId) {
         DoublePinyinSchemes.usesSemicolon(currentSchemaId)
     }
     val hasShapeTable = keyboardPrefs.doublePinyinAuxCode
     val hasDirectSource = hasShapeTable || stroke
     val hasGuidedSource = hasShapeTable || stroke || tone
+    val hasAnyFilterSource = hasGuidedSource || keyboardPrefs.keySlideOnAll(com.kingzcheung.xime.ui.keyboard.KeySlide.STROKE)
 
     KeyboardSettingsScaffold("辅助码", back, preview = true, modifier = Modifier.testTag("aux-code-settings")) { modifier ->
         Column(modifier.settingsVerticalScroll().padding(horizontal = 16.dp).padding(bottom = 88.dp),
@@ -171,7 +178,7 @@ internal fun AuxCodeSettingsContent(back: () -> Unit) {
                         semicolonAux = on
                     })
                 SettingsNote(
-                    if (keyboardPrefs.qwertySemicolonKey || currentSchemaUsesSemicolon)
+                    if (keyboardPrefs.qwertySemicolonKey || (currentSchemaUsesSemicolon && !keyboardPrefs.doublePinyinSemicolonOnShift))
                         "26 键中排分号键已开启，可在「键盘布局 › 26 键」或自定义布局编辑中统一调整"
                     else
                         "也可使用 V 键角标或物理键盘输入分号；需要在 26 键中排常驻分号键可前往「键盘布局 › 26 键」开启",
@@ -186,6 +193,17 @@ internal fun AuxCodeSettingsContent(back: () -> Unit) {
                         prefs.edit().putBoolean(AuxCodeController.CHIP_KEY, on).apply()
                         showChip = on
                     })
+                HorizontalDivider()
+                // 统一筛选方式（不新增开关）：同时控制候选页笔画按钮、键盘手势笔画、「辅」键与分号引导及引导式形码/声调筛选。
+                SettingsChoiceRow("筛选方式",
+                    if (fromFirst) "逐字筛选 · 输入完整拼音后，从第一个未确定的字开始筛选。每选定一个字或词，自动清除本次筛选条件，继续筛选后面的字（统一控制笔画按钮、划笔画、分号与「辅」键引导）"
+                    else "末字筛选 · 对刚刚输入的字添加筛选条件，可以继续输入拼音，保留整句候选（统一控制笔画按钮、划笔画、分号与「辅」键引导）") {
+                    SettingsSegmented(listOf(true, false), fromFirst, { if (it) "逐字筛选" else "末字筛选" },
+                        "aux-code-from-first", enabled = hasAnyFilterSource) { first ->
+                        prefs.edit().putBoolean(AuxCodeController.FROM_FIRST_KEY, first).apply()
+                        fromFirst = first
+                    }
+                }
             }
         }
     }

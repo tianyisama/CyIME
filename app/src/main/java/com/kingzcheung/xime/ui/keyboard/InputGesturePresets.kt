@@ -215,15 +215,15 @@ object CursorChoices {
         else -> settings.withSpaceHold(action)
     }
 
-    /** 有没有键盘开着「移动光标」。 */
-    fun keyboardSwipe(settings: KeyboardInputPreferences): Boolean = settings.keySlides.any(KeySlide.CURSOR)
+    /** 有没有键盘（连同单独设置过的布局）开着「移动光标」。 */
+    fun keyboardSwipe(settings: KeyboardInputPreferences): Boolean = settings.anyKeySlide(KeySlide.CURSOR)
 
     /** 不再有锁（12-13）：键盘滑动移光标在各键盘「键上滑动」里选，和长按空格互不影响。 */
     fun keyboardSwipeLock(@Suppress("UNUSED_PARAMETER") settings: KeyboardInputPreferences): String? = null
 
     /** 旧开关的写法：开 = 每个键盘都加上「移动光标」（角标照旧，和它冲突的滑行、选字母、拂动、手写关掉）；关 = 拿掉（[toggleKeySlide]）。 */
     fun withKeyboardSwipe(settings: KeyboardInputPreferences, on: Boolean): KeyboardInputPreferences =
-        SlideKeyboard.entries.fold(settings) { acc, kb -> acc.toggleKeySlide(kb, KeySlide.CURSOR, on) }
+        settings.toggleKeySlideEverywhere(KeySlide.CURSOR, on)
 }
 
 /** 一个被锁住的选项值：[option] 不能设成 [lockedValue]，原因是 [by] 这个设置。 */

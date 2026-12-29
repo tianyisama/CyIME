@@ -7,27 +7,40 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -37,14 +50,26 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.kingzcheung.xime.keyboard.KeyboardPanelLaunch
+import com.kingzcheung.xime.settings.InputModes
+import com.kingzcheung.xime.settings.KeysConfigHelper
+import com.kingzcheung.xime.settings.SchemaManager
 import com.kingzcheung.xime.ui.i18n.Text
+import com.kingzcheung.xime.ui.i18n.tr
 import com.kingzcheung.xime.ui.keyboard.CornerMode
 import com.kingzcheung.xime.ui.keyboard.KeyGesturePlan
 import com.kingzcheung.xime.ui.keyboard.KeyGestureSample
@@ -52,24 +77,34 @@ import com.kingzcheung.xime.ui.keyboard.KeyOutcome
 import com.kingzcheung.xime.ui.keyboard.KeySlide
 import com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences
 import com.kingzcheung.xime.ui.keyboard.SlideKeyboard
+import com.kingzcheung.xime.ui.keyboard.LayoutGestures
+import com.kingzcheung.xime.ui.keyboard.editGestures
 import com.kingzcheung.xime.ui.keyboard.effectiveCornerMode
 import com.kingzcheung.xime.ui.keyboard.label
 import com.kingzcheung.xime.ui.keyboard.limitedTo
-import com.kingzcheung.xime.ui.keyboard.planKeyGestures
 import com.kingzcheung.xime.ui.keyboard.normalizeSymbolLongPressSeconds
+import com.kingzcheung.xime.ui.keyboard.ownGestures
+import com.kingzcheung.xime.ui.keyboard.planKeyGestures
 import com.kingzcheung.xime.ui.keyboard.rememberKeyboardInputPreferences
 import com.kingzcheung.xime.ui.keyboard.toggleKeySlide
+import com.kingzcheung.xime.ui.keyboard.viewedAs
 import com.kingzcheung.xime.ui.keyboard.withCornerMode
+import com.kingzcheung.xime.ui.keyboard.withOwnGestures
+import com.kingzcheung.xime.ui.keyboard.withoutOwnGestures
+
+/** 比这窄（小屏，或字大，宽度按字号折算）：选键盘改 2×2，角标卡改一列。 */
+private val COMPACT_WIDTH = 300.dp
 
 /**
- * 「按键与手势」上半页（12-18 他批的结构）：顶上选一个键盘；「键上手势」「角标输入方式」只管选中的这个键盘；
- * 「所有键盘共用」放角标滑动方向、长按时长、滑动距离、自定义按键入口；最下面「试一下」是能真按的示例键。
- * 卡上、试一下、键盘都由 [planKeyGestures] 算，不手写结果。没有组合表。
+ * 「按键与手势」上半页（结构 12-18 他批的，样子照他认可的效果图）：顶上四格选键盘（26 键、合并键、九键、更多）；
+ * 「键上手势」「角标输入方式」只管选中的这个键盘；选到具体布局（合并键下面的 14／17／18 键、「更多」里的）时先跟着它那一类、
+ * 变灰不能点，点「单独设置此布局」后才有自己的一份，「恢复默认」再跟回去（12-18，存法见 [LayoutGestures]）；「所有键盘共用」放角标滑动方向、长按时长、滑动距离、自定义按键入口；
+ * 最下面「试一下」是能真按的示例键。图和说明都由 [planKeyGestures] 算，不手写结果。
  */
 @Composable
 internal fun KeyGestureSettingsSections(
     trailing: @Composable () -> Unit = {},
-    /** 一打开选中哪个键盘（演示图、测试用；设置页默认中文 26 键）。 */
+    /** 一打开选中哪个键盘（演示图、测试用；设置页默认 26 键）。 */
     initialKeyboard: SlideKeyboard = SlideKeyboard.CHINESE_LETTERS,
 ) {
     val context = LocalContext.current
@@ -77,58 +112,192 @@ internal fun KeyGestureSettingsSections(
     var settings by remember { mutableStateOf(saved) }
     LaunchedEffect(saved) { settings = saved }
     var keyboardName by rememberSaveable { mutableStateOf(initialKeyboard.name) }
-    val keyboard = SlideKeyboard.valueOf(keyboardName)
-    val layout = rememberSlideLayout(keyboard)
-    val sample = rememberKeyGestureSample(keyboard, layout.schemaId)
-    // 画的是举例那个布局上真的会发生的；改设置仍改存着的那份。
-    val shown = settings.limitedTo(keyboard, layout.features)
-    var note by remember(keyboard) { mutableStateOf<String?>(null) }
-    fun change(next: KeyboardInputPreferences) { settings = next; next.save(context) }
-
-    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        SettingsSection(title = "选键盘") {
-            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(Modifier.fillMaxWidth().testTag("gesture-keyboard-picker"), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SlideKeyboard.entries.forEach { kb ->
-                        KeyboardPickCard(kb, kb == keyboard, Modifier.weight(1f)) { keyboardName = kb.name }
+    // 「更多」里选过的布局（[ALL_OTHERS] 是整个「其他语言」），第四格写它的名字；后来停用了就当没选过。
+    var moreSchema by rememberSaveable { mutableStateOf<String?>(null) }
+    var sheetOpen by remember { mutableStateOf(false) }
+    val moreLayouts = rememberMoreGestureLayouts()
+    val more = moreLayouts.firstOrNull { it.schemaId == moreSchema }
+    // 合并键下面选着哪个布局，null 是「全部」。
+    var mergedName by rememberSaveable { mutableStateOf<String?>(null) }
+    val merged = MergedLayout.entries.firstOrNull { it.name == mergedName }
+    val mergedLayout = rememberMergedGestureLayout(merged)
+    val picked = when (keyboardName) {
+        SlideKeyboard.OTHER_LETTERS.name -> more
+        SlideKeyboard.MERGED.name -> mergedLayout
+        else -> null
+    }
+    // 点名选了布局时，设置跟着它那一类走；null 是这页的设置都不管它。
+    val keyboard = if (picked != null) picked.keyboard else SlideKeyboard.valueOf(keyboardName)
+    val scope = picked?.full ?: keyboard?.rowTitle()
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val compact = maxWidth / LocalDensity.current.fontScale < COMPACT_WIDTH
+        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            Column {
+                SettingsGroupTitle("选键盘")
+                Column(Modifier.settingsSearchAnchor("选键盘"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val allOthers = moreSchema == ALL_OTHERS
+                    KeyboardPicker(compact, SlideKeyboard.valueOf(keyboardName),
+                        more?.short ?: if (allOthers) SlideKeyboard.OTHER_LETTERS.rowTitle() else null) { kb ->
+                        if (kb == SlideKeyboard.OTHER_LETTERS) sheetOpen = true
+                        if (kb != SlideKeyboard.OTHER_LETTERS || more != null || allOthers) keyboardName = kb.name
                     }
-                }
-                Text("下面「键上手势」和「角标输入方式」只改这个键盘", fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        }
-
-        SettingsSection(title = "键上手势") {
-            val on = settings.keySlides[keyboard]
-            layout.offered.forEachIndexed { index, slide ->
-                if (index > 0) HorizontalDivider()
-                val title = slide.labelOn(keyboard)
-                GestureSwitchRow(title, slide.gestureSubtitle(keyboard), slide in on,
-                    "key-gesture-${keyboard.name.lowercase()}:${slide.name}") { turnOn ->
-                    val closed = if (turnOn) keyboard.conflicts(on, slide).filter { it in layout.offered } else emptyList()
-                    note = if (closed.isEmpty()) null
-                        else "已关掉" + closed.joinToString("、") { "「${it.labelOn(keyboard)}」" } + "：和「$title」不能同时开"
-                    change(settings.toggleKeySlide(keyboard, slide, turnOn))
+                    if (keyboardName == SlideKeyboard.MERGED.name) {
+                        MergedLayoutSegments(merged) { mergedName = it?.name }
+                        if (merged == null) Text("适用于 14、17、18 键布局", Modifier.testTag("merged-keys-note"),
+                            fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    if (keyboard != null) LayoutOwnRow(settings, keyboard, picked, compact) { settings = it; it.save(context) }
                 }
             }
-            note?.let {
-                Text(it, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).testTag("key-gesture-conflict-note"),
-                    fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
+            if (keyboard == null) NoGestureSection(scope, picked?.typesBySwipe == true)
+            else GestureSections(settings, keyboard, picked, scope, compact) { settings = it; it.save(context) }
+
+            val shared = keyboard ?: SlideKeyboard.CHINESE_LETTERS
+            val typeLayout = rememberSlideLayout(shared)
+            val layout = if (picked != null && keyboard != null) picked.slideLayout(keyboard) else typeLayout
+            val sample = rememberKeyGestureSample(shared, layout.schemaId)
+            OfferKeyboardTrial(picked?.schemaId ?: layout.schemaId)
+            SettingsSection(title = "所有键盘共用") {
+                SharedGestureSettings(settings, onChange = { settings = it }, onCommit = { settings.save(context) }, keySample = sample)
+                HorizontalDivider()
+                trailing()
+            }
+            if (keyboard != null) SettingsSection(title = "试一下") {
+                TryKey(settings.viewedAs(keyboard, picked?.layoutKey).limitedTo(keyboard, layout.features), keyboard, sample)
             }
         }
+    }
+    if (sheetOpen) MoreLayoutSheet(moreLayouts, moreSchema.takeIf { keyboardName == SlideKeyboard.OTHER_LETTERS.name },
+        { layout -> layout.keyboard?.let { settings.ownGestures(it, layout.layoutKey) } != null }, onDismiss = { sheetOpen = false }) {
+        moreSchema = it
+        keyboardName = SlideKeyboard.OTHER_LETTERS.name
+        sheetOpen = false
+    }
+}
 
-        SettingsSection(title = "角标输入方式") {
-            CornerModeCards(shown, keyboard, sample) { change(settings.withCornerMode(keyboard, it)) }
+/** 标题栏「试键盘」弹出这一页选中的布局；方案没部署（没启用）时只画键、试手势。 */
+@Composable
+private fun OfferKeyboardTrial(schemaId: String) {
+    val trial = LocalKeyboardTrial.current ?: return
+    val context = LocalContext.current
+    val version by KeysConfigHelper.configVersion.collectAsState()
+    val option = remember(schemaId, version) {
+        KeyboardPanelLaunch.Trial(schemaId, keysOnly = schemaId != InputModes.ENGLISH &&
+            !SchemaManager.isSchemaCompiled(context, schemaId)).option
+    }
+    LaunchedEffect(trial, option) { trial.value = option }
+}
+
+/** 「更多」里的「全部其他语言」：没单独设置过的别的语言都用这一份。 */
+private const val ALL_OTHERS = "*"
+
+/** 合并键下面的「全部 / 14 键 / 17 键 / 18 键」；null 是全部。 */
+@Composable
+private fun MergedLayoutSegments(selected: MergedLayout?, onPick: (MergedLayout?) -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(50.dp)
+    Row(Modifier.fillMaxWidth().clip(shape).background(scheme.surfaceContainerLow).border(1.dp, scheme.outlineVariant, shape)
+        .padding(3.dp).selectableGroup()) {
+        for (layout in listOf(null) + MergedLayout.entries) {
+            val on = layout == selected
+            Box(Modifier.weight(1f).gesturePick(on, RoundedCornerShape(47.dp), scheme.surfaceContainerLow)
+                .selectable(on, role = Role.RadioButton) { onPick(layout) }.heightIn(min = 40.dp).padding(horizontal = 4.dp, vertical = 6.dp)
+                .testTag("gesture-merged:${layout?.name ?: "ALL"}"), contentAlignment = Alignment.Center) {
+                Text(layout?.title ?: "全部", fontSize = 14.sp, maxLines = 1, color = if (on) scheme.primary else scheme.onSurface,
+                    fontWeight = if (on) FontWeight.Medium else FontWeight.Normal)
+            }
         }
+    }
+}
 
-        SettingsSection(title = "所有键盘共用") {
-            SharedGestureSettings(settings, onChange = { settings = it }, onCommit = { settings.save(context) }, keySample = sample)
-            HorizontalDivider()
-            trailing()
+/**
+ * 选着具体布局时：没单独设置写「跟着谁」，给「单独设置此布局」；单独设置过写「已单独设置」，给「恢复默认」。
+ * 选着一类时：这一类里有单独设置过的布局就点名，说清改这里它们不变。
+ */
+@Composable
+private fun LayoutOwnRow(settings: KeyboardInputPreferences, keyboard: SlideKeyboard, picked: GestureLayout?, compact: Boolean,
+                         change: (KeyboardInputPreferences) -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    if (picked == null) {
+        val own = settings.cornerSettings.layouts.filterValues { it.keyboard == keyboard }.keys
+        if (own.isNotEmpty()) Text(own.joinToString("、") { gestureLayoutName(it) } + " 已单独设置，改这里不影响",
+            Modifier.testTag("gesture-own-list"), fontSize = 13.sp, color = scheme.onSurfaceVariant)
+        return
+    }
+    val own = settings.ownGestures(keyboard, picked.layoutKey) != null
+    val name = picked.short
+    val words: @Composable (Modifier) -> Unit = { modifier ->
+        Column(modifier) {
+            Text(if (own) "已单独设置" else "跟着「${keyboard.rowTitle()}」的设置", Modifier.testTag("gesture-own-state"),
+                style = MaterialTheme.typography.titleSmall, color = if (own) scheme.primary else scheme.onSurface)
+            Text(if (own) "下面只改「$name」。恢复默认后重新跟着「${keyboard.rowTitle()}」，自定义的角标符号不变"
+                else "想让「$name」不一样，先单独设置", style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
         }
+    }
+    val button: @Composable () -> Unit = {
+        if (own) TextButton(onClick = { change(settings.withoutOwnGestures(picked.layoutKey)) }, Modifier.testTag("gesture-own-reset")) {
+            Text("恢复默认", maxLines = 1)
+        } else OutlinedButton(onClick = { change(settings.withOwnGestures(keyboard, picked.layoutKey)) }, Modifier.testTag("gesture-own-set"),
+            contentPadding = PaddingValues(horizontal = 14.dp)) { Text("单独设置此布局", maxLines = 1) }
+    }
+    // 小屏、大字时按钮另起一行，不挤字。
+    val card = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(scheme.surfaceContainerLow)
+        .padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp).testTag("gesture-own-row")
+    if (compact) Column(card, Arrangement.spacedBy(4.dp)) { words(Modifier.fillMaxWidth()); button() }
+    else Row(card, Arrangement.spacedBy(8.dp), Alignment.CenterVertically) { words(Modifier.weight(1f)); button() }
+}
 
-        SettingsSection(title = "试一下") {
-            TryKey(shown, keyboard, sample)
+/** 只管选中这个键盘的两组：键上手势、角标输入方式。跟着一类走的具体布局只能看，不能点。 */
+@Composable
+private fun GestureSections(settings: KeyboardInputPreferences, keyboard: SlideKeyboard, picked: GestureLayout?, scope: String?,
+                            compact: Boolean, change: (KeyboardInputPreferences) -> Unit) {
+    val typeLayout = rememberSlideLayout(keyboard)
+    val layout = picked?.slideLayout(keyboard) ?: typeLayout
+    val sample = rememberKeyGestureSample(keyboard, layout.schemaId)
+    val enabled = picked == null || settings.ownGestures(keyboard, picked.layoutKey) != null
+    val viewed = settings.viewedAs(keyboard, picked?.layoutKey)
+    fun edit(block: KeyboardInputPreferences.() -> KeyboardInputPreferences) = change(settings.editGestures(keyboard, picked?.layoutKey, block))
+    // 画的是举例那个布局上真的会发生的；改设置仍改存着的那份。
+    val shown = viewed.limitedTo(keyboard, layout.features)
+    var note by remember(keyboard, picked) { mutableStateOf<String?>(null) }
+    SettingsSection(title = "键上手势", scope = scope) {
+        val on = viewed.keySlides[keyboard]
+        layout.offered.forEachIndexed { index, slide ->
+            if (index > 0) HorizontalDivider()
+            val title = slide.labelOn(keyboard)
+            val pair = sample.pair.takeIf { slide == KeySlide.KEY_LETTERS }
+            val picture: (@Composable () -> Unit)? = if (pair == null) null else {
+                { LetterSlideArt(sample, pair, LocalDensity.current.fontScale.coerceIn(1f, 1.3f), Modifier.padding(top = 2.dp)) }
+            }
+            GestureSwitchRow(title, slide.gestureSubtitle(keyboard), slide in on,
+                "key-gesture-${keyboard.name.lowercase()}:${slide.name}", enabled,
+                art = picture) { turnOn ->
+                val closed = if (turnOn) keyboard.conflicts(on, slide).filter { it in layout.offered } else emptyList()
+                note = if (closed.isEmpty()) null
+                    else "已关掉" + closed.joinToString("、") { "「${it.labelOn(keyboard)}」" } + "：和「$title」不能同时开"
+                edit { toggleKeySlide(keyboard, slide, turnOn) }
+            }
+        }
+        note?.let {
+            Text(it, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).testTag("key-gesture-conflict-note"),
+                fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
+        }
+    }
+    SettingsSection(title = "角标输入方式", scope = scope) {
+        CornerModeCards(shown, keyboard, sample, compact, enabled) { mode -> edit { withCornerMode(keyboard, mode) } }
+    }
+}
+
+/** 这页的手势、角标都用不上的布局：说清楚为什么，不摆一堆点了没用的开关。 */
+@Composable
+private fun NoGestureSection(scope: String?, typesBySwipe: Boolean) {
+    SettingsSection(title = "键上手势", scope = scope) {
+        Row(Modifier.fillMaxWidth().padding(16.dp).testTag("gesture-not-used"), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            if (typesBySwipe) KanaFlickArt(1f)
+            Text(if (typesBySwipe) "这个布局的上下左右滑都用来打假名，所以没有角标、光标和笔画这些选项。"
+                else "这个布局不用这里的键上手势和角标输入方式。", Modifier.weight(1f), fontSize = 14.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
@@ -141,35 +310,80 @@ private fun KeySlide.gestureSubtitle(keyboard: SlideKeyboard): String = when (th
     KeySlide.GLIDE -> "手指连着划过几个字母打出整个词"
     KeySlide.STROKE -> "打拼音时在键上划横竖撇点折筛字"
     KeySlide.HANDWRITING -> "没在打拼音时直接在键盘上写字"
-    KeySlide.CURSOR -> "在键盘上左右横扫移动光标"
-    KeySlide.OFF -> ""
+    KeySlide.CURSOR, KeySlide.OFF -> ""
 }
 
 @Composable
-private fun GestureSwitchRow(title: String, subtitle: String, checked: Boolean, tag: String, onChange: (Boolean) -> Unit) {
+private fun GestureSwitchRow(title: String, subtitle: String, checked: Boolean, tag: String, enabled: Boolean,
+                             /** 代替副标题的小图。 */ art: (@Composable () -> Unit)? = null, onChange: (Boolean) -> Unit) {
     // 搜索定位到「键上手势」这一组（每项的名字随键盘变，见 SettingsSearch 的「键上手势」）。
-    Row(Modifier.fillMaxWidth().clickable { onChange(!checked) }
+    Row(Modifier.fillMaxWidth().clickable(enabled) { onChange(!checked) }
         .padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
+        Column(Modifier.weight(1f).alpha(if (enabled) 1f else 0.4f)) {
             Text(title, style = MaterialTheme.typography.titleSmall)
-            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (art != null) art()
+            else if (subtitle.isNotEmpty()) Text(subtitle, style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        Switch(checked = checked, colors = settingsSwitchColors(), modifier = Modifier.testTag(tag), onCheckedChange = onChange)
+        Switch(checked = checked, enabled = enabled, colors = settingsSwitchColors(), modifier = Modifier.testTag(tag), onCheckedChange = onChange)
     }
 }
 
+/** 顶上四格：等宽等高，名字一行；放不下时整体改成 2×2，不让单格撑高。 */
 @Composable
-private fun KeyboardPickCard(keyboard: SlideKeyboard, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
+private fun KeyboardPicker(compact: Boolean, selected: SlideKeyboard, more: String?, onPick: (SlideKeyboard) -> Unit) {
     val scheme = MaterialTheme.colorScheme
-    Column(modifier.clip(RoundedCornerShape(10.dp))
-        .border(if (selected) 2.dp else 1.dp, if (selected) scheme.primary else scheme.outlineVariant, RoundedCornerShape(10.dp))
-        .background(if (selected) scheme.primaryContainer.copy(alpha = 0.35f) else scheme.surface)
-        .clickable(onClick = onClick).padding(vertical = 8.dp, horizontal = 4.dp)
-        .testTag("gesture-keyboard:${keyboard.name}"), horizontalAlignment = Alignment.CenterHorizontally) {
-        KeyboardThumb(keyboard)
-        Spacer(Modifier.height(4.dp))
-        Text(keyboard.rowTitle(), fontSize = 11.sp, lineHeight = 13.sp, textAlign = TextAlign.Center, maxLines = 2,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal)
+    Column(Modifier.fillMaxWidth().testTag("gesture-keyboard-picker"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        SlideKeyboard.entries.chunked(if (compact) 2 else 4).forEach { row ->
+            Row(Modifier.fillMaxWidth().choiceCardRowHeight(74.dp).selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                row.forEach { kb ->
+                    val isMore = kb == SlideKeyboard.OTHER_LETTERS
+                    val on = kb == selected
+                    val color = if (on) scheme.primary else scheme.onSurface
+                    Column(Modifier.weight(1f).fillMaxHeight().gesturePick(on, RoundedCornerShape(14.dp), scheme.surfaceContainerLow)
+                        .selectable(on, role = Role.RadioButton) { onPick(kb) }.padding(horizontal = 4.dp, vertical = 10.dp)
+                        .testTag("gesture-keyboard:${kb.name}"), horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically)) {
+                        KeyboardRowsIcon(when (kb) {
+                            SlideKeyboard.MERGED -> listOf(5, 5, 4)
+                            SlideKeyboard.T9 -> listOf(3, 3, 3)
+                            else -> listOf(10, 9, 7)
+                        }, globe = isMore, color = color, behind = scheme.surfaceContainerLow, modifier = Modifier.size(40.dp, 25.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(if (isMore) more ?: "更多" else kb.rowTitle(), Modifier.weight(1f, fill = false), fontSize = 13.sp,
+                                lineHeight = 16.sp, color = color, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis,
+                                fontWeight = if (on) FontWeight.Medium else FontWeight.Normal)
+                            if (isMore) Icon(Icons.Filled.ExpandMore, contentDescription = null, Modifier.size(14.dp), tint = color)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** 「更多」的底部面板：启用着的别的布局，右边写它现在跟哪一类的设置；最上面是「其他语言」这一类本身。 */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun MoreLayoutSheet(layouts: List<GestureLayout>, selected: String?, hasOwn: (GestureLayout) -> Boolean,
+                            onDismiss: () -> Unit, onPick: (String) -> Unit) {
+    ModalBottomSheet(onDismissRequest = onDismiss, modifier = Modifier.windowInsetsPadding(SheetOuterInsets),
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp), contentWindowInsets = sheetContentInsets) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
+            Text("选择布局", Modifier.padding(horizontal = 20.dp, vertical = 8.dp), style = MaterialTheme.typography.titleMedium)
+            val all = if (layouts.any { it.keyboard == SlideKeyboard.OTHER_LETTERS }) listOf(Triple(ALL_OTHERS, "全部其他语言", "一起设置")) else emptyList()
+            (all + layouts.map { Triple(it.schemaId, it.full, if (hasOwn(it)) "已单独设置" else it.follows) }).forEach { (id, title, detail) ->
+                val on = id == selected
+                Row(Modifier.fillMaxWidth().selectable(on, role = Role.RadioButton) { onPick(id) }.heightIn(min = 52.dp)
+                    .padding(horizontal = 20.dp, vertical = 10.dp).testTag("gesture-more:$id"),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(title, Modifier.weight(1f),
+                        color = if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
+                    Text(detail, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
     }
 }
 
@@ -185,66 +399,99 @@ internal fun KeyboardInputPreferences.cornerOccupier(keyboard: SlideKeyboard): K
 }
 
 /**
- * 2×2 四张卡：每张画示例真键和上滑、下滑、长按三行（没有写「无」）。上下滑被占着时，选着的那张标「你选的」（画的是冲突解除后的样子），
- * 「仅长按」标「现在临时用」（画的是现在键盘上真的出什么）。
+ * 四张卡只画图（[CornerModeArt]），下面一处说明写选着的这种现在真的出什么。上下滑被占着时「仅长按」标「正在用」、
+ * 画的是现在键盘上出的；别的卡画的是上下滑空着时选它的样子。四张卡的键一样大、在同一高度。
  */
 @Composable
-private fun CornerModeCards(settings: KeyboardInputPreferences, keyboard: SlideKeyboard, sample: KeyGestureSample,
-                            onPick: (CornerMode) -> Unit) {
+private fun CornerModeCards(settings: KeyboardInputPreferences, keyboard: SlideKeyboard, sample: KeyGestureSample, compact: Boolean,
+                            /** 跟着一类走的具体布局：只看不能点。 */ enabled: Boolean, onPick: (CornerMode) -> Unit) {
     val hints = com.kingzcheung.xime.ui.keyboard.rememberSwipeHintsEnabled()
+    val scheme = MaterialTheme.colorScheme
     val cornerOn = KeySlide.CORNER in settings.keySlides[keyboard]
     val occupier = settings.cornerOccupier(keyboard)
     val stored = settings.cornerModes[keyboard]
     val effective = settings.effectiveCornerMode(keyboard)
+    val temporary = cornerOn && occupier != null && effective != stored
     val tag = keyboard.name.lowercase()
     // 卡上画的是「输入角标」开着、上下滑空着时选这种的样子。
     val free = settings.copy(keySlides = settings.keySlides.set(keyboard, (settings.keySlides[keyboard] + KeySlide.CORNER)
         .filter { occupier == null || it != occupier }.toSet()))
-    Column(Modifier.padding(12.dp).alpha(if (cornerOn) 1f else 0.5f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (!cornerOn) Text("「${KeySlide.CORNER.label}」关着，这个键盘没有角标", fontSize = 12.sp,
-            color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag("corner-mode-off-note"))
-        CornerMode.entries.chunked(2).forEach { row ->
-            Row(Modifier.fillMaxWidth().choiceCardRowHeight(150.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                row.forEach { mode ->
-                    val temporary = cornerOn && occupier != null && mode == effective && mode != stored
-                    val plan = if (temporary) settings.planKeyGestures(keyboard, sample)
-                        else free.withCornerMode(keyboard, mode).planKeyGestures(keyboard, sample)
-                    val badge = when {
-                        temporary -> "现在临时用"
-                        occupier != null && mode == stored -> "你选的"
-                        else -> null
-                    }
-                    Box(Modifier.weight(1f).fillMaxHeight()) {
-                        IllustratedChoiceCard(mode.label, mode == stored, onClick = { if (cornerOn) onPick(mode) }, enabled = cornerOn,
-                            modifier = Modifier.fillMaxSize(), tag = "corner-mode-$tag:${mode.name}", illustrationPadding = 3.dp) {
-                            KeyGesturePlanCard(sample, plan, tag = "corner-mode-plan-$tag:${mode.name}",
-                                upperShown = hints.up, lowerShown = hints.down, showTap = false)
-                        }
-                        if (badge != null) Text(badge, Modifier.align(Alignment.TopStart).padding(6.dp).clip(RoundedCornerShape(6.dp))
-                            .background(if (temporary) MaterialTheme.colorScheme.tertiaryContainer else MaterialTheme.colorScheme.primaryContainer)
-                            .padding(horizontal = 5.dp, vertical = 1.dp).testTag("corner-mode-badge-$tag:${mode.name}"),
-                            fontSize = 10.sp, lineHeight = 12.sp)
-                        if (mode == stored && occupier == null) Box(Modifier.align(Alignment.TopEnd).padding(6.dp).size(16.dp)
-                            .clip(CircleShape).background(MaterialTheme.colorScheme.primary), contentAlignment = Alignment.Center) {
-                            Icon(Icons.Filled.Check, contentDescription = null, Modifier.size(12.dp),
-                                tint = MaterialTheme.colorScheme.onPrimary)
+    val arts = CornerMode.entries.associateWith { mode ->
+        cornerArt(sample, if (temporary && mode == effective) settings.planKeyGestures(keyboard, sample)
+            else free.withCornerMode(keyboard, mode).planKeyGestures(keyboard, sample), mode)
+    }
+    Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        BoxWithConstraints(Modifier.fillMaxWidth().alpha(if (cornerOn && enabled) 1f else 0.4f)) {
+            val columns = if (compact) 1 else 2
+            val inner = (maxWidth - 8.dp * (columns - 1)) / columns - 12.dp
+            // 照最宽的那张放得下算，四张用同一个比例。
+            val unit = minOf(LocalDensity.current.fontScale.coerceIn(1f, 1.3f), inner.value / arts.values.maxOf { it.right - it.left + 4f })
+            Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                CornerMode.entries.chunked(columns).forEach { row ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        row.forEach { mode ->
+                            val on = mode == stored
+                            Box(Modifier.weight(1f).gesturePick(on, RoundedCornerShape(14.dp), scheme.surface)
+                                .selectable(on, enabled = cornerOn && enabled, role = Role.RadioButton) { onPick(mode) }
+                                .testTag("corner-mode-$tag:${mode.name}")) {
+                                Column(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 8.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    CornerModeArt(arts.getValue(mode), unit, hints.up, hints.down,
+                                        Modifier.testTag("corner-mode-plan-$tag:${mode.name}"))
+                                    Text(mode.label, fontSize = 14.sp, lineHeight = 18.sp, maxLines = 1,
+                                        color = if (on) scheme.primary else scheme.onSurface,
+                                        fontWeight = if (on) FontWeight.Medium else FontWeight.Normal)
+                                }
+                                if (temporary && mode == effective) Text("正在用", Modifier.align(Alignment.TopEnd).padding(7.dp)
+                                    .clip(RoundedCornerShape(50)).background(IN_USE_YELLOW).padding(horizontal = 7.dp, vertical = 1.dp)
+                                    .testTag("corner-mode-badge-$tag:${mode.name}"), fontSize = 11.sp, lineHeight = 15.sp, color = IN_USE_INK)
+                            }
                         }
                     }
                 }
             }
         }
-        if (cornerOn && occupier != null) Text("上下滑现在给了「${occupier.labelOn(keyboard)}」，这个键盘临时按「${CornerMode.LONG_ONLY.label}」出角标；" +
-            "关掉「${occupier.labelOn(keyboard)}」自动回到「${stored.label}」", fontSize = 12.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.testTag("corner-mode-temporary-note"))
-        if (cornerOn && KeySlide.STROKE in settings.keySlides[keyboard]) {
-            val long = settings.planKeyGestures(keyboard, sample, composing = true).longPress.label()
-            Text("开着「${KeySlide.STROKE.label}」：打拼音时滑动都归笔画，长按 $long", fontSize = 12.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.testTag("corner-mode-stroke-note"))
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(scheme.surface)
+            .padding(horizontal = 12.dp, vertical = 10.dp).testTag("corner-mode-description"),
+            verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            if (!cornerOn) Text("关了「${KeySlide.CORNER.label}」：键上不画角标，滑动和长按都不出角标", Modifier.testTag("corner-mode-off-note"),
+                fontSize = 14.sp)
+            else {
+                val plan = settings.planKeyGestures(keyboard, sample)
+                for (line in listOf(gestureSentences(plan), sideSentences(plan))) if (line.isNotEmpty())
+                    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)) { line.forEach { GestureSentenceText(it) } }
+                if (temporary) Text("上下滑现在给了「${occupier.labelOn(keyboard)}」，先按「${CornerMode.LONG_ONLY.label}」出角标；" +
+                    "关掉它就回到「${stored.label}」", Modifier.testTag("corner-mode-temporary-note"), fontSize = 13.sp,
+                    color = if (scheme.surface.luminance() < 0.5f) IN_USE_YELLOW else IN_USE_DARK_YELLOW)
+                if (KeySlide.STROKE in settings.keySlides[keyboard]) {
+                    val long = settings.planKeyGestures(keyboard, sample, composing = true).longPress.label()
+                    Text("开着「${KeySlide.STROKE.label}」：打拼音时滑动都归笔画，长按 $long", Modifier.testTag("corner-mode-stroke-note"),
+                        fontSize = 13.sp, color = scheme.onSurfaceVariant)
+                }
+            }
         }
     }
 }
 
-/** 「所有键盘共用」：角标滑动方向（同向 / 反向，旁边画真键）、长按时长、两个滑动距离。 */
+/** 「正在用」的黄：标签底色；写成字时浅色界面用深一点的，看得清。 */
+private val IN_USE_YELLOW = Color(0xFFFBBF24)
+private val IN_USE_INK = Color(0xFF3A2500)
+private val IN_USE_DARK_YELLOW = Color(0xFF8A5A00)
+
+@Composable
+private fun GestureSentenceText(sentence: GestureSentence) {
+    val value = SpanStyle(color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+    val lead = tr(sentence.lead)
+    val tail = if (sentence.tail.isEmpty()) "" else tr(sentence.tail)
+    Text(buildAnnotatedString {
+        append(lead)
+        if (sentence.value.isNotEmpty()) { append(" "); withStyle(value) { append(sentence.value) } }
+        if (tail.isNotEmpty()) { append(tail); append(" "); withStyle(value) { append(sentence.last) } }
+    }, fontSize = 14.sp, lineHeight = 20.sp)
+}
+
+/** 「所有键盘共用」：角标滑动方向（同向 / 反向）、长按时长、两个滑动距离。 */
 @Composable
 internal fun SharedGestureSettings(
     settings: KeyboardInputPreferences,
@@ -263,24 +510,17 @@ internal fun SharedGestureSettings(
             val real = keySample ?: rememberKeyGestureSample(SlideKeyboard.CHINESE_LETTERS)
             val key = if (cornerSample == null) real else real.copy(label = cornerSample.first,
                 upper = cornerSample.second.ifEmpty { null }, lower = cornerSample.third.ifEmpty { null })
-            Row(Modifier.fillMaxWidth().choiceCardRowHeight(112.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(true to "同向", false to "反向").forEach { (same, label) ->
-                    IllustratedChoiceCard(label, settings.reverseSymbolSwipe == same,
-                        onClick = { onChange(settings.copy(reverseSymbolSwipe = same)); onCommit() },
-                        modifier = Modifier.weight(1f), tag = "corner-direction:${if (same) "SAME" else "REVERSE"}") {
-                        DirectionIllustration(key.label, key.upper, key.lower, same)
-                    }
-                }
-            }
-            Text("所有键盘一样；删除键的方向在「删除键」里单独设", fontSize = 12.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            DirectionSegments(key, settings.reverseSymbolSwipe) { onChange(settings.copy(reverseSymbolSwipe = it)); onCommit() }
+            Text("删除键的方向在「删除键」里单独设", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         if (!withSliders) return@Column
         HorizontalDivider()
         Column(Modifier.settingsSearchAnchor("长按时长", bleed = 16.dp, bleedVertical = 6.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("长按时长：${symbolLongPressLabel(settings.symbolLongPressSeconds)} 秒", style = MaterialTheme.typography.titleSmall)
-            Text(longPressDurationNote(settings, SlideKeyboard.entries.any { settings.effectiveCornerMode(it) == CornerMode.SWIPE_LONG }),
+            val cornerUsesLongPress: (CornerMode) -> Boolean = { it == CornerMode.SWIPE_LONG || it == CornerMode.LONG_ONLY }
+            Text(longPressDurationNote(settings, SlideKeyboard.entries.any { cornerUsesLongPress(settings.effectiveCornerMode(it)) } ||
+                settings.cornerSettings.layouts.any { (key, own) -> cornerUsesLongPress(settings.viewedAs(own.keyboard, key).effectiveCornerMode(own.keyboard)) }),
                 style = MaterialTheme.typography.bodySmall)
             Slider(value = settings.symbolLongPressSeconds, modifier = Modifier.testTag("symbol-long-press-slider"),
                 onValueChange = { onChange(settings.copy(symbolLongPressSeconds = normalizeSymbolLongPressSeconds(it), longPressScalesAll = true)) },
@@ -307,21 +547,37 @@ internal fun SharedGestureSettings(
     }
 }
 
-/** 方向卡上的真键：上方角标在右上、下方角标在左下；两行写上滑、下滑各出哪个（字从键上来，不写死）。 */
+/** 「同向 ↑2 ↓@｜反向 ↑@ ↓2」两段切换；字从键上来。[same]：true 是同向。放不下时名字和例子分两行。 */
 @Composable
-private fun DirectionIllustration(label: String, upper: String?, lower: String?, same: Boolean) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        SettingsKeyFace(label, upper, lower, Modifier.size(40.dp), mainSize = 17.sp, cornerSize = 10.sp)
-        Spacer(Modifier.height(4.dp))
-        val up = if (same) upper else lower
-        val down = if (same) lower else upper
-        Text("↑上滑 ${up ?: "无"}   ↓下滑 ${down ?: "无"}", fontSize = 11.sp, color = MaterialTheme.colorScheme.primary,
-            fontWeight = FontWeight.Bold, maxLines = 1)
+private fun DirectionSegments(key: KeyGestureSample, same: Boolean, onPick: (Boolean) -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val stacked = maxWidth / LocalDensity.current.fontScale < 270.dp
+        val shape = RoundedCornerShape(if (stacked) 18.dp else 50.dp)
+        Row(Modifier.fillMaxWidth().clip(shape).background(scheme.surface).border(1.dp, scheme.outlineVariant, shape)
+            .padding(3.dp).selectableGroup()) {
+            for (direction in listOf(true, false)) {
+                val on = same == direction
+                val up = if (direction) key.upper else key.lower
+                val down = if (direction) key.lower else key.upper
+                val example = listOfNotNull(up?.let { "↑$it" }, down?.let { "↓$it" }).joinToString(" ")
+                val cell = Modifier.weight(1f).gesturePick(on, RoundedCornerShape(if (stacked) 15.dp else 47.dp), scheme.surface)
+                    .selectable(on, role = Role.RadioButton) { onPick(direction) }.heightIn(min = 44.dp)
+                    .padding(horizontal = 8.dp, vertical = 6.dp).testTag("corner-direction:${if (direction) "SAME" else "REVERSE"}")
+                val label: @Composable () -> Unit = {
+                    Text(if (direction) "同向" else "反向", fontSize = 14.sp, maxLines = 1, color = if (on) scheme.primary else scheme.onSurface,
+                        fontWeight = if (on) FontWeight.Medium else FontWeight.Normal)
+                    Text(example, fontSize = 13.sp, maxLines = 1, color = if (on) scheme.onSurface else scheme.onSurfaceVariant)
+                }
+                if (stacked) Column(cell, Arrangement.Center, Alignment.CenterHorizontally) { label() }
+                else Row(cell, Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally), Alignment.CenterVertically) { label() }
+            }
+        }
     }
 }
 
 /**
- * 「试一下」：能真按的示例键（点、上下左右滑、长按），按完在上面写出了什么；下面列点按、上滑、下滑、左右滑、长按各出什么。
+ * 「试一下」：能真按的示例键（点、上下左右滑、长按），按完在上面写出了什么。各方向出什么只在角标卡下面写一处。
  * 都由 [planKeyGestures] 算（和键盘、卡片同一个函数）。
  */
 @Composable
@@ -366,30 +622,9 @@ private fun TryKey(settings: KeyboardInputPreferences, keyboard: SlideKeyboard, 
             SettingsKeyFace(sample.label, plan.drawnUpper, plan.drawnLower, Modifier.fillMaxSize(),
                 mainSize = if (sample.label.length > 2) 18.sp else 26.sp, cornerSize = 13.sp)
         }
-        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surfaceVariant)
-            .padding(horizontal = 12.dp, vertical = 8.dp).testTag("try-key-list"), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            TryLine("点按", plan.tap.label())
-            TryLine("↑上滑", plan.up.label())
-            TryLine("↓下滑", plan.down.label())
-            TryLine("←→左右滑", if (plan.left != null || plan.right != null)
-                "${plan.left?.label() ?: "无"} / ${plan.right?.label() ?: "无"}" else sides)
-            TryLine("长按", plan.longPress.label())
-            if (KeySlide.STROKE in settings.keySlides[keyboard])
-                TryLine("打拼音时", "滑动 ${KeySlide.STROKE.label}，长按 " +
-                    settings.planKeyGestures(keyboard, sample, composing = true).longPress.label())
-        }
-        Text("「无」= 这个方向没绑动作：滑到别的键松手按那个键", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
 /** 左右滑：开着左右滑移动光标就是它，否则是「无」。 */
 private fun sideOutcome(settings: KeyboardInputPreferences, keyboard: SlideKeyboard, plan: KeyGesturePlan): String =
     if (KeySlide.CURSOR in settings.keySlides[keyboard]) KeySlide.CURSOR.label else KeyOutcome.None.label()
-
-@Composable
-private fun TryLine(gesture: String, result: String) {
-    Row(verticalAlignment = Alignment.Top) {
-        Text(gesture, Modifier.width(72.dp), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(result, fontSize = 13.sp, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
-    }
-}

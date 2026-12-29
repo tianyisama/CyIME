@@ -101,6 +101,10 @@ class SettingsRoundTripTest {
             // 键上滑动：每个键盘一组不冲突的滑动，旧开关（滑行、拂动、键盘光标…）由 keySlides 换算，不能各自乱开。
             keySlides = KeySlides(chineseLetters = setOf(KeySlide.CORNER, KeySlide.CURSOR, KeySlide.STROKE), merged = setOf(KeySlide.STROKE, KeySlide.HANDWRITING),
                 t9 = setOf(KeySlide.KEY_LETTERS), otherLetters = setOf(KeySlide.GLIDE)),
+            // 单独设置过的布局（12-18）。
+            cornerSettings = com.kingzcheung.xime.ui.keyboard.CornerSettings(layouts = mapOf("zh/qwerty_17" to
+                com.kingzcheung.xime.ui.keyboard.LayoutGestures(com.kingzcheung.xime.ui.keyboard.SlideKeyboard.MERGED, setOf(KeySlide.CURSOR),
+                    com.kingzcheung.xime.ui.keyboard.CornerMode.SWIPE_LONG))),
         ).withLegacyFromSlides()
         changed.save(context)
         val read = KeyboardInputPreferences.read(context)

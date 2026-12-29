@@ -723,7 +723,8 @@ internal fun KeyboardResizeOverlay(
                         val splitTargets = if (splitEdge == 0) emptyMap() else buildMap {
                             put("split-default", SplitKeyboardGeometry.defaultGap(splitWidthDp, splitGutterDp, session.splitPitchDp))
                             val extra = (if (gestureFloating) dragBarDp else session.bottomPaddingDp) * density.density
-                            fun difference(fraction: Float) = KeyboardSquareSnap(10f, true, false, fraction)
+                            val splitSquare = session.squareSnap ?: KeyboardSquareSnap(10f, true, false)
+                            fun difference(fraction: Float) = splitSquare.copy(split = true, gapFraction = fraction)
                                 .capDifference(gestureRect, density.density, extra, gestureFloating, squareSpacing)
                             var low = splitRange.start
                             var high = splitRange.endInclusive

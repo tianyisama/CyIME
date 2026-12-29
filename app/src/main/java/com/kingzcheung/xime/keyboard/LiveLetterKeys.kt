@@ -18,7 +18,40 @@ object LiveLetterKeys {
             it.x.isFinite() && it.y.isFinite() && it.width.isFinite() && it.height.isFinite() && it.width > 0f && it.height > 0f
         }
         unit = pitch(clean.values)
+        rowUnit = rowPitch(clean.values)
         keys = clean.toMap()
+    }
+
+    @Volatile private var rowUnit: Float = 0f
+    /** 26 个字母的键位和每个字母的邻键（和交给引擎的邻键表同一个算法），键盘变了以后第一次用到时才算。 */
+    private class Letters(val of: Map<Char, LetterKeyRect>) {
+        val rects = of.filterKeys { it in 'a'..'z' }
+        val near = encodeLetterNeighbors(rects).split(';').filter { it.length > 2 }.associate { it[0] to it.substring(2) }
+    }
+    @Volatile private var letters: Letters? = null
+
+    /** 行距：上下两排字母键中心相隔多远（相邻两排之差的中位数）；只有一排时退回键高。 */
+    internal fun rowPitch(rects: Collection<LetterKeyRect>): Float {
+        val tall = rects.firstOrNull()?.height ?: return 0f
+        val rows = rects.map { it.y + it.height / 2 }.sorted()
+        val centers = ArrayList<Float>()
+        for (y in rows) if ((centers.lastOrNull() ?: Float.NEGATIVE_INFINITY) < y - tall / 2) centers += y
+        val gaps = centers.zipWithNext { a, b -> b - a }.sorted()
+        if (gaps.isNotEmpty()) return gaps[gaps.size / 2]
+        val heights = rects.map { it.height }.sorted()
+        return if (heights.isEmpty()) 0f else heights[heights.size / 2]
+    }
+
+    /**
+     * 手指按在 ([x], [y]) 打出 [typed] 时交给引擎的落点（[TouchCosts.entry]），先减掉这个人平时偏的那一点（[TouchHabit]，
+     * [use]：这一键真的打出来了，也记进去）；键盘没量到时为 null。
+     */
+    fun touchEntry(typed: Char, x: Float, y: Float, use: Boolean = false): String? {
+        val k = keys
+        val now = letters?.takeIf { it.of === k } ?: Letters(k).also { letters = it }
+        if (now.rects.size < 26) return null
+        val habit = TouchHabit.offset(typed, x, y, now.rects, unit, rowUnit, use)
+        return TouchCosts.entry(typed, x - habit.x * unit, y - habit.y * rowUnit, now.rects, unit, rowUnit, now.near[typed].orEmpty())
     }
 
     /**

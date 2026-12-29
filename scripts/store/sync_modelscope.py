@@ -7,7 +7,7 @@
 用法（在仓库根目录）：
   py -3 -B scripts\\store\\sync_modelscope.py store            # 商店目录 store/ → 魔搭 store/
   py -3 -B scripts\\store\\sync_modelscope.py mirror           # 商店里引用的 GitHub 文件 → 魔搭 store/mirror/<主机>/<路径>
-  py -3 -B scripts\\store\\sync_modelscope.py models <文件>...  # 模型文件（Release models 里的同名文件）→ 魔搭根目录
+  py -3 -B scripts\\store\\sync_modelscope.py models <文件>...  # 模型文件（Release models 里的同名文件）→ 魔搭 models/<分类>/
       上传名和本地文件名不同时写成 本地路径=上传名，例如 ch_PP-OCRv5_det_mobile.onnx=ocr-ppocr-v5-det-mobile.onnx
   py -3 -B scripts\\store\\sync_modelscope.py app [版本]        # 已公开的 GitHub Release 安装包 → 魔搭 app/<版本>/，再写 app/releases.json
       版本默认取 app/build.gradle.kts；优先用本机 app/build/outputs 里哈希相同的包，没有再从 GitHub 下载。打包器发布后自动运行。
@@ -238,6 +238,25 @@ def cmd_mirror(args) -> None:
         upload(staging, "mirror store files from GitHub", args.dry_run)
 
 
+def model_subpath(name: str) -> str:
+    """按文件名前缀映射到魔搭 models/<分类>/<文件名>。"""
+    if "/" in name:
+        return name if name.startswith("models/") else f"models/{name}"
+    if name.startswith(("t9_ngram", "t9_rerank", "t9_second", "sentence-model")):
+        return f"models/sentence/{name}"
+    if name.startswith(("sensevoice-", "paraformer-", "zipformer-", "sherpa-onnx-", "3dspeaker_", "whisper-", "qwen3-asr-", "silero_vad", "speech-engine-")):
+        return f"models/speech/{name}"
+    if name.startswith(("ochwpro-", "cyink-zh-", "handwriting-", "japanese-handwriting-", "formula-handwriting-")):
+        return f"models/handwriting/{name}"
+    if name.startswith("ocr-"):
+        return f"models/ocr/{name}"
+    if name.startswith(("translate-", "libcytranslate-")):
+        return f"models/translate/{name}"
+    if name.startswith(("cyime-words-", "cyime_gloss-", "japanese-dictionary-", "japanese-engine-", "azookey-", "libCyAzooKey-")):
+        return f"models/words/{name}"
+    sys.exit(f"无法按前缀识别模型分类：{name}")
+
+
 def cmd_models(args) -> None:
     with tempfile.TemporaryDirectory() as tmp:
         staging = Path(tmp)
@@ -245,13 +264,17 @@ def cmd_models(args) -> None:
             local, _, remote = arg.partition("=")
             src = Path(local)
             name = remote or src.name
-            expected = catalog_hash(name)
+            base = Path(name).name
+            expected = catalog_hash(base)
             if expected is None:
-                sys.exit(f"模型目录里没有登记 {name}，先改 BuiltinModelCatalog.kt 或 CandidateModelCatalog.kt")
+                sys.exit(f"模型目录里没有登记 {base}，先改 BuiltinModelCatalog.kt 或 CandidateModelCatalog.kt")
             if sha256(src) != expected:
                 sys.exit(f"sha256 和模型目录不一致：{src}")
-            shutil.copy2(src, staging / name)
-            print("ok", name)
+            rel = model_subpath(name)
+            dst = staging / rel
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dst)
+            print("ok", rel)
         upload(staging, "add model files", args.dry_run)
 
 
@@ -303,7 +326,7 @@ def cmd_app(args) -> None:
 
 
 def active_catalog_expectations() -> tuple[dict[str, str], dict[str, str]]:
-    """从模型目录源码提取所有未停用（retired != true）的 GitHub Release `models` 文件与魔搭根目录文件及预期 sha256。"""
+    """从模型目录源码提取所有未停用（retired != true）的 GitHub Release `models` 文件与魔搭 models/<分类>/ 文件及预期 sha256。"""
     gh_rel = f"https://github.com/{GITHUB_REPO}/releases/download/models/"
     gh_expected: dict[str, str] = {}
     ms_expected: dict[str, str] = {}
@@ -313,6 +336,8 @@ def active_catalog_expectations() -> tuple[dict[str, str], dict[str, str]]:
         text = path.read_text(encoding="utf-8")
         text = text.replace('RELEASE + "', f'"{gh_rel}')
         text = text.replace('DownloadMirrors.CYIME_MODELSCOPE + "', f'"{RESOLVE}')
+        for hm in re.finditer(r"private\s+fun\s+(\w+)\(\)\s*=\s*(ModelFile\([^)]+\))", text, flags=re.S):
+            text = text.replace(f"{hm.group(1)}()", hm.group(2))
         # 按 ModelVersion( 分段，跳过 retired = true 的历史兼容条目
         parts = [m.start() for m in re.finditer(r"ModelVersion\(", text)]
         for i, start in enumerate(parts):

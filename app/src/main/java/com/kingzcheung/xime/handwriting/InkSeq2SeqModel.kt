@@ -47,13 +47,14 @@ internal class InkSeq2SeqModel(private val modelId: String, private val external
             vocab = List(v.length()) { v.getString(it) }
             val e = OrtEnvironment.getEnvironment()
             // 逐个 token 解码要推理很多次：线程做完一次不空转等下一次（省电，结果不变），和 DocumentOcrPipeline 一样。
-            val options = OrtSession.SessionOptions().apply {
-                setIntraOpNumThreads(2)
-                addConfigEntry("session.intra_op.allow_spinning", "0")
-                addConfigEntry("session.inter_op.allow_spinning", "0")
+            OrtSession.SessionOptions().use { options ->
+                options.setIntraOpNumThreads(2)
+                options.setInterOpNumThreads(1)
+                options.addConfigEntry("session.intra_op.allow_spinning", "0")
+                options.addConfigEntry("session.inter_op.allow_spinning", "0")
+                encoder = e.createSession(File(d, "formula_encoder.onnx").path, options)
+                decoder = e.createSession(File(d, "formula_decoder.onnx").path, options)
             }
-            encoder = e.createSession(File(d, "formula_encoder.onnx").path, options)
-            decoder = e.createSession(File(d, "formula_decoder.onnx").path, options)
             env = e
             true
         } catch (t: Throwable) {

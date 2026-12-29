@@ -88,9 +88,18 @@ class CandidateModelInstallationTest {
 
     @Test fun retiredVersionsStayRecognizableButAreNotOfferedForDownload() {
         val full = CandidateModelCatalog.models.first { it.id == CandidateModelCatalog.NGRAM }
-        assertEquals(listOf("v10d-dr5pro", "v10d-r6pro"), full.downloadableVersions.map { it.version })
-        assertEquals("v10d-dr5pro", full.resolvedVersion()?.version)
+        assertEquals(listOf("v11b-190m-r7pro", "v10d-r6pro", "v10d-dr5pro"), full.downloadableVersions.map { it.version })
+        assertEquals("v11b-190m-r7pro", full.resolvedVersion()?.version)
         assertTrue(full.versions.any { it.retired && it.files.single().sizeBytes == 367598664L })
+        val enhanced = CandidateModelCatalog.models.first { it.id == CandidateModelCatalog.NGRAM_ENHANCED }
+        assertEquals("v11b-67m-r7pro", enhanced.resolvedVersion()?.version)
+        val balanced = CandidateModelCatalog.models.first { it.id == CandidateModelCatalog.NGRAM_SMALL }
+        assertEquals("v11b-34m-dr6pro", balanced.resolvedVersion()?.version)
+        val lite = CandidateModelCatalog.models.first { it.id == CandidateModelCatalog.NGRAM_LITE }
+        assertEquals("v11b-9m-rs2pro", lite.resolvedVersion()?.version)
+        val second = CandidateModelCatalog.models.first { it.id == CandidateModelCatalog.SECOND_OPINION }
+        assertEquals("v2-orth35", second.resolvedVersion()?.version)
+        assertFalse(CandidateModelCatalog.SECOND_OPINION in CandidateModelCatalog.NGRAM_TIERS)
         val sentence = CandidateModelCatalog.models.first { it.id == CandidateModelCatalog.SENTENCE }
         assertTrue(sentence.downloadableVersions.isEmpty())
         // 语法增强被九键词组模型取代：不再提供下载，但最新一份仍认得出来（可删、可被自动清理）。

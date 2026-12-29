@@ -279,6 +279,7 @@ object SpellingPatches {
                     (if (typos.size == Typo.entries.size) emptyList<Part>() else typoParts(schema(), typos)) +
                     Part(LEAD_BIAS, leadLines(schema, lead)) +
                     Part(FUZZY_LEAD_MARGIN, fuzzyLeadLines(schema, fuzzy)) +
+                    Part(USER_FUZZY, userFuzzyLines(fuzzy)) +
                     Part(SymbolShortcodes.KEY, SymbolShortcodes.lines(schema()))
             } || changed
         }
@@ -288,7 +289,7 @@ object SpellingPatches {
             changed = write(rimeDir, id) { schema ->
                 val fuzzyRules = fuzzyPart(schema, fuzzy)
                 if (fuzzyRules == null && correctionParts.isEmpty()) return@write null
-                listOfNotNull(fuzzyRules) + correctionParts
+                listOfNotNull(fuzzyRules) + Part(USER_FUZZY, userFuzzyLines(fuzzy)) + correctionParts
             } || changed
         }
         // 双拼：拼写规则先按全拼派生模糊音，再换成双拼编码（同雾凇双拼方案注释里的位置），所以两段写在同一个文件里。
@@ -302,9 +303,11 @@ object SpellingPatches {
                 val shortcuts = if (scheme == null || scheme.ownLayout != null || schema().contains("cyime_particle_shortcuts:"))
                     emptyList() else particleLines(scheme, particleRows, abbreviation)
                 listOf(doublePinyinPart(schema, doublePinyinFuzzy, abbreviation, id) ?: return@write null,
+                    Part(USER_FUZZY, userFuzzyLines(doublePinyinFuzzy)),
                     Part("cyime_particle_shortcuts", shortcuts),
                     Part(CORRECTION, if (correction) listOf("\"$CORRECTION\": true") else emptyList()),
                     Part(PREEDIT_FORMAT, if (rawPreedit) rawPreeditLines(preeditFormatOf(schema()).orEmpty()) else emptyList()),
+                    Part(LEAD_BIAS, leadLines(schema, lead)),
                     Part(SymbolShortcodes.KEY, SymbolShortcodes.lines(schema()))) +
                     // 12-01 统一辅助码：形码不再靠方案里的 search.lua 筛（只能筛第一个字、整句被丢掉），改由输入法交给引擎
                     // （AuxCodeController）；这里只把以前写进去的那几项清掉，方案恢复原样。
@@ -314,7 +317,9 @@ object SpellingPatches {
         for (id in doublePinyinK14Schemas(context) + doublePinyinLayoutVariants(rimeDir)) {
             changed = write(rimeDir, id) { schema ->
                 listOf(doublePinyinPart(schema, doublePinyinFuzzy, abbreviation, id) ?: return@write null,
-                    Part(LEAD_BIAS, leadLines(schema, lead)))
+                    Part(USER_FUZZY, userFuzzyLines(doublePinyinFuzzy)),
+                    Part(LEAD_BIAS, leadLines(schema, lead)),
+                    Part(SymbolShortcodes.KEY, SymbolShortcodes.lines(schema())))
             } || changed
         }
         // 笔画：开着（默认）时编码换成 一丨丿丶乛；关掉时什么都不写，方案自己显示 h s p n z。
@@ -355,7 +360,7 @@ object SpellingPatches {
 
     /**
      * 关掉的纠错写成补丁：只写方案里本来开着的键（雾凇和由它生成的字母排列、自建布局），14 键等没有这些键的方案不写，
-     * 开着的不写（同以前，不触发重新部署）。停顿后的两个补查方案（漏键、打反）写成空名，引擎就不查。
+     * 开着的不写（同以前，不触发重新部署）。停顿后的两个补查方案（漏键、打反）写成空名，引擎就不查；方案里本来就是空名的（合并键布局）不再写。
      * 14 键（11-20）的停顿纠错一个索引管漏键、多键、打反三种（方案里有 cyime_pause_correction），三个开关由键盘
      * 按会话选项交给引擎各管各的，这里不写空名：否则关了漏键，多键、打反也一起没了。
      */
@@ -368,7 +373,7 @@ object SpellingPatches {
             Triple(DOUBLED, Typo.OMISSION, "false"),
             Triple(OMISSION_SCHEMA, Typo.OMISSION, "\"\""),
         ).map { (key, typo, off) ->
-            val present = Regex("(?m)^\\s*" + Regex.escape(key.substringAfterLast('/')) + ":[ \\t]*\\S").containsMatchIn(schema)
+            val present = Regex("(?m)^\\s*" + Regex.escape(key.substringAfterLast('/')) + ":[ \\t]*(?!\"\")\\S").containsMatchIn(schema)
             val sessionOption = key == OMISSION_SCHEMA && pauseKinds
             Part(key, if (present && typo !in enabled && !sessionOption) listOf("\"$key\": $off") else emptyList())
         }
@@ -403,6 +408,12 @@ object SpellingPatches {
     internal fun fuzzyLeadLines(schema: () -> String, fuzzy: Set<Fuzzy>): List<String> =
         if (fuzzy.isEmpty() || !hasKey(schema(), FUZZY_LEAD_MARGIN)) emptyList() else listOf("\"$FUZZY_LEAD_MARGIN\": 0")
 
+    /**
+     * 告诉引擎模糊音是用户开的：按近音读出的词、整句明显更通时可以排第一（librime-t9/src/fuzzy_rank.h、t9_sentence_rescore.cc）。
+     * 方案自带的 fuzz/ 规则（14 键的容错拼写、合并键布局的拼错写法）在引擎里和模糊音是同一种读法，只看读法分不出来；没写这个键的照旧。
+     */
+    internal fun userFuzzyLines(fuzzy: Set<Fuzzy>): List<String> = if (fuzzy.isEmpty()) emptyList() else listOf("\"$USER_FUZZY\": true")
+
     private fun hasKey(schema: String, key: String): Boolean =
         Regex("(?m)^\\s*" + Regex.escape(key.substringAfterLast('/')) + ":[ \\t]*\\S").containsMatchIn(schema)
 
@@ -411,6 +422,7 @@ object SpellingPatches {
     private const val TAIL_MARGIN = "t9/tail_correction_margin"
     private const val DIGIT_MARGIN = "t9/digit_edit_margin"
     private const val FUZZY_LEAD_MARGIN = "translator/cyime_fuzzy_lead_margin"
+    internal const val USER_FUZZY = "translator/cyime_user_fuzzy"
     private const val TRANSPOSITION = "translator/cyime_transposition_correction"
     private const val EXTRA = "translator/cyime_extra_letter_correction"
     private const val DOUBLED = "translator/cyime_doubled_letter_correction"
@@ -453,6 +465,7 @@ object SpellingPatches {
     }
 
     private const val ALGEBRA = "speller/algebra"
+    private const val ERASE_ERHUA = "erase/^[-=].*$/"
     private const val PREEDIT_FORMAT = "translator/preedit_format"
     private const val COMMENT_FORMAT = "translator/comment_format"
     internal const val STROKE_SCHEMA = "stroke"
@@ -550,12 +563,12 @@ object SpellingPatches {
      * 模糊音前面先跑一遍方案自己删音节的规则（还是拼音时的那些 erase，即第一条 xform/xlit 之前的），原处照留。
      * 雾凇用 erase/^n$/ 等删掉「嗯 n」，让单个 n 留给简拼；模糊音排在它前面时，n 先被派生成 l、再被 r/l 派生成 r，
      * erase 只删得掉 n 本身：开了 n/l、r/l，jiar 首选成了「加嗯」，加入没了，单个 l、r 也被嗯占住（Windows #635 同一个原因）。
-     * 没开模糊音时不写，规则表和方案一样。
+     * 没开模糊音时不写，规则表和方案一样。儿化的 -zhe（这儿 zher）是派生完才删的，不能提前，否则 zher 打不出。
      */
     internal fun erasedFirst(algebra: List<String>, fuzzy: List<String>): List<String> {
         if (fuzzy.isEmpty()) return fuzzy
         val pinyinStage = algebra.takeWhile { !it.startsWith("xform/") && !it.startsWith("xlit/") }
-        return pinyinStage.filter { it.startsWith("erase/") } + fuzzy
+        return pinyinStage.filter { it.startsWith("erase/") && it != ERASE_ERHUA } + fuzzy
     }
     private fun algebraLines(rules: List<String>): List<String> =
         listOf("\"speller/algebra\":") + rules.map { "  - " + quote(it) }
@@ -631,9 +644,14 @@ object SpellingPatches {
             val head = base.trimEnd().removeSuffix("...").trimEnd()
             (if (head.isEmpty()) "" else head + newline) + "patch:$newline$block"
         } else {
-            val at = patchLine.range.last + 1
-            val before = base.substring(0, at)
-            (if (before.endsWith("\n")) before else before + newline) + block + base.substring(at)
+            // 已经有这一段就原地换。以前每次都挪到最前面，分类词库那一段也这样：两段都有的方案（默认就有十几个）每次冷启动
+            // 都被互相重写一遍，内容没变，冷启动快路却当成方案改过、走不上（2026-12-25）。
+            val there = managed(start, end).find(original)?.takeIf { it.range.first > patchLine.range.first }
+            if (there != null) original.replaceRange(there.range, block) else {
+                val at = patchLine.range.last + 1
+                val before = base.substring(0, at)
+                (if (before.endsWith("\n")) before else before + newline) + block + base.substring(at)
+            }
         }
         return output.takeIf { runCatching { SchemaManager.yaml.parseToYamlNode(it) }.isSuccess }
     }

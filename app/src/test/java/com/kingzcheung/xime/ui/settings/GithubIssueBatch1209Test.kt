@@ -175,6 +175,10 @@ class GithubIssueBatch1209Test {
         assertTrue(InputScheme.STROKE in SIMPLIFIED_DICTIONARY_SCHEMES)
         assertFalse(InputScheme.CANGJIE in SIMPLIFIED_DICTIONARY_SCHEMES)
         assertFalse(InputScheme.ZHUYIN in SIMPLIFIED_DICTIONARY_SCHEMES)
+        // 光标前的字给整句模型看的写法：注音的词库和模型也是简体的。
+        for (scheme in SIMPLIFIED_DICTIONARY_SCHEMES + InputScheme.ZHUYIN)
+            assertTrue(scheme.name, com.kingzcheung.xime.service.readsContextAsSimplified(scheme))
+        assertFalse(com.kingzcheung.xime.service.readsContextAsSimplified(InputScheme.CANGJIE))
 
         assertEquals("這裡", com.kingzcheung.xime.rime.resolveLearnedText("這裡", learnAsSimplified = false) { "这里" })
         assertEquals("这里", com.kingzcheung.xime.rime.resolveLearnedText("這裡", learnAsSimplified = true) { "这里" })

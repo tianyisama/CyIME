@@ -80,16 +80,33 @@ class BlockFile {
     loaded_ = false;
     blocked_.clear();
   }
-  // The sentences blocked for `code` (empty when none).
+  // The sentences/candidates blocked for `code` (empty when none).
   std::set<std::string> For(const std::string& code) {
     std::lock_guard<std::mutex> lock(mutex_);
-    if (path_.empty() || code.empty()) return {};
+    if (!RefreshLocked() || code.empty()) return {};
+    const auto found = blocked_.find(code);
+    return found == blocked_.end() ? std::set<std::string>() : found->second;
+  }
+  bool HasAny() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return RefreshLocked() && !blocked_.empty();
+  }
+  bool Contains(const std::string& code, const std::string& text) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!RefreshLocked() || code.empty() || text.empty()) return false;
+    const auto found = blocked_.find(code);
+    return found != blocked_.end() && found->second.count(text) > 0;
+  }
+
+ private:
+  bool RefreshLocked() {
+    if (path_.empty()) return false;
     std::error_code error;
     const auto time = std::filesystem::last_write_time(path_, error);
     if (error) {  // no file: nothing blocked
       blocked_.clear();
       loaded_ = false;
-      return {};
+      return false;
     }
     const auto size = std::filesystem::file_size(path_, error);
     if (!loaded_ || time != time_ || (!error && size != size_)) {
@@ -101,11 +118,8 @@ class BlockFile {
       size_ = error ? 0 : size;
       loaded_ = true;
     }
-    const auto found = blocked_.find(code);
-    return found == blocked_.end() ? std::set<std::string>() : found->second;
+    return true;
   }
-
- private:
   std::mutex mutex_;
   std::filesystem::path path_;
   std::filesystem::file_time_type time_{};

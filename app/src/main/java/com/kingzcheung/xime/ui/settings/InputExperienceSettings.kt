@@ -300,6 +300,15 @@ internal fun InputExperienceSettings(
                             onCheckedChange = { settings = settings.copy(voiceSwipeCancel = it); settings.save(context) })
                     }
                 }
+                Row(Modifier.settingsSearchAnchor("光标调整遮罩").fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("光标调整遮罩", style = MaterialTheme.typography.titleSmall)
+                        Text("移动光标时压淡按键并显示光标调整图标，关闭后仅在空格键上提示", style = MaterialTheme.typography.bodySmall)
+                    }
+                    Switch(checked = settings.spaceCursorOverlay, colors = settingsSwitchColors(),
+                        modifier = Modifier.testTag("space-cursor-overlay-switch"),
+                        onCheckedChange = { settings = settings.withSpaceCursorOverlay(it); settings.save(context) })
+                }
             }
             HorizontalDivider()
             run {
@@ -377,7 +386,7 @@ internal fun InputExperienceSettings(
                 }
                 Column(Modifier.settingsSearchAnchor("光标每移动一字所需距离", bleed = 16.dp, bleedVertical = 6.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("光标移动一字的距离：${settings.cursorStepDp.toInt()} 档(约 ${"%.1f".format(cursorDistanceMillimeters(settings.cursorStepDp))} 毫米)")
-                    Text("越小越灵敏", style = MaterialTheme.typography.bodySmall)
+                    Text("仅在应用未提供行宽时生效，越小越灵敏", style = MaterialTheme.typography.bodySmall)
                     Slider(value = settings.cursorStepDp, onValueChange = { settings = settings.copy(cursorStepDp = it) },
                         onValueChangeFinished = { settings.save(context) }, valueRange = 6f..24f, steps = 17)
                 }
@@ -558,6 +567,7 @@ private fun stylusFieldStatus(context: android.content.Context): String {
     val on = runCatching {
         android.provider.Settings.Secure.getInt(context.contentResolver, "stylus_handwriting_enabled", 1)
     }.getOrDefault(1) != 0
-    return if (on) "" else "（系统设置里「在文本框中书写」现在是关的，要在系统里打开）"
+    // 笔的事件归不归输入法，系统只看输入法声明过支持没有，不看我们这个开关（#1202：OneNote 里笔点不动，关了系统那项才好）。
+    return if (on) "有的应用（如 OneNote）里笔写不了、点不动，关了这里还不行的，要到系统设置里关「在文本框中书写」" else "（系统设置里「在文本框中书写」现在是关的，要在系统里打开）"
 }
 

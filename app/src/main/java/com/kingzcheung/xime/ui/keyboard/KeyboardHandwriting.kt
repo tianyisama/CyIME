@@ -18,6 +18,7 @@ import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import com.kingzcheung.xime.handwriting.HandwritingEngine
 import com.kingzcheung.xime.handwriting.HandwritingStrokeFx
 import com.kingzcheung.xime.handwriting.OverlappedHandwritingRecognizer
@@ -46,6 +47,50 @@ import kotlin.math.hypot
  * - 认出的字放进候选栏（和手写板同一套候选、注音、点选），空格上屏首选，接着打字母先上屏首选。
  */
 internal const val KEYBOARD_HANDWRITING_CLAIM_KEYS = 1.5f
+
+/**
+ * 键盘上手写（未打开独立手写面板）的保守识别门禁：
+ * 此时键盘同时承载按键输入与手写笔输入，低置信短划/误触杂笔直接丢弃（不往候选栏塞乱字），
+ * 只有打开独立手写面板时才走激进识别。
+ */
+internal const val KEYBOARD_INK_MIN_SINGLE_STROKE_DP = 24f
+internal const val KEYBOARD_INK_SINGLE_STROKE_MIN_CONFIDENCE = 0.28f
+internal const val KEYBOARD_INK_SHORT_SINGLE_STROKE_MIN_CONFIDENCE = 0.48f
+internal const val KEYBOARD_INK_MULTI_STROKE_MIN_CONFIDENCE = 0.12f
+
+internal fun filterConservativeKeyboardSegments(
+    strokes: List<List<StrokePoint>>,
+    segments: List<OverlappedHandwritingRecognizer.Segment>,
+    minSingleStrokeSpanPx: Float,
+): List<OverlappedHandwritingRecognizer.Segment> {
+    if (strokes.isEmpty() || segments.isEmpty()) return emptyList()
+    if (strokes.size == 1) {
+        val pts = strokes[0]
+        if (pts.isEmpty()) return emptyList()
+        var minX = Float.POSITIVE_INFINITY
+        var maxX = Float.NEGATIVE_INFINITY
+        var minY = Float.POSITIVE_INFINITY
+        var maxY = Float.NEGATIVE_INFINITY
+        for (p in pts) {
+            if (p.x < minX) minX = p.x
+            if (p.x > maxX) maxX = p.x
+            if (p.y < minY) minY = p.y
+            if (p.y > maxY) maxY = p.y
+        }
+        val span = maxOf(maxX - minX, maxY - minY)
+        val topScore = segments.firstOrNull()?.candidates?.firstOrNull()?.score ?: 0f
+        val threshold = if (span < minSingleStrokeSpanPx) {
+            KEYBOARD_INK_SHORT_SINGLE_STROKE_MIN_CONFIDENCE
+        } else {
+            KEYBOARD_INK_SINGLE_STROKE_MIN_CONFIDENCE
+        }
+        if (topScore < threshold) return emptyList()
+    }
+    return segments.filter { seg ->
+        val topScore = seg.candidates.firstOrNull()?.score ?: 0f
+        topScore >= KEYBOARD_INK_MULTI_STROKE_MIN_CONFIDENCE
+    }
+}
 
 /** 键盘上手写的一轮：笔画、识别、候选去向；键盘层（KeyboardLayout）只管把笔画交给它和画笔迹。 */
 internal class KeyboardInk(
@@ -224,6 +269,8 @@ internal fun rememberKeyboardInk(
     language: InputLanguage = InputLanguage.CHINESE,
 ): KeyboardInk {
     val context = LocalContext.current.applicationContext
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val minSingleStrokeSpanPx = with(density) { KEYBOARD_INK_MIN_SINGLE_STROKE_DP.dp.toPx() }
     val scope = rememberCoroutineScope()
     val prefs = LocalKeyboardInputPreferences.current
     val pauseMs by rememberUpdatedState((prefs.handwritingPauseSeconds * 1000).toLong())
@@ -236,10 +283,18 @@ internal fun rememberKeyboardInk(
     val tail by rememberUpdatedState(pendingTail)
     val activeLang by rememberUpdatedState(language)
     val mutex = remember { Mutex() }
+    val chineseRecognizer = remember(sessionKey, language) {
+        OverlappedHandwritingRecognizer(hanWideRatio = OverlappedHandwritingRecognizer.HAN_WIDE_RATIO)
+    }
     val session = remember(scope, sessionKey, language) {
         HandwritingInputSession(scope, { pauseMs },
             recognize = { strokes ->
-                recognizeForLanguage(context, activeLang, strokes, pauseMs, mutex, if (activeLang == InputLanguage.CHINESE) tail() else null)
+                val raw = recognizeForLanguage(
+                    context, activeLang, strokes, pauseMs, mutex,
+                    previous = if (activeLang == InputLanguage.CHINESE) tail() else null,
+                    chineseRecognizer = chineseRecognizer,
+                )
+                filterConservativeKeyboardSegments(strokes, raw, minSingleStrokeSpanPx)
             },
             onNewCharacter = {
                 // 落笔就先把模型加载上（键盘收起后会卸载），同手写板（11-23）。
@@ -255,10 +310,16 @@ internal fun rememberKeyboardInk(
                 newCharacter()
             },
             onRecognition = { result(it) }, onKey = { key(it) },
+            deleteDropsStroke = { true },
             recognizeEarly = { early && activeLang != InputLanguage.ENGLISH }, onPreview = { preview(it) },
-            guard = HandwritingTouchGuard { android.os.SystemClock.uptimeMillis() })
+            guard = HandwritingTouchGuard(blockDelete = false) { android.os.SystemClock.uptimeMillis() })
     }
-    androidx.compose.runtime.DisposableEffect(session) { onDispose { session.clear() } }
+    androidx.compose.runtime.DisposableEffect(session) {
+        onDispose {
+            session.clear()
+            chineseRecognizer.reset()
+        }
+    }
     return remember(session, inkColor, penColor, fingers, pen) { KeyboardInk(session, { start() }, inkColor, fingers, pen, penColor) }
 }
 
@@ -270,10 +331,11 @@ internal suspend fun recognizeForLanguage(
     pauseMs: Long,
     mutex: Mutex,
     previous: OverlappedHandwritingRecognizer.Segment? = null,
+    chineseRecognizer: OverlappedHandwritingRecognizer? = null,
 ): List<OverlappedHandwritingRecognizer.Segment> = when (language) {
     InputLanguage.ENGLISH -> recognizeEnglishInk(context, strokes, pauseMs, mutex)
     InputLanguage.JAPANESE -> recognizeJapaneseInk(context, strokes, pauseMs, mutex)
-    else -> recognizeChinese(context, strokes, pauseMs, mutex, previous)
+    else -> recognizeChinese(context, strokes, pauseMs, mutex, previous, chineseRecognizer)
 }
 
 internal suspend fun recognizeEnglishInk(
@@ -332,10 +394,11 @@ internal suspend fun recognizeJapaneseInk(
     }
 }
 
-/** 中文叠写识别（键盘上手写、输入框上用笔写共用；含 CyInk-Zh 与中英混写兜底）。 */
+/** 中文叠写识别（键盘上手写、输入框上用笔写共用；含 CyInk-Zh、前缀缓存复用与延迟生僻字匹配）。 */
 internal suspend fun recognizeChinese(
     context: Context, strokes: List<List<StrokePoint>>, pauseMs: Long, mutex: Mutex,
     previous: OverlappedHandwritingRecognizer.Segment? = null,
+    chineseRecognizer: OverlappedHandwritingRecognizer? = null,
 ): List<OverlappedHandwritingRecognizer.Segment> {
     val gaps = HandwritingStrokeFx.windowGaps(strokes).map { it * OverlappedHandwritingRecognizer.GAP_SPLIT_MS / pauseMs.coerceAtLeast(1L) }
     return mutex.withLock {
@@ -352,6 +415,7 @@ internal suspend fun recognizeChinese(
                         com.kingzcheung.xime.settings.CharacterSwitchLists.withoutHidden(context, cands) { it.char }
                     },
                     checkActive = { ensureActive() },
+                    gaps = gaps,
                 )
                 val segments = com.kingzcheung.xime.handwriting.EnglishWordRecognizer.maybeRescueMixedChinese(context, points, rawSegments)
                 val firstText = segments.firstOrNull()?.candidates?.firstOrNull()?.char.orEmpty()
@@ -369,20 +433,30 @@ internal suspend fun recognizeChinese(
                     ) { it.char }
                 }
             }
-            fun predict(seg: List<List<Pair<Float, Float>>>, topK: Int): List<com.kingzcheung.xime.handwriting.HandwritingCandidate> {
+            fun predict(
+                seg: List<List<Pair<Float, Float>>>,
+                topK: Int,
+                includeRare: Boolean,
+            ): List<com.kingzcheung.xime.handwriting.HandwritingCandidate> {
                 ensureActive()
                 return com.kingzcheung.xime.settings.CharacterSwitchLists.withoutHidden(context,
-                    HandwritingEngine.predict(seg, topK, InputLanguage.CHINESE)) { it.char }
+                    HandwritingEngine.predict(seg, topK, InputLanguage.CHINESE, includeRare = includeRare)) { it.char }
             }
-            val rawSegments = OverlappedHandwritingRecognizer(hanWideRatio = OverlappedHandwritingRecognizer.HAN_WIDE_RATIO)
-                .recognize(points, gaps, predictFn = { seg, topK -> predict(seg, topK) }).segments
+            val recognizer = chineseRecognizer
+                ?: OverlappedHandwritingRecognizer(hanWideRatio = OverlappedHandwritingRecognizer.HAN_WIDE_RATIO)
+            val rawSegments = recognizer.recognizeDeferred(
+                points,
+                gaps,
+                fastPredictFn = { seg, topK -> predict(seg, topK, includeRare = false) },
+                finalPredictFn = { seg, topK -> predict(seg, topK, includeRare = true) },
+            ).segments
             val segments = com.kingzcheung.xime.handwriting.EnglishWordRecognizer.maybeRescueMixedChinese(context, points, rawSegments)
             val firstText = segments.firstOrNull()?.candidates?.firstOrNull()?.char.orEmpty()
             val isSingleHan = firstText.length == 1 && com.kingzcheung.xime.handwriting.HandwritingCandidatePolicy.isHanCharacter(firstText)
             com.kingzcheung.xime.handwriting.HandwritingJoin.join(
                 if (isSingleHan) previous else null, points, segments,
                 OverlappedHandwritingRecognizer.DEFAULT_MAX_STROKES_PER_SEGMENT,
-            ) { predict(it, 8) }
+            ) { predict(it, 8, includeRare = true) }
         }
     }
 }

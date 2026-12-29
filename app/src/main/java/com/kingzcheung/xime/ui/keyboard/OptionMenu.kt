@@ -33,8 +33,10 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionOnScreen
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
@@ -52,7 +54,10 @@ import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 import com.kingzcheung.xime.ui.common.CompactMenuStyle
+import com.kingzcheung.xime.ui.theme.LiquidGlass
 import com.kingzcheung.xime.ui.theme.LocalKeyboardPalette
+import com.kingzcheung.xime.ui.theme.liquidGlassEdge
+import kotlin.math.roundToInt
 
 /**
  * 翻译栏的「源 ⇄ 目标」和工具栏长按「翻译」弹出的语言列表：样子和语言键长按的菜单一样
@@ -103,14 +108,18 @@ internal fun optionMenuSelection(rows: List<Rect>, pointer: Offset, previous: In
 }
 
 /** 列表放在锚点（按钮、标签）正下方，左右不出屏；下面放不下就往上挪到放得下。 */
-internal class BelowAnchorPosition : PopupPositionProvider {
+internal class BelowAnchorPosition(
+    private val onPlaced: ((android.graphics.Rect) -> Unit)? = null,
+) : PopupPositionProvider {
     override fun calculatePosition(
         anchorBounds: IntRect, windowSize: IntSize, layoutDirection: LayoutDirection, popupContentSize: IntSize,
-    ): IntOffset = IntOffset(
-        (anchorBounds.center.x - popupContentSize.width / 2)
-            .coerceIn(0, (windowSize.width - popupContentSize.width).coerceAtLeast(0)),
-        anchorBounds.bottom.coerceAtMost((windowSize.height - popupContentSize.height).coerceAtLeast(0)),
-    )
+    ): IntOffset {
+        val x = (anchorBounds.center.x - popupContentSize.width / 2)
+            .coerceIn(0, (windowSize.width - popupContentSize.width).coerceAtLeast(0))
+        val y = anchorBounds.bottom.coerceAtMost((windowSize.height - popupContentSize.height).coerceAtLeast(0))
+        onPlaced?.invoke(android.graphics.Rect(x, y, x + popupContentSize.width, y + popupContentSize.height))
+        return IntOffset(x, y)
+    }
 }
 
 private val OPTION_ROW_HEIGHT = 40.dp
@@ -132,13 +141,25 @@ internal fun OptionMenuCard(
     modifier: Modifier = Modifier,
     /** 选项显示成什么（存的值 → 显示的字，如「自动检测」→「自」）；没有的照原值画。 */
     labels: Map<String, String> = emptyMap(),
+    blurBehind: Boolean = false,
 ) {
     val glass = LocalKeyboardInputPreferences.current.frostedGlass
-    // 弹窗是另一个窗口，后面没有实时模糊：按不透明画，盖住下面按键的字。
+    val liquid = glass.enabled && LiquidGlass.enabled(LocalContext.current)
     val colors = languageMenuColors(LocalKeyboardPalette.current, MaterialTheme.colorScheme.surface,
-        MaterialTheme.colorScheme.onSurface, MaterialTheme.colorScheme.primary, glass, blurBehind = false)
+        MaterialTheme.colorScheme.onSurface, MaterialTheme.colorScheme.primary, glass, blurBehind = blurBehind)
+    val isDark = colors.text.luminance() > 0.5f
     val accent = colors.accent
-    val selectedBackground = lerp(colors.surface, accent.copy(alpha = 1f), 0.22f)
+    val selectedBackground = if (glass.enabled && blurBehind) {
+        accent.copy(alpha = if (isDark) 0.28f else 0.20f)
+    } else {
+        lerp(colors.surface, accent.copy(alpha = 1f), 0.22f)
+    }
+    val translucent = colors.surface.alpha < 1f
+    val glassBorder = when {
+        !glass.enabled -> null
+        liquid -> if (!isDark) BorderStroke(0.5.dp, Color.Black.copy(alpha = 0.08f)) else null
+        else -> BorderStroke(0.85.dp, Color.White.copy(alpha = if (isDark) 0.24f else 0.68f))
+    }
     val focusIndex = highlighted ?: options.indexOf(selected).takeIf { it >= 0 }
     val shown = options.map { labels[it] ?: it }
     // 选项都是一两个字（翻译栏的「自、英、日」）时列表也窄，不占半个键盘
@@ -146,12 +167,17 @@ internal fun OptionMenuCard(
     // 原来 88 只剩 12dp，一个字都放不下，列表里全画成「…」。
     val menuWidth = width ?: if (shown.all { it.length <= 2 }) 108.dp else 148.dp
     Surface(
-        shape = CompactMenuStyle.Shape, tonalElevation = 0.dp, shadowElevation = CompactMenuStyle.Elevation,
+        shape = CompactMenuStyle.Shape, tonalElevation = 0.dp,
+        shadowElevation = if (translucent) 0.dp else CompactMenuStyle.Elevation,
         color = colors.surface, contentColor = colors.text,
-        border = if (glass.enabled) BorderStroke(1.dp, colors.text.copy(alpha = 0.14f)) else null,
+        border = glassBorder,
         modifier = modifier.width(menuWidth).testTag("option-menu"),
     ) {
-        Column(Modifier.padding(6.dp)) {
+        Column(
+            Modifier
+                .then(if (liquid) Modifier.liquidGlassEdge(CompactMenuStyle.CornerRadius) else Modifier)
+                .padding(6.dp)
+        ) {
             if (title.isNotEmpty()) {
                 Box(Modifier.fillMaxWidth().height(OPTION_TITLE_HEIGHT), contentAlignment = Alignment.Center) {
                     Text(title, fontSize = CompactMenuStyle.FontSize, lineHeight = CompactMenuStyle.LineHeight,
@@ -200,12 +226,24 @@ internal fun OptionMenuPopup(
     labels: Map<String, String> = emptyMap(),
 ) {
     val density = LocalDensity.current
-    val position = remember { BelowAnchorPosition() }
+    val glass = LocalKeyboardInputPreferences.current.frostedGlass
+    val blurAvailable = rememberFloatingGlassBlurAvailable()
+    val blurBehind = glass.enabled && glass.normalized().blurRadiusDp >= 1f && blurAvailable
+    val placedRect = remember { androidx.compose.runtime.mutableStateOf<android.graphics.Rect?>(null) }
+    val position = remember { BelowAnchorPosition { placedRect.value = it } }
     // 弹窗不抢焦点，返回键到不了它自己（dismissOnBackPress 不起作用）：交给输入法服务的返回键收起（12-14）。
     val dismiss by androidx.compose.runtime.rememberUpdatedState(onDismiss)
     androidx.compose.runtime.DisposableEffect(Unit) {
         val unregister = KeyboardPopupBack.register { dismiss() }
         onDispose { unregister() }
+    }
+    if (blurBehind) {
+        PopupGlassBlur(
+            role = "option-menu",
+            boundsInWindow = { placedRect.value },
+            blurRadiusDp = glass.normalized().blurRadiusDp,
+            cornerRadiusPx = with(density) { CompactMenuStyle.CornerRadius.toPx() },
+        )
     }
     Popup(
         popupPositionProvider = position,
@@ -215,7 +253,7 @@ internal fun OptionMenuPopup(
     ) {
         // 弹窗是另一个窗口：沿用键盘的密度和字号
         androidx.compose.runtime.CompositionLocalProvider(LocalDensity provides density) {
-            OptionMenuCard(title, options, selected, onChoose = onChoose, labels = labels)
+            OptionMenuCard(title, options, selected, onChoose = onChoose, labels = labels, blurBehind = blurBehind)
         }
     }
 }
@@ -343,7 +381,19 @@ internal fun ToolbarPressMenuPopup(state: ToolbarPressMenuState) {
     val options = state.options
     if (!state.open || options == null || options.options.isEmpty()) return
     val density = LocalDensity.current
-    val position = remember { BelowAnchorPosition() }
+    val glass = LocalKeyboardInputPreferences.current.frostedGlass
+    val blurAvailable = rememberFloatingGlassBlurAvailable()
+    val blurBehind = glass.enabled && glass.normalized().blurRadiusDp >= 1f && blurAvailable
+    val placedRect = remember { androidx.compose.runtime.mutableStateOf<android.graphics.Rect?>(null) }
+    val position = remember { BelowAnchorPosition { placedRect.value = it } }
+    if (blurBehind) {
+        PopupGlassBlur(
+            role = "toolbar-press-menu",
+            boundsInWindow = { placedRect.value },
+            blurRadiusDp = glass.normalized().blurRadiusDp,
+            cornerRadiusPx = with(density) { CompactMenuStyle.CornerRadius.toPx() },
+        )
+    }
     Popup(
         popupPositionProvider = position,
         properties = PopupProperties(focusable = false, dismissOnBackPress = false, dismissOnClickOutside = false,
@@ -351,7 +401,8 @@ internal fun ToolbarPressMenuPopup(state: ToolbarPressMenuState) {
     ) {
         androidx.compose.runtime.CompositionLocalProvider(LocalDensity provides density) {
             OptionMenuCard(options.title, options.options, options.selected, highlighted = state.highlighted,
-                onRowBounds = { index, bounds -> state.rows[index] = bounds }, labels = options.labels)
+                onRowBounds = { index, bounds -> state.rows[index] = bounds }, labels = options.labels,
+                blurBehind = blurBehind)
         }
     }
 }

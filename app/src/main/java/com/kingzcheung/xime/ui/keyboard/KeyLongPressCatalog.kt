@@ -104,11 +104,13 @@ internal object KeyLongPressCatalog {
         rightSide: Boolean,
         asciiMode: Boolean,
     ): ResolvedLongPressMenu {
+        // A05: 英文主底排同时有独立逗号键和句号键时（alternate 为空），逗号长按默认锚点保持为逗号本身，
+        // 绝不静默把原地稍长按的逗号变成句号；句号及高频标点仍保留在左右 1–2 格滑选。
         val fallbackAnchor = when (primary) {
             "。" -> "."
             "，", "、" -> ","
             "." -> if (asciiMode) "," else "。"
-            "," -> if (asciiMode) "." else "，"
+            "," -> if (asciiMode) "," else "，"
             else -> primary
         }
         val anchor = alternate.ifEmpty { fallbackAnchor }
@@ -116,10 +118,11 @@ internal object KeyLongPressCatalog {
             primary == "。" -> listOf("？", "！", "、", "…", "；", "：")
             primary == "，" || primary == "、" -> listOf("、", "？", "！", "；", "：", "。")
             primary == "." -> listOf("?", "!", "…", ";", ":", "/", "-")
+            primary == "," && asciiMode -> listOf(".", "?", "!", ";", ":", "'", "\"")
             primary == "," -> listOf("?", "!", ";", ":", "'", "\"")
             asciiMode -> listOf("?", "!", ";", ":", "…")
             else -> listOf("？", "！", "、", "…", "；", "：")
-        }.filter { it != primary && it != anchor }
+        }.filter { it != anchor && (it != primary || anchor == primary) }
         val items = bilateralOrder(anchor, pool, rightHalf = rightSide, maxOutwardSlots = 2)
         return ResolvedLongPressMenu(items = items, anchor = anchor)
     }

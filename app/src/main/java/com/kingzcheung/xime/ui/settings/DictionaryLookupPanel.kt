@@ -183,8 +183,8 @@ internal fun DictionaryLookupPanel() {
                     },
                     onRestore = { act("恢复失败，请重试", "已恢复「${shown.word}」") { WordLookup.restore(context, shown.word) } },
                     onAddPhrase = { act("加入失败，请重试") { WordLookup.addPhrase(context, shown.word, shown.reading) } },
-                    onLearn = { act("没能添加：这个读音打不出这个词，改一下读音再试") {
-                        WordLookup.learn(context, shown.word, shown.keyboards)
+                    onLearn = { act("没能添加：这个读音打不出这个词，改一下读音再试", "已加入拼音词库，全拼、简拼与语音热词均可用") {
+                        WordLookup.learn(context, shown.word, shown.keyboards, reading = readingEdit ?: shown.reading)
                     } })
             }
             }
@@ -372,7 +372,7 @@ private fun WordCard(result: WordLookupResult, busy: Boolean, readingEdit: Strin
             result.sources.forEach { CardRow(it.name, it.detail) }
             if (result.learned) CardRow("学习", "学到的词")
             if (result.keyboards.isNotEmpty() && !result.unlisted) CardRow("排第几", result.ranks, MaterialTheme.colorScheme.primary)
-            if (result.unlisted) {
+            if (!result.deleted && !result.inPinyinDict) {
                 Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("读音", modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurfaceVariant)
                     OutlinedTextField(value = readingEdit, onValueChange = onReadingChange, singleLine = true,
@@ -387,6 +387,9 @@ private fun WordCard(result: WordLookupResult, busy: Boolean, readingEdit: Strin
                     result.unlisted -> FilledTonalButton(onClick = onLearn, enabled = !busy && result.keyboards.isNotEmpty() &&
                         readingEdit.isNotBlank()) { Text("添加") }
                     else -> {
+                        if (!result.inPinyinDict) {
+                            FilledTonalButton(onClick = onLearn, enabled = !busy && readingEdit.isNotBlank()) { Text("加入拼音词库") }
+                        }
                         OutlinedButton(onClick = onDelete, enabled = !busy) { Text("删除") }
                         if (!result.inPhrases && result.reading.isNotEmpty()) OutlinedButton(onClick = onAddPhrase, enabled = !busy) { Text("加入短语") }
                     }

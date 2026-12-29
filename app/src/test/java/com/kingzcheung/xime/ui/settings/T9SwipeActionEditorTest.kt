@@ -74,7 +74,7 @@ class T9SwipeActionEditorTest {
         for (id in LetterSwipeBindings.actions.keys) rule.onNodeWithTag("t9-swipe-action-$id").assertIsDisplayed()
         save("narrow-picker", dialog = true)
         rule.onNodeWithTag("t9-swipe-action-clipboard").performClick()
-        key(9).assertTextContains("剪贴板").assertContentDescriptionContains("剪贴板历史", substring = true)
+        key(9).assertTextContains("剪贴板").assertContentDescriptionContains("剪贴板", substring = true)
         assertEquals(key(2).fetchSemanticsNode().size.height, key(9).fetchSemanticsNode().size.height)
         save("narrow-bound")
     }

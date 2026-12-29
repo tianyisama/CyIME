@@ -29,6 +29,8 @@ internal class HandwritingInputSession(
     private val onKey: (String) -> Unit,
     /** 公式模式：识别后笔迹留在板上，接着写会连同前面的笔迹整段重新识别；删除键撤掉最后一笔。 */
     private val keepInk: () -> Boolean = { false },
+    /** 键盘上手写等场景：有笔迹时点删除键逐笔退回最后一笔（而非整份清空），上滑清空仍清全部笔迹。 */
+    private val deleteDropsStroke: () -> Boolean = { false },
     /**
      * 边写边识别（默认关）：每写完一笔就在后台先认当前全部笔迹，认完马上经 [onPreview] 放进候选栏，
      * 停顿一到直接用这次的结果确认，不用停顿后才开始认；接着落笔就作废重来。
@@ -151,7 +153,7 @@ internal class HandwritingInputSession(
     fun press(action: String) {
         if (ignoresKey(action)) return
         when {
-            action == "delete" && keepInk() && strokes.isNotEmpty() -> dropLastStroke()
+            action == "delete" && (keepInk() || deleteDropsStroke()) && strokes.isNotEmpty() -> dropLastStroke()
             // 删除键的撤回手势（11-05 别人的评论「手写时无法撤销」）：板上有笔迹撤最后一笔；
             // 刚用删除键清掉笔迹就整份放回；都没有才交给输入法撤回上次清空的文字。
             action == "undo_clear" && strokes.isNotEmpty() -> dropLastStroke()

@@ -21,7 +21,10 @@ import androidx.compose.ui.input.pointer.pointerInput
  *   短笔画（点，24dp 以内）从上一笔抬起到这一点抬起 94.3% 短于 400 ms。
  * - 过了这个时间，或者笔迹已经认完、板上空了，候选栏和按键照常。删除键的上滑清空、下滑撤回是手势，不拦。
  */
-internal class HandwritingTouchGuard(private val clock: () -> Long) {
+internal class HandwritingTouchGuard(
+    private val blockDelete: Boolean = true,
+    private val clock: () -> Long,
+) {
     private var writing = false
     private var inkOnPad = false
     private var liftedAt = Long.MIN_VALUE / 2
@@ -49,7 +52,8 @@ internal class HandwritingTouchGuard(private val clock: () -> Long) {
     fun blocks(windowMs: Long, now: Long = clock()): Boolean =
         writing || (inkOnPad && now - liftedAt in 0 until windowMs)
 
-    fun blocksKey(action: String): Boolean = action !in GESTURES && blocks(KEY_MS)
+    fun blocksKey(action: String): Boolean =
+        action !in GESTURES && (blockDelete || action != "delete") && blocks(KEY_MS)
 
     companion object {
         const val CANDIDATE_MS = 300L

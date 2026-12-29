@@ -14,6 +14,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.kingzcheung.xime.settings.LegacySuppression
 import com.kingzcheung.xime.settings.WordLookup
 import com.kingzcheung.xime.ui.i18n.Text
 import com.kingzcheung.xime.ui.i18n.tr
@@ -21,6 +22,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 
 /**
  * 已删除（永久屏蔽）的字词列表：包含查词页「删除」写入的全部键盘隐藏列表（cyime-hidden）与旧版九键屏蔽列表（t9-suppressed）。
@@ -35,9 +37,14 @@ internal fun T9SuppressionPanel() {
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var busy by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
+    // 旧版九键长按删掉、升级后放回的词数（LegacySuppression）。
+    var released by remember { mutableStateOf(0) }
     LaunchedEffect(context) {
         try {
             words = withContext(Dispatchers.IO) { WordLookup.deletedEntries(context) }
+            released = withContext(Dispatchers.IO) {
+                LegacySuppression.releasedCount(File(context.filesDir, "rime"))
+            }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
@@ -65,6 +72,9 @@ internal fun T9SuppressionPanel() {
                     },
                 )
             }
+        }
+        if (released > 0) item {
+            SettingsNote("旧版本九键长按删掉的 $released 个词，升级后已经放回，能正常打出。不想要的，在「查词」里再删掉")
         }
         error?.let { item { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(vertical = 16.dp)) } }
         if (busy) item { LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 16.dp)) }

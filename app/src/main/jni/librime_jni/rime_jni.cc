@@ -28,10 +28,13 @@
 #include "jni_text.h"
 #include "pinyin_syllable_selection.h"
 #include "t9_processor.h"
+#include "t9_decode_cache.h"
+#include "context_brought.h"
 #include "t9_patch_utils.h"
 #include "t9_suppression.h"
 #include "t9_sentence_scorer.h"
 #include "t9_ngram_model.h"
+#include "t9_pinyin_map.h"
 #include <jni.h>
 namespace rime {
 // cyime_rime/t9_cylm_sentence.h (in rime-static; that header needs cylm.h, not on this target's include path).
@@ -43,7 +46,9 @@ int T9CylmForget(const std::string& text, int wait_ms);
 #include <limits>
 #include <map>
 #include <memory>
+#include <atomic>
 #include <mutex>
+#include <shared_mutex>
 #include <set>
 #include <sstream>
 #include <string>
@@ -191,6 +196,8 @@ public:
         LOGI("Rime setup completed");
         
         rime->initialize(&traits);
+        // 部署用的组件现在就登记好：librime 第一次部署时才往同一张表里加，那时别的线程可能正在查（settings_users_）。
+        rime::LoadModules(rime::kDeployerModules);
         cyime::InitializeCandidatePolicy(user_data_dir_, shared_data_dir_);
         LOGI("Rime initialize completed");
         initialized_ = true;
@@ -215,6 +222,11 @@ public:
 
     bool createSession() {
         if (!rime || !initialized_) return false;
+        if (session_id_ != 0) {
+            releaseSessionBoundState();
+            rime->destroy_session(session_id_);
+            session_id_ = 0;
+        }
         session_id_ = rime->create_session();
         if (session_id_ != 0) {
             LOGI("Session created: %lu", (unsigned long)session_id_);
@@ -325,6 +337,7 @@ public:
 
     void setIncognito(bool on) {
         incognito_ = on;
+        if (on) cyime::TypedText::Here().OtherField(true);
         if (rime && session_id_) rime->set_option(session_id_, "_cyime_incognito", on ? True : False);
     }
 
@@ -409,15 +422,73 @@ public:
                     if (c >= '0' && c <= '9') panelDigits += c;
                 }
             }
-            std::vector<std::string> options;
-            t9proc->GetFirstSyllableOptions(panelDigits, 20, options);
-            std::string joined;
-            for (size_t i = 0; i < options.size(); ++i) {
-                if (i > 0) joined += ",";
-                joined += options[i];
-            }
-            result.t9SyllableOptions = joined;
+            result.t9SyllableOptions = t9FirstSyllableOptionsJoined(
+                t9proc, panelDigits, 20, result.t9PanelState, &result.candidates);
         }
+    }
+
+    std::string t9FirstSyllableOptionsJoined(
+        rime::T9Processor* t9proc,
+        const std::string& panelDigits,
+        int maxResults,
+        const std::string& panelState,
+        const std::vector<std::pair<std::string, std::string>>* knownCandidates
+    ) {
+        if (!t9proc) return "";
+        std::vector<std::string> options;
+        t9proc->GetFirstSyllableOptions(panelDigits, maxResults, options);
+        if (!panelDigits.empty() && panelState.rfind("INPUT;", 0) == 0) {
+            std::vector<std::pair<std::string, std::string>> fetched;
+            const auto* cands = knownCandidates;
+            if (!cands && rime && session_id_) {
+                RIME_STRUCT(RimeContext, ctx);
+                if (rime->get_context(session_id_, &ctx)) {
+                    for (int i = 0; i < ctx.menu.num_candidates; ++i) {
+                        fetched.emplace_back(
+                            ctx.menu.candidates[i].text ? ctx.menu.candidates[i].text : "",
+                            ctx.menu.candidates[i].comment ? ctx.menu.candidates[i].comment : "");
+                    }
+                    rime->free_context(&ctx);
+                }
+                cands = &fetched;
+            }
+            if (cands && !cands->empty()) {
+                static const std::set<std::string> kValidSyllables(
+                    rime::T9PinyinMap::PinyinList().begin(), rime::T9PinyinMap::PinyinList().end());
+                auto option_len = [](const std::string& item) -> size_t {
+                    const size_t bar = item.find('|');
+                    return bar == std::string::npos ? 0 : static_cast<size_t>(std::atoi(item.c_str() + bar + 1));
+                };
+                auto has_pinyin = [&](const std::string& py) {
+                    const std::string prefix = py + "|";
+                    return std::any_of(options.begin(), options.end(), [&](const std::string& item) {
+                        return item.compare(0, prefix.size(), prefix) == 0;
+                    });
+                };
+                const size_t limit = std::min<size_t>(cands->size(), 10);
+                for (size_t ci = 0; ci < limit; ++ci) {
+                    const std::string norm = rime::NormalizePinyinComment((*cands)[ci].second);
+                    if (norm.empty()) continue;
+                    const size_t sp = norm.find(' ');
+                    const std::string first_py = sp == std::string::npos ? norm : norm.substr(0, sp);
+                    if (first_py.empty() || !kValidSyllables.count(first_py) || has_pinyin(first_py)) continue;
+                    const auto code = rime::T9PinyinMap::Instance().PinyinToDigitCode(first_py);
+                    if (!code || code->empty() || code->size() > panelDigits.size()) continue;
+                    const std::string entry = first_py + "|" + std::to_string(code->size());
+                    auto pos = ci == 0 ? options.begin()
+                        : std::find_if(options.begin(), options.end(), [&](const std::string& item) {
+                              return option_len(item) < code->size();
+                          });
+                    options.insert(pos, entry);
+                }
+            }
+        }
+        std::string joined;
+        for (size_t i = 0; i < options.size(); ++i) {
+            if (i > 0) joined += ",";
+            joined += options[i];
+        }
+        return joined;
     }
 
     std::string conversionPreview() {
@@ -617,6 +688,20 @@ public:
         if (clear_undo_ && clear_undo_->t9 && rime::T9ProcessorRequire() == clear_undo_->t9)
             clear_undo_->t9->DiscardClearUndo();
         clear_undo_.reset();
+    }
+
+    // 切换方案或销毁会话/引擎前释放绑定在旧引擎（Lua lua_State*、T9Processor*、词典迭代器）上的组合快照，防止悬垂析构崩溃。
+    void clearSchemaBoundSnapshots() {
+        discardClearUndo();
+        dropKeySpeculation();
+        speculation_bindings_.reset();
+        speculation_bound_keys_.clear();
+    }
+
+    void releaseSessionBoundState() {
+        clearSchemaBoundSnapshots();
+        aux_connection_.disconnect();
+        aux_session_ = 0;
     }
 
     // Editable suffix only: confirmed segments stay owned by Rime and are never replayed.
@@ -1605,6 +1690,7 @@ public:
         rime::the<rime::UserDictionary> userDictionary(userDictionaries->Create(ticket));
         if (!dictionary || !userDictionary || !dictionary->Load() || !userDictionary->Load() ||
             userDictionary->readonly()) return -1;
+        userDictionary->set_context_learning(KeepsPlaces(session->schema()));
         // A just-accepted script candidate can still be in the shared DB's
         // write batch. Unlearn scans persisted entries, so flush that batch
         // before looking up the word, without waiting for the next key.
@@ -1731,6 +1817,9 @@ public:
         const rime::Ticket ticket(session->schema(), "translator");
         rime::the<rime::UserDictionary> userDictionary(userDictionaries->Create(ticket));
         if (!userDictionary || !userDictionary->Load() || userDictionary->readonly()) return -1;
+        // The commit just made may still be open (Rime writes it on the next key): what is taught here is not part of
+        // it, and deleting that commit must not take it back (Unlearn).
+        userDictionary->CommitPendingTransaction();
         int taught = 0;
         size_t start = 0;
         while (start < rows.size()) {
@@ -1750,6 +1839,47 @@ public:
         }
         if (auto* context = session->context()) context->RefreshNonConfirmedComposition();
         return taught;
+    }
+
+    // What was typed before typing counted a word by the characters before it (context_brought.h): rows of
+    // before \t word \t times from the association's record, most typed first, counted once (the app keeps the
+    // mark). Returns the rows counted (a row that would open places past kContextBrought is left out); -1 when
+    // nothing can be counted now (no session, the schema keeps no places, the dictionary cannot be written).
+    int learnContext(const std::string& rows) {
+        if (!rime || !session_id_) return -1;
+        auto session = rime::Service::instance().GetSession(static_cast<rime::SessionId>(session_id_));
+        if (!session || !session->schema()) return -1;
+        const bool on = KeepsPlaces(session->schema());
+        auto* userDictionaries = rime::UserDictionary::Require("user_dictionary");
+        if (!on || !userDictionaries) return -1;
+        const rime::Ticket ticket(session->schema(), "translator");
+        rime::the<rime::UserDictionary> userDictionary(userDictionaries->Create(ticket));
+        if (!userDictionary || !userDictionary->Load() || userDictionary->readonly()) return -1;
+        userDictionary->set_context_learning(true);
+        const cyime::LearnedContext* places = userDictionary->learned_context();
+        if (!places) return -1;
+        int counted = 0;
+        size_t start = 0;
+        while (start < rows.size()) {
+            size_t end = rows.find('\n', start);
+            if (end == std::string::npos) end = rows.size();
+            const std::string line = rows.substr(start, end - start);
+            start = end + 1;
+            const auto tab = line.find('\t');
+            const auto tab2 = tab == std::string::npos ? std::string::npos : line.find('\t', tab + 1);
+            if (tab2 == std::string::npos) continue;
+            const int times = std::atoi(line.c_str() + tab2 + 1);
+            if (times <= 0) continue;
+            const std::string before = line.substr(0, tab);
+            if (!cyime::ContextBrings(*places, before)) continue;
+            userDictionary->BringContext(before, line.substr(tab + 1, tab2 - tab - 1), times * cyime::kAccepted);
+            ++counted;
+        }
+        // Not a commit: no text of a later "take back" may match it.
+        userDictionary->EndContextCommit(std::string());
+        rime::T9InvalidateUserDictionary();
+        if (auto* context = session->context()) context->RefreshNonConfirmedComposition();
+        return counted;
     }
 
     // Developer tool: the current schema's user dictionary as a text snapshot at `file`.
@@ -1853,6 +1983,7 @@ public:
         // learned layer even after the user dictionary forgot it, since its components then had no commits.
         const int cylmForgot = rime::T9CylmForget(text, 300);
         if (cylmForgot < 0) return 0;  // Busy: leave Rime and pins intact for a retry.
+        cyime::DropWordChoice(context);
         bool forgotten = false;
         if (dictionary && userDictionary && dictionary->Load() && userDictionary->Load() &&
             !userDictionary->readonly()) {
@@ -1860,6 +1991,8 @@ public:
             // Fetch/Erase must see the previous commit, including a pending
             // write batch shared with the translator (as in unlearn above).
             userDictionary->CommitPendingTransaction();
+            // Forgotten after every character it was typed after, too.
+            userDictionary->set_context_learning(KeepsPlaces(session->schema()));
             forgotten = phrase ? cyime::learning::ForgetPhrase(*userDictionary, *dictionary, *phrase)
                                : userDictionary->Forget(rebuilt);
             // Committing a phrase also credits each of its words (records without commits of their own).
@@ -1927,6 +2060,13 @@ public:
         return cyime::pins::IsPinned(code, text) ? 1 : 0;
     }
 
+    // The schema counts a word by the characters before it (learned_context.h).
+    static bool KeepsPlaces(rime::Schema* schema) {
+        bool on = false;
+        if (schema && schema->config()) schema->config()->GetBool("t9/learned_context", &on);
+        return on;
+    }
+
     static std::string SessionSchemaId(rime::Session* session) {
         return session && session->schema() ? session->schema()->schema_id() : std::string();
     }
@@ -1973,6 +2113,7 @@ public:
     void releaseSessionForMaintenance() {
         if (!rime || !session_id_) return;
         schema_before_maintenance_ = getCurrentSchema();
+        releaseSessionBoundState();
         rime->destroy_session(session_id_);
         session_id_ = 0;
     }
@@ -1981,10 +2122,14 @@ public:
         if (!rime || !initialized_ || rime->is_maintenance_mode()) return false;
         const auto schema = session_id_ ? getCurrentSchema() : schema_before_maintenance_;
         schema_before_maintenance_.clear();
+        releaseSessionBoundState();
         if (session_id_) rime->destroy_session(session_id_);
         session_id_ = 0;
         if (!createSession()) return false;
-        if (!schema.empty() && schema != getCurrentSchema()) rime->select_schema(session_id_, schema.c_str());
+        if (!schema.empty() && schema != getCurrentSchema()) {
+            clearSchemaBoundSnapshots();
+            rime->select_schema(session_id_, schema.c_str());
+        }
         reapplyPageSizeIfNeeded();
         return true;
     }
@@ -1992,10 +2137,25 @@ public:
     bool refineOmission() {
         if (!rime || !session_id_) return false;
         auto session = rime::Service::instance().GetSession(session_id_);
-        std::string schema;
-        return session && (session->schema()->config()->GetString("cyime_omission_schema", &schema) ||
-                           session->schema()->config()->GetString("cyime_edit_schema", &schema)) &&
-               cyime::RefineNativeContext(session->context(), [&] { return cyime::RefineOmission(session->context()); });
+        if (!session) return false;
+        return cyime::RefineNativeContext(session->context(), [&] {
+            // The word first: making the menu again for it would drop the readings the look-up of slips adds, while the
+            // look-up keeps the word chosen here in front.
+            const bool chosen = cyime::RefineWordChoice(session->context());
+            // CandidatePolicy 已按自身是否启用了纠错或停顿整句重排自主注册；不再用 cyime_omission_schema 哨兵挡门（F3）。
+            const bool refined = cyime::RefineOmission(session->context());
+            return cyime::RefinePronoun(session->context()) || refined || chosen;
+        });
+    }
+
+    bool refineWords() {
+        if (!rime || !session_id_) return false;
+        auto session = rime::Service::instance().GetSession(session_id_);
+        if (!session) return false;
+        return cyime::RefineNativeContext(session->context(), [&] {
+            const bool chosen = cyime::RefineWordChoice(session->context());
+            return cyime::RefinePronoun(session->context()) || chosen;
+        });
     }
 
     bool refineT9Sentences() {
@@ -2129,7 +2289,8 @@ public:
         }
         
         LOGI("switchSchema: switching to '%s'", schema_id);
-        
+        clearSchemaBoundSnapshots();
+
         // 直接切换方案，不验证方案是否存在（get_schema_list 不读 default.custom.yaml 的 patch）
         bool result = rime->select_schema(session_id_, schema_id);
         LOGI("select_schema result: %s", result ? "true" : "false");
@@ -2151,6 +2312,7 @@ public:
     }
 
     void getAvailableSchemas(std::vector<std::pair<std::string, std::string>>& schemas) {
+        std::shared_lock<std::shared_mutex> using_settings(settings_users_);
         if (!rime || !initialized_) return;
         
         RimeSchemaList schema_list = {0};
@@ -2239,6 +2401,7 @@ public:
         // 先销毁旧session
         if (session_id_) {
             LOGI("Destroying old session before deployment");
+            releaseSessionBoundState();
             rime->destroy_session(session_id_);
             session_id_ = 0;
         }
@@ -2353,6 +2516,7 @@ public:
         
         // 先销毁旧session
         if (session_id_) {
+            releaseSessionBoundState();
             rime->destroy_session(session_id_);
             session_id_ = 0;
         }
@@ -2450,10 +2614,6 @@ public:
         LOGI("setOption: %s = %s", option, value ? "true" : "false");
     }
 
-    void setTouchHints(const std::string& hints) {
-        if (rime && session_id_) rime->set_property(session_id_, "_cyime_touch_hints", hints.c_str());
-    }
-
     void setNeighborMap(const char* value) {
         if (!rime || !session_id_) return;
         char existing[512] = {};
@@ -2479,10 +2639,23 @@ public:
         rime->set_property(session_id_, "cyime_context_choices", choices.c_str());
     }
 
+    // 每个字母的落点（librime NearSearchCorrector::RefreshTouch 的格式）：按到的字母，后跟手指可能想按的字母和代价（十分之一奈特）。
+    // 空串 = 没有落点，纠错照旧按邻键表、固定代价。下一个按键前设好。
+    void setTouchCosts(const char* value) {
+        if (!rime || !session_id_) return;
+        rime->set_property(session_id_, "cyime_touch", value);
+    }
+
     // 组词前已上屏的文字（"\x1e" + 文字），九键词组模型用作第一个词的上文；空串表示未知。
     void setT9LeftContext(const std::string& value) {
         if (!rime || !session_id_) return;
         rime->set_property(session_id_, "cyime_left_context", value.c_str());
+    }
+
+    void setTextRemoved(const std::string& value) {
+        if (value.empty() || !rime || !session_id_) return rime::T9SetTextRemoved(std::string(), std::string());
+        const auto session = rime::Service::instance().GetSession(session_id_);
+        rime::T9SetTextRemoved(value, session && session->context() ? session->context()->get_property("cyime_left_context") : std::string());
     }
 
     Bool getOption(const char* option) {
@@ -2496,6 +2669,10 @@ public:
     }
 
     void destroy() {
+        // 先说已经关了，再等正在读写设置的线程出来，然后才拆组件：以前先拆后说，界面线程读设置撞上恢复备份会用到拆掉的组件。
+        initialized_ = false;
+        { std::unique_lock<std::shared_mutex> wait_for_them(settings_users_); }
+        releaseSessionBoundState();
         if (rime) {
             if (session_id_) {
                 rime->destroy_session(session_id_);
@@ -2503,11 +2680,11 @@ public:
             }
             rime->finalize();
         }
-        initialized_ = false;
     }
 
     // 读取方案配置中的字符串项（schema + custom.yaml patch 合并后的最终值）
     std::string getSchemaString(const char* schema_id, const char* key) {
+        std::shared_lock<std::shared_mutex> using_settings(settings_users_);
         if (!rime || !initialized_) {
             LOGE("getSchemaString: rime not initialized");
             return "";
@@ -2527,6 +2704,7 @@ public:
 
     // 读取方案配置中的列表项（schema + custom.yaml patch 合并后的最终值）
     std::vector<std::string> getSchemaList(const char* schema_id, const char* key) {
+        std::shared_lock<std::shared_mutex> using_settings(settings_users_);
         std::vector<std::string> items;
         if (!rime || !initialized_) {
             LOGE("getSchemaList: rime not initialized");
@@ -2552,6 +2730,7 @@ public:
 
     // 读取 user.yaml 用户状态字符串（user_config 组件 auto_save=true）
     std::string getUserConfigString(const char* key) {
+        std::shared_lock<std::shared_mutex> using_settings(settings_users_);
         if (!rime || !initialized_) {
             LOGE("getUserConfigString: rime not initialized");
             return "";
@@ -2560,17 +2739,16 @@ public:
         if (!rime->user_config_open("user", &config)) {
             return "";
         }
+        // 不用 config_get_cstring：它给的指针指着配置里的字，别的线程（换方案）这时改了设置，那段内存就放掉了。
         std::string value;
-        const char* str = rime->config_get_cstring(&config, key);
-        if (str) {
-            value = str;
-        }
+        static_cast<rime::Config*>(config.ptr)->GetString(key, &value);
         rime->config_close(&config);
         return value;
     }
 
     // 读取 user.yaml 用户状态布尔值
     bool getUserConfigBool(const char* key) {
+        std::shared_lock<std::shared_mutex> using_settings(settings_users_);
         if (!rime || !initialized_) return false;
         RimeConfig config;
         if (!rime->user_config_open("user", &config)) return false;
@@ -2580,25 +2758,35 @@ public:
         return value == True;
     }
 
-    // 写 user.yaml 用户状态字符串（user_config 组件 auto_save=true）
+    // 写 user.yaml 用户状态字符串。当场写盘：auto_save 要等最后一个用着它的人放手才写，而会话一直用着它，
+    // 系统把进程收掉（安卓上天天有）时，上次换方案以后改的开关就都没了。
     bool setUserConfigString(const char* key, const char* value) {
+        std::shared_lock<std::shared_mutex> using_settings(settings_users_);
         if (!rime || !initialized_) {
             LOGE("setUserConfigString: rime not initialized");
             return false;
         }
         RimeConfig config;
         if (!rime->user_config_open("user", &config)) return false;
-        bool result = rime->config_set_string(&config, key, value);
+        auto* user = static_cast<rime::Config*>(config.ptr);
+        std::string before;
+        // 和现在一样就不写：换一次语言会原样写好几遍，有的在主线程上。
+        bool result = user->GetString(key, &before) && before == value;
+        if (!result && (result = rime->config_set_string(&config, key, value))) user->Save();
         rime->config_close(&config);
         return result;
     }
 
     // 写 user.yaml 用户状态布尔值
     bool setUserConfigBool(const char* key, bool value) {
+        std::shared_lock<std::shared_mutex> using_settings(settings_users_);
         if (!rime || !initialized_) return false;
         RimeConfig config;
         if (!rime->user_config_open("user", &config)) return false;
-        bool result = rime->config_set_bool(&config, key, value ? True : False);
+        auto* user = static_cast<rime::Config*>(config.ptr);
+        bool before = false;
+        bool result = user->GetBool(key, &before) && before == value;
+        if (!result && (result = rime->config_set_bool(&config, key, value ? True : False))) user->Save();
         rime->config_close(&config);
         return result;
     }
@@ -2627,7 +2815,7 @@ private:
     };
     std::optional<KeySpecUndo> spec_undo_;
     RimeApi* rime;
-    RimeSessionId session_id_ = 0;
+    std::atomic<RimeSessionId> session_id_{0};  // hasSession() 不拿锁就读
     RimeSessionId aux_session_ = 0;          // 辅助码：清空输入时清条件的回调接在哪个会话上
     rime::connection aux_connection_;
     std::string aux_auto_table_;             // 双拼辅助码自动识别的形码表（开关关着时为空）
@@ -2638,7 +2826,9 @@ private:
     bool incognito_ = false;
     std::string user_data_dir_;
     std::string shared_data_dir_;
-    bool initialized_ = false;
+    std::atomic<bool> initialized_{false};
+    // 方案和 user.yaml 的设置不拿引擎锁就能读写（RimeEngine.kt）：读写时共享着它，关引擎（destroy）等它们都出来。
+    std::shared_mutex settings_users_;
     // app 设置的每页候选数覆盖值（<=0 表示未设置）；会话重建后由
     // reapplyPageSizeIfNeeded 重新对齐，保证不被方案自带值（PC 默认 5）漂移
     int page_size_override_ = 0;
@@ -3385,8 +3575,8 @@ Java_com_kingzcheung_xime_rime_RimeEngine_nativeGetInput(
 // Only the keyboard's explicit selection path contributes an initial-code vote.
 JNIEXPORT jboolean JNICALL
 Java_com_kingzcheung_xime_rime_RimeEngine_nativePickCandidate(
-    JNIEnv*, jobject, jint index, jboolean global) {
-    cyime::InitialPick pick;
+    JNIEnv*, jobject, jint index, jboolean global, jboolean local_choices) {
+    cyime::InitialPick pick(local_choices);
     auto& engine = Rime::Instance();
     return (global ? engine.selectCandidateByGlobalIndex(index) : engine.selectCandidate(index))
             ? JNI_TRUE : JNI_FALSE;
@@ -4271,12 +4461,22 @@ Java_com_kingzcheung_xime_rime_RimeEngine_nativeSetIncognito(
     Rime::Instance().setIncognito(on == JNI_TRUE);
 }
 
-// 读取 Rime 选项
+// 键盘刚往输入框里上屏的字（可以学习时），照输入框里的样子（繁体就是繁体）：选词记录里「前面的字」只认在这里打过的，
+// 见 learned_context.h 的 TypedText。只记在内存里，不碰引擎，任何线程都能调。
 JNIEXPORT void JNICALL
-Java_com_kingzcheung_xime_rime_RimeEngine_nativeSetTouchHints(JNIEnv* env, jobject, jstring hints) {
-    Rime::Instance().setTouchHints(CandidateUtf8(env, hints));
+Java_com_kingzcheung_xime_rime_RimeEngine_nativeNoteTypedText(JNIEnv* env, jobject, jstring text) {
+    if (!text) return;
+    // Real UTF-8 (CandidateUtf8), not Java's modified UTF-8: an emoji before the cursor was stored as two surrogates.
+    cyime::TypedText::Here().Shown(CandidateUtf8(env, text));
 }
 
+// 键盘换到另一个输入框（可能是另一个聊天）；[forget]：换了应用，之前打的「他/她/它」不再作数（recent_pronoun.h）。
+JNIEXPORT void JNICALL
+Java_com_kingzcheung_xime_rime_RimeEngine_nativeNoteOtherField(JNIEnv*, jobject, jboolean forget) {
+    cyime::TypedText::Here().OtherField(forget == JNI_TRUE);
+}
+
+// 读取 Rime 选项
 JNIEXPORT void JNICALL
 Java_com_kingzcheung_xime_rime_RimeEngine_nativeSetNeighborMap(JNIEnv* env, jobject, jstring value) {
     const char* encoded = env->GetStringUTFChars(value, nullptr);
@@ -4297,11 +4497,37 @@ Java_com_kingzcheung_xime_rime_RimeEngine_nativeSetContextChoices(JNIEnv* env, j
     Rime::Instance().setContextChoices(choices ? CandidateUtf8(env, choices) : std::string());
 }
 
+JNIEXPORT void JNICALL
+Java_com_kingzcheung_xime_rime_RimeEngine_nativeSetTouchCosts(JNIEnv* env, jobject, jstring value) {
+    const char* encoded = env->GetStringUTFChars(value, nullptr);
+    if (!encoded) return;
+    Rime::Instance().setTouchCosts(encoded);
+    env->ReleaseStringUTFChars(value, encoded);
+}
+
 // 组词前已上屏的文字；null 表示未知（不提供上文）。
 JNIEXPORT void JNICALL
 Java_com_kingzcheung_xime_rime_RimeEngine_nativeSetT9LeftContext(JNIEnv* env, jobject, jstring text) {
-    const std::string value = text ? std::string("\x1e") + CandidateUtf8(env, text) : std::string();
+    std::string value;
+    if (text) {
+        // Standard UTF-8: JNI's own writes an emoji, or half of one, as bytes that are none. A NUL would end the property.
+        const std::string before = CandidateUtf8(env, text);
+        const size_t nul = before.rfind('\0');
+        value = "\x1e" + (nul == std::string::npos ? before : before.substr(nul + 1));
+    }
     Rime::Instance().setT9LeftContext(value);
+}
+
+// 光标后面的字（没有、不知道传 null）：回头改一个词时，停一下的整理连它一起读（t9_sentence_scorer.h T9SetTextAfter）。
+JNIEXPORT void JNICALL
+Java_com_kingzcheung_xime_rime_RimeEngine_nativeSetTextAfter(JNIEnv* env, jobject, jstring text) {
+    rime::T9SetTextAfter(text ? CandidateUtf8(env, text) : std::string());
+}
+
+// 刚在光标前删掉的字（没有传 null），在 nativeSetT9LeftContext 之后调：原样再打一遍，想要的多半不是它（t9_sentence_scorer.h T9SetTextRemoved）。
+JNIEXPORT void JNICALL
+Java_com_kingzcheung_xime_rime_RimeEngine_nativeSetTextRemoved(JNIEnv* env, jobject, jstring text) {
+    Rime::Instance().setTextRemoved(text ? CandidateUtf8(env, text) : std::string());
 }
 
 JNIEXPORT jboolean JNICALL
@@ -4348,6 +4574,38 @@ Java_com_kingzcheung_xime_rime_RimeEngine_nativeRefineOmission(JNIEnv*, jobject)
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
+Java_com_kingzcheung_xime_rime_RimeEngine_nativeRefineWords(JNIEnv*, jobject) {
+    return Rime::Instance().refineWords() ? JNI_TRUE : JNI_FALSE;
+}
+
+// Any thread, no engine lock: see T9KeyWaiting.
+JNIEXPORT void JNICALL
+Java_com_kingzcheung_xime_rime_RimeEngine_nativeKeyWaiting(JNIEnv*, jobject, jboolean commit) {
+    rime::T9KeyWaiting(commit == JNI_TRUE);
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_kingzcheung_xime_rime_RimeEngine_nativeRefinementGaveWay(JNIEnv*, jobject) {
+    return cyime::TakeRefineOmissionGaveWay() ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT void JNICALL
+Java_com_kingzcheung_xime_rime_RimeEngine_nativeListWaiting(JNIEnv*, jobject) {
+    rime::T9ListWaiting();
+}
+
+// 系统缺内存：放掉停顿时帮着挑整句的第二个模型，三分钟后停下来打字再读回。
+JNIEXPORT void JNICALL
+Java_com_kingzcheung_xime_rime_RimeEngine_nativeRestSecondModel(JNIEnv*, jobject) {
+    rime::T9RestSecondModel();
+}
+
+JNIEXPORT void JNICALL
+Java_com_kingzcheung_xime_rime_RimeEngine_nativeSetRefinementAwaited(JNIEnv*, jobject, jboolean awaited) {
+    rime::T9SetRefinementAwaited(awaited == JNI_TRUE);
+}
+
+JNIEXPORT jboolean JNICALL
 Java_com_kingzcheung_xime_rime_RimeEngine_nativeRefineT9Sentences(JNIEnv*, jobject) {
     return Rime::Instance().refineT9Sentences() ? JNI_TRUE : JNI_FALSE;
 }
@@ -4544,6 +4802,12 @@ Java_com_kingzcheung_xime_rime_RimeEngine_nativeT9SelectCandidate(
     return result ? JNI_TRUE : JNI_FALSE;
 }
 
+JNIEXPORT jboolean JNICALL
+Java_com_kingzcheung_xime_rime_RimeEngine_nativeT9LeavesDigits(JNIEnv* env, jobject, jstring text) {
+    const auto* proc = rime::T9ProcessorRequire();
+    return proc && proc->LeavesDigits(CandidateUtf8(env, text)) ? JNI_TRUE : JNI_FALSE;
+}
+
 // T9 用户词典写入/回滚公共实现（memorize=true → commits=+1；false → commits=-1）。
 // 调频文本与拼音由 Kotlin 在 full commit 上屏后传入（Kotlin 上屏路径为唯一真相源）。
 static jboolean T9DictUpdate(JNIEnv* env, jstring text, jstring pinyin, bool memorize) {
@@ -4643,6 +4907,14 @@ Java_com_kingzcheung_xime_rime_RimeEngine_nativeLearnAssociation(
     JNIEnv* env, jobject, jstring prefix, jstring suffix) {
     return Rime::Instance().learnAssociation(CandidateUtf8(env, prefix), CandidateUtf8(env, suffix))
         ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jint JNICALL
+Java_com_kingzcheung_xime_rime_RimeEngine_nativeLearnContext(JNIEnv* env, jobject, jstring rows) {
+    const char* text = env->GetStringUTFChars(rows, nullptr);
+    const std::string copy(text ? text : "");
+    if (text) env->ReleaseStringUTFChars(rows, text);
+    return Rime::Instance().learnContext(copy);
 }
 
 JNIEXPORT jint JNICALL
@@ -4789,16 +5061,10 @@ Java_com_kingzcheung_xime_rime_RimeEngine_nativeT9GetFirstSyllableOptions(
         return env->NewStringUTF("");
     }
 
-    std::vector<std::string> options;
-    proc->GetFirstSyllableOptions(digits, j_max_results, options);
+    std::string digit_str(digits);
     env->ReleaseStringUTFChars(j_digits, digits);
-
-    // 序列化为 "pinyin|digitLength,pinyin|digitLength,..."
-    std::string result;
-    for (size_t i = 0; i < options.size(); i++) {
-        if (i > 0) result += ",";
-        result += options[i];
-    }
+    std::string result = Rime::Instance().t9FirstSyllableOptionsJoined(
+        proc, digit_str, j_max_results, proc->GetLeftPanelState(), nullptr);
     return env->NewStringUTF(result.c_str());
 }
 

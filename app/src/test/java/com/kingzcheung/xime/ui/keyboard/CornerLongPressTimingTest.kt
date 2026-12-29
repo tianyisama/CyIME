@@ -196,9 +196,13 @@ class CornerLongPressTimingTest {
             }.firstOrNull { (_, y) -> y > center }?.first
     }
 
-    /** 滑行接管的键：单个字母，在开着滑行的英文或中文全拼、双拼 26 键上（同 KeyboardLayout 的 glideEnabled）。 */
-    private fun glideOwns(board: Board, key: String) = key.length == 1 && (board.english ||
-        com.kingzcheung.xime.glide.chineseGlideSupported(com.kingzcheung.xime.settings.InputProfiles.current(board.schema, false), board.schema))
+    /** 滑行接管的键：在开着滑行的英文或中文全拼、双拼（含未开 14 键左右滑选字母的合并键）上，同 KeyboardLayout 的 glideEnabled。 */
+    private fun glideOwns(board: Board, key: String): Boolean {
+        val profile = com.kingzcheung.xime.settings.InputProfiles.current(board.schema, false)
+        val mergedSwipeTakesPriority = board.schema.endsWith("_14jian") && preferences.fourteenLetterSwipeActive
+        return key.isNotEmpty() && key.all { it.lowercaseChar() in 'a'..'z' } && !mergedSwipeTakesPriority &&
+            (board.english || com.kingzcheung.xime.glide.chineseGlideSupported(profile, board.schema))
+    }
 
     /**
      * 滑行时长按：到点弹出上下两个角标，不出字；不动松手出 [top]，[slide] 往键盘中间挪大半个键松手出 [bottom]。

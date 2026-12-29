@@ -9,15 +9,21 @@ package com.kingzcheung.xime.keyboard
  *   把键盘复位成字母页（#334）、清大写，不能把记下的冲掉。弹出（[shown]）以后才再记。
  * - 只放回同一个输入框（包名 + 控件 id + 输入类型，和 onStartInput 的 sameField 一样）：收着时换到别的框（[fieldStarted]）
  *   就丢掉，那边照原来的规矩（输入框类型、「记住上次停在的数字/符号页」开关、#334 收起回字母页）。
- * - 不受「记住上次停在的数字/符号页」开关管：那个开关管的是换框、换应用；同一个框收起再打开一律原样。
+ * - 停的页：收起后一分钟内（[KEEP_PAGE_MS]）再打开一律原样，临时收起看一眼内容的手感不变；超过一分钟就照
+ *   「记住上次停在的数字/符号页」开关（[pageExpired]），关着的回字母页（#1233，他 12-22 选的）。大写锁定不看时间。
  * - 放回一次就用掉。收着时宿主重开了这个框，弹出后还有一次引擎准备，准备完会再复位键盘，所以这次弹出等准备完再放一次
  *   （[prepared]）。只认这次弹出的输入会话：之后宿主又重开输入框、用户自己切了页，都不会被旧状态盖回去。
  * - 只在内存里。
  *
  * [F] 是输入框身份，[S] 是键盘状态（KeyboardViewModel.HiddenKeyboard）；这里不碰安卓类，单测直接跑。
  */
-internal class KeepStateOnHide<F : Any, S : Any> {
+internal class KeepStateOnHide<F : Any, S : Any>(private val clock: () -> Long = { 0L }) {
     private var field: F? = null
+    private var hiddenAt = 0L
+
+    /** 最近一次弹出时，离收起已经超过 [KEEP_PAGE_MS]：停的页要不要放回，看开关。 */
+    var pageExpired = false
+        private set
     private var state: S? = null
 
     /** 这次弹出已经记过了：收起过程里后面的回调不再记。 */
@@ -35,6 +41,7 @@ internal class KeepStateOnHide<F : Any, S : Any> {
         val taken = take() ?: return
         this.field = field
         state = taken
+        hiddenAt = clock()
     }
 
     /** 收着时宿主开始了一个输入框（onStartInput）：不是同一个框就丢掉。 */
@@ -53,6 +60,7 @@ internal class KeepStateOnHide<F : Any, S : Any> {
             clear()
             return null
         }
+        pageExpired = clock() - hiddenAt > KEEP_PAGE_MS
         if (preparationPending) waitingSession = session else clear()
         return kept
     }
@@ -69,6 +77,11 @@ internal class KeepStateOnHide<F : Any, S : Any> {
         field = null
         state = null
         waitingSession = null
+    }
+
+    companion object {
+        /** 收起后这么久以内再打开，算临时收起。 */
+        const val KEEP_PAGE_MS = 60_000L
     }
 }
 

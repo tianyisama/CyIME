@@ -61,7 +61,16 @@ data class CandidateState(
     val auxCodePad: Boolean = false,
     /** 「辅」开着（「辅」键高亮，再按收起）。 */
     val auxCodeOpen: Boolean = false,
+    /** 逐字筛选正在生效（顶部拼音栏将已确认前缀置灰、当前筛选音节以主题强调色高亮）。 */
+    val auxCodeLeading: Boolean = false,
+    /** 引擎里的原始编码。九键的 [inputText] 是拼音回显，首选换了读音就跟着变；这里仍是那一串数字。 */
+    val engineInput: String = "",
 ) {
+    /** 是不是同一串按键打出来的：候选、回显变了不算又打了字。 */
+    fun sameKeysAs(other: CandidateState): Boolean =
+        if (engineInput.isEmpty() || other.engineInput.isEmpty()) inputText == other.inputText else engineInput == other.engineInput
+
+
     /** 候选栏现在放的是不是计算器结果。 */
     val showsCalculator: Boolean get() = calculatorCandidates.isNotEmpty() && calculatorCandidates == candidates
 }
@@ -96,7 +105,7 @@ internal val CandidateState.isFieldPhraseList: Boolean
 
 /** Appending expanded pages or updating suggestions does not change existing candidate identities. */
 internal fun CandidateState.hasSameSelectionSource(current: CandidateState): Boolean =
-    engineRevision == current.engineRevision && inputText == current.inputText &&
+    engineRevision == current.engineRevision && sameKeysAs(current) &&
         isShowingRecentClipboard == current.isShowingRecentClipboard &&
         candidates == current.candidates && candidateComments == current.candidateComments &&
         candidateActions == current.candidateActions &&
@@ -114,7 +123,7 @@ internal fun String?.t9CandidateLength(): Int = if (this == null) 0 else codePoi
 
 /** A refreshed row elsewhere in the bar does not invalidate the actual item under the finger. */
 internal fun CandidateState.stillOffers(current: CandidateState, index: Int, expanded: RimeCandidate?): Boolean {
-    if (engineRevision != current.engineRevision || inputText != current.inputText ||
+    if (engineRevision != current.engineRevision || !sameKeysAs(current) ||
         isShowingRecentClipboard != current.isShowingRecentClipboard) return false
     if (expanded != null) return expandedCandidates.getOrNull(index) == expanded && current.expandedCandidates.getOrNull(index) == expanded
     return index in candidates.indices && candidates[index] == current.candidates.getOrNull(index) &&

@@ -16,6 +16,7 @@ import com.kingzcheung.xime.speech.SpeechBoundary
 import com.kingzcheung.xime.speech.SpeechModelSelection
 import com.kingzcheung.xime.speech.SpeechTuningRecorder
 import com.kingzcheung.xime.speech.caption.KnownVoices
+import com.kingzcheung.xime.speech.SherpaProvider
 import com.kingzcheung.xime.speech.SherpaQwen3Recognizer
 import com.kingzcheung.xime.speech.ThirdPassGate
 import com.kingzcheung.xime.speech.caption.CaptionCorrector
@@ -127,7 +128,11 @@ class AsrInferenceService : Service() {
         releaseSpeakerModel()
         // No AssetManager: the model lives in filesDir, like the recognizers.
         speakerExtractor = com.k2fsa.sherpa.onnx.SpeakerEmbeddingExtractor(
-            config = com.k2fsa.sherpa.onnx.SpeakerEmbeddingExtractorConfig(model = path, numThreads = 1))
+            config = com.k2fsa.sherpa.onnx.SpeakerEmbeddingExtractorConfig(
+                model = path,
+                numThreads = 1,
+                provider = SherpaProvider.cpuNoSpin(this),
+            ))
         speakerModelPath = path
     }
 
@@ -344,7 +349,7 @@ class AsrInferenceService : Service() {
         val power = getSystemService(POWER_SERVICE) as? android.os.PowerManager
         return CaptionCorrector(
             open = {
-                val qwen = SherpaQwen3Recognizer(dir, hotwords = hotwords, numThreads = 3)
+                val qwen = SherpaQwen3Recognizer(dir, hotwords = hotwords, numThreads = 3, context = this)
                 object : CaptionCorrector.Recognizer {
                     override fun decode(samples: FloatArray) = qwen.decode(samples)
                     override fun close() = qwen.close()

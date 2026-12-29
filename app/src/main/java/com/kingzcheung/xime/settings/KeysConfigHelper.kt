@@ -993,11 +993,15 @@ object KeysConfigHelper {
     private var symbolOverridesK14: Map<String, String> = emptyMap()
     /** 自建双字母布局各自的角标修改，按布局 id。 */
     private var symbolOverridesCustom: Map<String, Map<String, String>> = emptyMap()
+    /** 合并键布局各自的上下滑动作绑定（按 layoutId，独立于 26 键，不占 KeyboardInputPreferences 寄存器）。 */
+    private var swipeBindingsByLayout: Map<String, Map<String, String>> = emptyMap()
 
     private fun loadXimeConfig(context: Context) {
         try {
             val customLayouts = CustomKeyboardLayouts.load(context)
             LetterLayouts.load(context)
+            // 自建双拼的键位表（; 键、滑行、键上提示都查它）。以前靠启动时的完整核对顺带读进来，冷启动快路不走那一遍。
+            runCatching { DoublePinyinSchemes.load(context) }
             val currentPrefs = SettingsPreferences.getPrefsPublic(context)
             semicolonOnShift = currentPrefs.getBoolean(
                 com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.DOUBLE_PINYIN_SEMICOLON_ON_SHIFT_KEY, false)
@@ -1023,6 +1027,9 @@ object KeysConfigHelper {
             symbolOverridesK14 = FourteenKeySymbols.load(context)
             symbolOverridesCustom = customLayouts.filter(CustomLayoutSymbols::editable)
                 .associate { it.id to CustomLayoutSymbols.load(context, it) }
+            val mergedIds = (InputLayout.BUILTIN_MERGED.map { it.id } +
+                customLayouts.filter(CustomLayoutSymbols::editable).map { it.id }).distinct()
+            swipeBindingsByLayout = mergedIds.associateWith { LetterSwipeBindings.loadMerged(context, it) }
             // 键盘手势（从原始 YAML 手动解析）
             val parsed = parseKeyboardFromAssets(context)
             _keyGestureConfigZhBase = parsed?.first ?: emptyMap()
@@ -1915,12 +1922,22 @@ object KeysConfigHelper {
     /** 获取键盘颜色配置（从 xime.yaml keyboard.colors 加载）。 */
     fun getKeyboardColors(): KeyboardColorsConfig = keyboardColorsConfig
 
-    /** 获取键盘阴影配置（从 xime.yaml keyboard.shadow 加载）。 */
-    fun getKeyboardShadow(): KeyboardShadowConfig = keyboardShadowConfig
+    /** 按键阴影（xime.yaml keyboard.shadow）；所选主题自带外观时按主题开关（扁平主题无阴影）。 */
+    fun getKeyboardShadow(): KeyboardShadowConfig {
+        val look = com.kingzcheung.xime.ui.theme.ThemeLooks.current ?: return keyboardShadowConfig
+        return keyboardShadowConfig.copy(
+            enabled = look.shadow ?: keyboardShadowConfig.enabled,
+            shapeRadius = look.cornerRadius ?: keyboardShadowConfig.shapeRadius,
+        )
+    }
 
-    /** 获取键盘按键配置（从 xime.yaml keyboard.key 加载）；圆角按主题里选的按键形状收小。 */
+    /**
+     * 获取键盘按键配置（从 xime.yaml keyboard.key 加载）；所选主题自带圆角时以主题为准（[com.kingzcheung.xime.ui.theme.ThemeLook]），
+     * 再按主题里选的按键形状收小。
+     */
     fun getKeyboardKeyConfig(): KeyboardKeyConfig = keyboardKeyConfig.let { config ->
-        val radius = com.kingzcheung.xime.ui.theme.KeyShapes.current.radius(config.cornerRadius)
+        val base = com.kingzcheung.xime.ui.theme.ThemeLooks.current?.cornerRadius ?: config.cornerRadius
+        val radius = com.kingzcheung.xime.ui.theme.KeyShapes.current.radius(base)
         if (radius == config.cornerRadius) config else config.copy(cornerRadius = radius)
     }
 
@@ -2021,6 +2038,29 @@ object KeysConfigHelper {
             swipeDown = if (digit(config.swipeDown)) empty else config.swipeDown)
     }
 
+    /** 只差全角、半角的两个标点：「（」和「(」。 */
+    private fun sameButWidth(a: String, b: String): Boolean = a != b && a.length == 1 && b.length == 1 &&
+        com.kingzcheung.xime.service.punctuationWidth(a, full = true) == com.kingzcheung.xime.service.punctuationWidth(b, full = true)
+
+    /**
+     * 没标语言的导入方案直接用 xime.yaml 的表，表里角标是「画（、上屏 (」这样写的：上滑下滑也上屏画着的那个
+     * （已知反例 CE-003；中文键盘的角标由 [QwertySwipeSymbols] 给，本来就一致）。
+     */
+    internal fun cornersAsPrinted(config: KeyGestureConfig, fullWidth: Boolean = true): KeyGestureConfig {
+        // 半角时反过来：画的也换成半角的那个，和上屏的一样。
+        fun printed(def: GestureDef?) = if (def == null || !sameButWidth(def.label, def.value)) def
+            else if (fullWidth) def.copy(value = def.label)
+            else com.kingzcheung.xime.service.punctuationWidth(def.value, full = false).let { def.copy(label = it, value = it) }
+        // 点按：全角时送画着的（[fullWidthFace]）；半角时键面画送出的半角那个（逗号键画「，」送 , 时画 ,）。
+        val tap = config.tap?.takeIf { !fullWidth && sameButWidth(it.label, it.value) }
+            ?.let { it.copy(label = com.kingzcheung.xime.service.punctuationWidth(it.value, full = false)) } ?: config.tap
+        return config.copy(tap = tap, swipeUp = printed(config.swipeUp), swipeDown = printed(config.swipeDown))
+    }
+
+    /** 主键区有没有键画着 [value] 的全角样子、送的却是半角的 [value]（逗号键：画「，」送 ,）；没有给 null。 */
+    internal fun fullWidthFace(value: String): String? = _keyGestureConfig.value.values
+        .firstOrNull { it.tap?.value == value && sameButWidth(it.tap.label, value) }?.tap?.label
+
     /**
      * 根据输入模式获取某个按键的手势配置。英文键盘的字母键长按列表按「英文长按弹出」勾的分类排（[EnglishLongPress]）；
      * 勾的是默认（只有西欧字母）时原样，和 xime.yaml 的表一样。
@@ -2070,6 +2110,7 @@ object KeysConfigHelper {
         val letters = LetterLanguage.of(profile.language)
         if (profile.language !in setOf(InputLanguage.CHINESE, InputLanguage.ENGLISH) && letters == null)
             return config[normalized]?.let { withoutNumberRowDigits(normalized, it) }
+                ?.let { if (profile.language == InputLanguage.UNSPECIFIED) cornersAsPrinted(it, cornerFullWidth) else it }
         // 西班牙、德、法、俄、韩语键盘用英文键盘的角标（同一位置同一个半角符号）。
         val english = englishKeyboard || letters != null
         val custom = letterLayout(schemaId, isAsciiMode)
@@ -2106,6 +2147,24 @@ object KeysConfigHelper {
             }
             else -> config[normalized]
         }
+    }
+
+    /**
+     * 当前激活的合并键布局（14/17/18 键、自建双字母布局）在 [key] 上的上下滑动作绑定。
+     * Shift 或分体把双字母键拆成单字母时，按 [MergedKeySymbols.ownerOf] 映射回原合并键。
+     */
+    internal fun activeMergedSwipeBindings(key: String, isAsciiMode: Boolean = false): Pair<String, Map<String, String>>? {
+        if (isAsciiMode) return null
+        val schemaId = _activeSchemaId
+        val profile = InputProfiles.current(schemaId, isAsciiMode)
+        if (profile.language != InputLanguage.CHINESE || !LayoutTraits.of(profile.layout).mergedKeys) return null
+        val bindings = swipeBindingsByLayout[profile.layout.id].orEmpty()
+        if (bindings.isEmpty()) return null
+        val rows = _mergedRows[profile.layout.id]?.takeIf { it.isNotEmpty() } ?: _zhRows
+        val keys = rows.flatten().filter { cell -> cell.isNotEmpty() && cell.all { it in 'a'..'z' } }
+        val normalized = key.lowercase()
+        val owner = MergedKeySymbols.ownerOf(keys, normalized)
+        return if (owner in keys) owner to bindings else null
     }
 
     fun getKeyDisplayLabel(key: String, isAsciiMode: Boolean = false, isShifted: Boolean = false): String {

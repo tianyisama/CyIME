@@ -270,9 +270,12 @@ internal fun HardwareKeyboardCandidateBar(
         val selectedWeight = LocalSelectedCandidateWeight.current
         val textWidth = candidates.take(MAX_VISIBLE_CANDIDATES).mapIndexed { index, text ->
             val comment = comments.getOrNull(index).orEmpty()
-            measurer.measure(AnnotatedString(candidateNumberedText(text, index, showNumberLabels)),
+            val raw = candidateNumberedText(text, index, showNumberLabels)
+            val measuredText = if (ExtHanGlyphs.mayNeed(raw)) ExtHanGlyphs.styled(raw) else AnnotatedString(raw)
+            measurer.measure(measuredText,
                 candidatePrimaryTextStyle(fontSize, AppFonts.candidateFontFamily,
-                    if (index == highlightIndex) selectedWeight else androidx.compose.ui.text.font.FontWeight.Normal), softWrap = false).size.width +
+                    if (index == highlightIndex) selectedWeight else androidx.compose.ui.text.font.FontWeight.Normal),
+                placeholders = ExtHanGlyphs.placeholdersFor(measuredText), softWrap = false).size.width +
                 if (comment.isEmpty()) 0 else measurer.measure(AnnotatedString(comment), commentStyle, softWrap = false).size.width +
                     with(density) { 3.dp.roundToPx() }
         }.sum()
@@ -606,7 +609,8 @@ internal fun HardwareCandidateGrid(
         val rows = remember(candidates, showNumberLabels, fontSize, colWidthPx, columns) {
             val widths = candidates.mapIndexed { index, word ->
                 val label = candidateNumberedText(word, index, showNumberLabels && index < MAX_VISIBLE_CANDIDATES)
-                measurer.measure(AnnotatedString(label), textStyle, softWrap = false).size.width + cellPadPx
+                val measured = if (ExtHanGlyphs.mayNeed(label)) ExtHanGlyphs.styled(label) else AnnotatedString(label)
+                measurer.measure(measured, textStyle, placeholders = ExtHanGlyphs.placeholdersFor(measured), softWrap = false).size.width + cellPadPx
             }
             packHardwareGridRows(widths, colWidthPx, columns)
         }
@@ -647,13 +651,16 @@ internal fun HardwareCandidateGrid(
                                 .padding(horizontal = 6.dp)
                                 .testTag("hardware-grid-candidate:$index"),
                                 contentAlignment = if (span > 1) Alignment.CenterStart else Alignment.Center) {
+                                val itemColor = if (selected) protectedVisuals.selectedTextColor else protectedVisuals.textColor
+                                val styled = ExtHanGlyphs.styled(candidateNumberedText(word, index, showNumberLabels && index < MAX_VISIBLE_CANDIDATES))
                                 Text(
-                                    ExtHanGlyphs.styled(candidateNumberedText(word, index, showNumberLabels && index < MAX_VISIBLE_CANDIDATES)),
-                                    color = if (selected) protectedVisuals.selectedTextColor else protectedVisuals.textColor,
+                                    styled,
+                                    color = itemColor,
                                     fontSize = fontSize,
                                     maxLines = 1,
                                     softWrap = false,
                                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                    inlineContent = ExtHanGlyphs.inlineContent(styled, itemColor),
                                 )
                             }
                         }

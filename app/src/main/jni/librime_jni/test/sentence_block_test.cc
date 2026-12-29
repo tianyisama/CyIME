@@ -78,8 +78,12 @@ int main() {
   };
   BlockFile file;
   write("jintianwanshang\t今天完善\n");
-  Expect(file.For("jintianwanshang").empty(), "not opened: nothing read");
+  Expect(!file.HasAny() && file.For("jintianwanshang").empty(), "not opened: nothing read");
   file.Open(dir.u8string());
+  Expect(file.HasAny(), "opened with entry: HasAny is true");
+  Expect(file.Contains("jintianwanshang", "今天完善"), "Contains matches normalized code and text");
+  Expect(!file.Contains("jintianwanshang", "今天晚上"), "Contains ignores other text");
+  Expect(!file.Contains("nihao", "今天完善"), "Contains ignores other code");
   const auto read = file.For("jintianwanshang");
   Expect(read == std::set<std::string>{"今天完善"}, "opened with the user dir: the line Kotlin wrote is read");
   std::vector<Item> menu{{"今天完善", true}, {"今天晚上", false}, {"今天", false}, {"金田", false}, {"进", false},
@@ -87,14 +91,14 @@ int main() {
   shown = Menu(menu, read);
   Expect(shown[0] == "今天晚上" && shown[6] == "今天完善", "the sentence of that code goes after the sixth other");
   Expect(file.For("nihao").empty(), "another code: nothing");
-  write("jintianwanshang\t今天完善\nnihao\t拟好\n");  // a line added (the size changes): read again
-  Expect(file.For("nihao") == std::set<std::string>{"拟好"}, "file changed: read again");
+  write("jintianwanshang\t今天完善\nbin\t彬\n");  // a line added (the size changes): read again
+  Expect(file.Contains("bin", "彬"), "unlearned dict word added: Contains sees it immediately");
   write("nihao\t拟好\n");  // picked by hand once: its line removed
-  Expect(file.For("jintianwanshang").empty(), "line removed: no longer moved");
+  Expect(file.For("jintianwanshang").empty() && !file.Contains("bin", "彬"), "line removed: no longer moved");
   fs::remove(dir / kFileName);  // last line removed (or undo with no file before): the file is deleted
-  Expect(file.For("nihao").empty(), "no file: nothing");
+  Expect(!file.HasAny() && file.For("nihao").empty(), "no file: nothing");
   write("nihao\t拟好\n");  // undo puts the file back
-  Expect(file.For("nihao") == std::set<std::string>{"拟好"}, "file back: read again");
+  Expect(file.HasAny() && file.For("nihao") == std::set<std::string>{"拟好"}, "file back: read again");
   fs::remove_all(dir);
 
   if (failures) return 1;

@@ -61,10 +61,15 @@ object ModelAutoUpdater {
     /** 模型目录里可下载的最新版本（目录里第一个没退役的）。 */
     internal fun latestVersion(model: ModelInfo): ModelVersion? = model.downloadableVersions.firstOrNull()
 
-    /** [candidate] 比 [installed] 新：目录里越靠前越新；认不出的版本不算更新的。 */
+    /**
+     * [candidate] 比 [installed] 新：目录里越靠前越新；认不出的版本不算更新的。
+     * 装着的是另一种选择（[ModelVersion.alternative]）时，按它对应的默认版本（前面最近的一个）比。
+     */
     internal fun isNewer(model: ModelInfo, candidate: ModelVersion, installed: ModelVersion): Boolean {
         val c = model.versions.indexOfFirst { it.version == candidate.version }
-        val i = model.versions.indexOfFirst { it.version == installed.version }
+        val at = model.versions.indexOfFirst { it.version == installed.version }
+        val i = if (at > 0 && model.versions[at].alternative)
+            (at - 1 downTo 0).firstOrNull { !model.versions[it].alternative } ?: at else at
         return c >= 0 && i >= 0 && c < i
     }
 
@@ -183,10 +188,11 @@ object ModelAutoUpdater {
         }
     }
 
-    /** 换好后让下次加载用新模型；自己写的手写模板保留。 */
+    /** 换好后让下次加载用新模型；自己写的手写模板保留，生僻字模板若哈希失配则一并升级。 */
     private fun onReplaced(context: Context, model: ModelInfo) {
         if (model.id == "ochwpro" && !com.kingzcheung.xime.handwriting.HandwritingEngine.personalModelFile(context).isFile) {
             com.kingzcheung.xime.handwriting.HandwritingTemplates.onBaseModelUpdated()
+            com.kingzcheung.xime.handwriting.HandwritingRarePack.afterInstall(context, model)
         }
     }
 }

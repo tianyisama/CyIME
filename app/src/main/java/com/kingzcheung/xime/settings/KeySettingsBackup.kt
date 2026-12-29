@@ -7,6 +7,7 @@ import com.kingzcheung.xime.ui.keyboard.CornerModes
 import com.kingzcheung.xime.ui.keyboard.CursorGestureMode
 import com.kingzcheung.xime.ui.keyboard.KeySlideMode
 import com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences
+import com.kingzcheung.xime.ui.keyboard.LayoutGestures
 import com.kingzcheung.xime.ui.keyboard.SideSymbolTarget
 import com.kingzcheung.xime.ui.keyboard.SpaceHoldAction
 import com.kingzcheung.xime.ui.keyboard.SymbolInputMode
@@ -79,6 +80,8 @@ internal object KeySettingsBackup {
             *com.kingzcheung.xime.ui.keyboard.SlideKeyboard.entries.map { it.prefKey }.toTypedArray(),
             // 12-18 角标输入方式，每类键盘一个。
             *com.kingzcheung.xime.ui.keyboard.SlideKeyboard.entries.map { CornerModes.prefKey(it) }.toTypedArray(),
+            // 12-18 单独设置过的布局。
+            LayoutGestures.KEY,
             // 12-14 英文长按弹出哪些分类。
             EnglishLongPress.PREF_KEY,
         ).forEach { put(it, "s") }
@@ -133,19 +136,30 @@ internal object KeySettingsBackup {
         return id to match.groupValues[3]
     }
 
-    internal fun layoutId(key: String): String? = customKeyParts(key)?.first
+    internal fun isValidMergedSwipeId(id: String): Boolean =
+        id in InputLayout.BUILTIN_MERGED.map { it.id } || isValidLayoutId(id)
 
-    internal fun typeOf(key: String): String? = types[key] ?: if (layoutId(key) != null) "s" else null
+    private fun mergedSwipeLayoutId(key: String): String? =
+        key.removePrefix(LetterSwipeBindings.MERGED_PREFIX).takeIf {
+            key.startsWith(LetterSwipeBindings.MERGED_PREFIX) && isValidMergedSwipeId(it)
+        }
+
+    internal fun layoutId(key: String): String? =
+        customKeyParts(key)?.first ?: mergedSwipeLayoutId(key)?.takeIf { isValidLayoutId(it) }
+
+    internal fun typeOf(key: String): String? = types[key]
+        ?: if (mergedSwipeLayoutId(key) != null) "ss" else if (layoutId(key) != null) "s" else null
 
     internal fun owns(key: String): Boolean = typeOf(key) != null
 
     /**
      * 恢复前要清掉的本机按键设置（[existing] 里归这里管的）。备份里没有「角标输入方式」（12-18 以前导出的）时那一组不清，
-     * 本机选的方式保持原样，不会因为导入老备份变回默认。
+     * 本机选的方式保持原样，不会因为导入老备份变回默认。单独设置的布局同理：备份里没有这一项的（还没有这个功能时导出的）不清本机的。
      */
     internal fun replacedKeys(existing: Set<String>, incoming: Set<String>): Set<String> {
         val hasCornerModes = CornerModes.MIGRATED_KEY in incoming
-        return existing.filterTo(HashSet()) { owns(it) && (hasCornerModes || it !in cornerModeGroup) }
+        return existing.filterTo(HashSet()) { owns(it) && (hasCornerModes || it !in cornerModeGroup) &&
+            (it != LayoutGestures.KEY || it in incoming) }
     }
 
     internal fun canonical(settings: String): Boolean {
@@ -203,6 +217,17 @@ internal object KeySettingsBackup {
                         val slot = item.substringBefore('\t')
                         val value = item.substringAfter('\t', "")
                         if (isValidLetterSwipe(slot, value)) cleaned[slot] = "$slot\t$value"
+                    }
+                    entry.put("v", JSONArray(cleaned.values.toList()))
+                }
+                mergedSwipeLayoutId(key) != null -> {
+                    val arr = entry.optJSONArray("v") ?: continue
+                    val cleaned = LinkedHashMap<String, String>()
+                    for (i in 0 until arr.length()) {
+                        val item = arr.optString(i, "")
+                        val slot = item.substringBefore('\t')
+                        val value = item.substringAfter('\t', "")
+                        if (LetterSwipeBindings.isValidMergedSlot(slot, value)) cleaned[slot] = "$slot\t$value"
                     }
                     entry.put("v", JSONArray(cleaned.values.toList()))
                 }
@@ -278,6 +303,8 @@ internal object KeySettingsBackup {
                         if (strictEnumsAndRanges) require(raw in keySlideModes) { "键盘滑动模式无效：$raw" }
                     in keySlidePrefKeys -> if (strictEnumsAndRanges) require(com.kingzcheung.xime.ui.keyboard.decodeSlideSet(raw) != null) { "键上滑动选择无效：$raw" }
                     in cornerModePrefKeys -> if (strictEnumsAndRanges) require(CornerMode.fromName(raw) != null) { "角标输入方式无效：$raw" }
+                    LayoutGestures.KEY -> if (strictEnumsAndRanges) require(LayoutGestures.isValidStored(raw)) { "单独设置的布局无效：$raw" }
+                        else require(raw.length <= 16_384) { "按键设置内容过长：$key" }
                     EnglishLongPress.PREF_KEY ->
                         if (strictEnumsAndRanges) require(EnglishLongPress.isValidStored(raw)) { "英文长按分类无效：$raw" }
                         else require(raw.length <= 256) { "按键设置内容过长：$key" }
@@ -300,6 +327,16 @@ internal object KeySettingsBackup {
                             val action = item.substringAfter('\t', "")
                             require(isValidLetterSwipe(slot, action)) { "不支持的字母滑动动作：$item" }
                             require(seenSlots.add(slot)) { "重复的字母滑动槽位：$slot" }
+                        }
+                    }
+                    mergedSwipeLayoutId(key) != null -> {
+                        val seenSlots = HashSet<String>()
+                        for (item in items) {
+                            require('\t' in item) { "合并键滑动动作格式错误：$key" }
+                            val slot = item.substringBefore('\t')
+                            val action = item.substringAfter('\t', "")
+                            require(LetterSwipeBindings.isValidMergedSlot(slot, action)) { "不支持的合并键滑动动作：$item" }
+                            require(seenSlots.add(slot)) { "重复的合并键滑动槽位：$slot" }
                         }
                     }
                     key == LetterSwipeBindings.T9 -> {
@@ -366,7 +403,7 @@ internal object KeySettingsBackup {
             LetterSwipeBindings.load(context, false)
         }
         // 旧版本升上来、还没改过设置的：存盘里没有「角标输入方式」，先按现在键盘上用的换算存好，不然导出的文件里没有这一项。
-        if (!prefs.getBoolean(CornerModes.MIGRATED_KEY, false)) KeyboardInputPreferences.read(context).save(context)
+        if (!prefs.getBoolean(CornerModes.MIGRATED_KEY, false) || !prefs.contains(LayoutGestures.KEY)) KeyboardInputPreferences.read(context).save(context)
         val refs = layouts(context)
         val keys = prefs.all.keys.filter { inScope(it, refs) }.toSet()
         val settings = sanitizeOwnedSettingsForExport(BackupManager.keepKeys(BackupManager.prefsToJson(prefs), keys))

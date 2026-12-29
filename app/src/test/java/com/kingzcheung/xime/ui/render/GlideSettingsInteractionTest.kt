@@ -65,7 +65,7 @@ class GlideSettingsInteractionTest {
         setup()
         rule.setContent { MaterialTheme { androidx.compose.foundation.layout.Column(
             Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState())) { KeyGestureSettingsSections() } } }
-        for (title in listOf("中文 26 键", "14 键、17/18 键", "中文九键", "英文及其他语言")) rule.onNodeWithText(title).assertExists()
+        for (title in listOf("26 键", "合并键", "九键", "更多")) rule.onNodeWithText(title).assertExists()
         // 12-18：选中的键盘一项一个开关，滑行输入只出现一次。
         rule.onAllNodesWithText("滑行输入").assertCountEquals(1)
         capture("gesture-switches")

@@ -45,12 +45,25 @@ class PenStrokeRulesTest {
         assertFalse(palm.rejectsTouch(2_500))
     }
 
-    @Test fun penClaimThresholdCatchesShortFirstStrokesWithoutEatingTaps() {
-        // 5.5dp 接管阈值：短首笔（如 6dp 的点/撇）立即可起笔，微抖点按（2dp）仍算点键
-        assertTrue(PEN_CLAIM_DP in 4.5f..6.5f)
+    @Test fun penClaimThresholdStaysConservativeOnKeyboardWithoutEatingTaps() {
+        // 未打开手写面板时，键盘同时承载点按与笔写：门槛保守（24dp），点按微抖/轻滑（8~18dp）绝不误触发手写，
+        // 明确划笔（>= 24dp）才接管写字。
+        assertTrue(PEN_CLAIM_DP in 20f..30f)
         val density = 3f
         val claim = PenStrokeClaim(claimPx = PEN_CLAIM_DP * density, holdMs = 300, startX = 100f, startY = 100f, downTime = 0)
-        assertFalse(claim.move(104f, 103f, 20))
-        assertTrue(claim.move(118f, 102f, 45))
+        assertFalse(claim.move(145f, 106f, 25)) // 15dp 轻滑仍是点按键
+        assertTrue(claim.move(175f, 102f, 55))  // 25dp 明显笔画才接管手写
+    }
+
+    @Test fun penControlKeyBoundsDistinguishControlKeysAndExcludedToolbar() {
+        val bounds = PenControlKeyBounds()
+        bounds.update("delete", androidx.compose.ui.geometry.Rect(300f, 500f, 380f, 560f))
+        bounds.updateExcluded("toolbar", androidx.compose.ui.geometry.Rect(0f, 0f, 400f, 120f))
+        assertTrue(bounds.contains(androidx.compose.ui.geometry.Offset(340f, 530f)))
+        assertFalse(bounds.contains(androidx.compose.ui.geometry.Offset(100f, 530f)))
+        assertTrue(bounds.isExcluded(androidx.compose.ui.geometry.Offset(20f, 60f)))
+        assertFalse(bounds.isExcluded(androidx.compose.ui.geometry.Offset(20f, 200f)))
+        bounds.remove("delete")
+        assertFalse(bounds.contains(androidx.compose.ui.geometry.Offset(340f, 530f)))
     }
 }

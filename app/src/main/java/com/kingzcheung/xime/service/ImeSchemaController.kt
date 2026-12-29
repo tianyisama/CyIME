@@ -352,6 +352,20 @@ internal class ImeSchemaController(private val service: XimeInputMethodService) 
             "SelectAll ${info?.packageName} type=0x${Integer.toHexString(info?.inputType ?: 0)} " +
                 "options=0x${Integer.toHexString(info?.imeOptions ?: 0)} $message")
     })
+    private val editorCut = EditorCut(
+        writeClipboard = { text ->
+            runCatching {
+                val clipboard = service.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                clipboard.setPrimaryClip(android.content.ClipData.newPlainText(null, text))
+            }.onFailure { Log.w("ImeSchemaController", "Could not cut the selection", it) }.isSuccess
+        },
+        schedule = { delay, check -> service.mainHandler.postDelayed(check, delay) },
+        unschedule = { check -> service.mainHandler.removeCallbacks(check) },
+        log = { message ->
+            val info = service.currentInputEditorInfo
+            FileLogger.w(XimeInputMethodService.TAG, "Cut ${info?.packageName} type=0x${Integer.toHexString(info?.inputType ?: 0)} $message")
+        },
+    )
     private val editorPaste = EditorPaste(
         readClipboardText = { service.clipboardTextForPaste() },
         commit = { text -> service.commitPastedText(text); service.hideClipboardSuggestionsAfterPaste() },
@@ -640,20 +654,13 @@ internal class ImeSchemaController(private val service: XimeInputMethodService) 
         }.onFailure { Log.w("ImeSchemaController", "Could not copy the selection", it) }
     }
 
-    /**
-     * 编辑面板的「剪切」。先交给应用；应用不接剪切菜单时，键盘把选中的字写进系统剪贴板再删掉（和 [copySelection] 同一规则）。
-     */
+    /** 编辑面板的「剪切」：先交给应用，应用不接时发真的 Ctrl+X，还没剪掉才由键盘复制再删，见 [EditorCut]。 */
     private fun cutSelection(connection: InputConnection) {
-        if (!com.kingzcheung.xime.settings.IncognitoState.passwordField && connection.hasEmptySelection()) return
-        if (connection.performContextMenuAction(android.R.id.cut)) return
-        if (com.kingzcheung.xime.settings.IncognitoState.passwordField) return
-        val selected = connection.getSelectedText(InputConnection.GET_TEXT_WITH_STYLES)?.takeIf { it.isNotEmpty() } ?: return
-        val copied = runCatching {
-            val clipboard = service.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-            clipboard.setPrimaryClip(android.content.ClipData.newPlainText(null, selected))
-        }.onFailure { Log.w("ImeSchemaController", "Could not cut the selection", it) }.isSuccess
-        // 没写进剪贴板就不删，免得字丢了。
-        if (copied) connection.commitText("", 1)
+        val session = service.uiState.value.inputSessionId
+        editorCut.cut(connection, com.kingzcheung.xime.settings.IncognitoState.passwordField) {
+            service.currentInputConnection === connection && service.uiState.value.inputSessionId == session &&
+                !service.candidateState.value.isComposing
+        }
     }
 
     /** 粘贴：先交给应用，应用不接或没粘上时输入法读剪贴板上屏，见 [EditorPaste]。键盘自己的输入框照旧交给它自己。 */

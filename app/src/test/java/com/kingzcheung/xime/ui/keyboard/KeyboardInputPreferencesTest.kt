@@ -158,6 +158,27 @@ class KeyboardInputPreferencesTest {
         assertTrue(KeyboardInputPreferences.CORNER_HINT_OPACITY_KEY in KeyboardInputPreferences.watchedKeys)
     }
 
+    @Test fun `corner hint scale defaults to 100 percent, persists and is bounded`() {
+        assertEquals(1f, KeyboardInputPreferences().cornerHintScale, 0f)
+        assertEquals(1f, KeyboardInputPreferences.read(context).cornerHintScale, 0f)
+        KeyboardInputPreferences.read(context).withCornerHintScale(1.30f).save(context)
+        assertEquals(1.30f, KeyboardInputPreferences.read(context).cornerHintScale, 0.001f)
+        assertEquals(0.75f, normalizeCornerHintScale(0.1f), 0f)
+        assertEquals(1.5f, normalizeCornerHintScale(3f), 0f)
+        assertEquals(1f, normalizeCornerHintScale(Float.NaN), 0f)
+        assertTrue(KeyboardInputPreferences.CORNER_HINT_SCALE_KEY in KeyboardInputPreferences.watchedKeys)
+    }
+
+    @Test fun `space cursor overlay is on by default and persists when toggled`() {
+        assertTrue(KeyboardInputPreferences().spaceCursorOverlay)
+        assertTrue(KeyboardInputPreferences.read(context).spaceCursorOverlay)
+        KeyboardInputPreferences.read(context).withSpaceCursorOverlay(false).save(context)
+        assertEquals(false, KeyboardInputPreferences.read(context).spaceCursorOverlay)
+        KeyboardInputPreferences.read(context).withSpaceCursorOverlay(true).save(context)
+        assertTrue(KeyboardInputPreferences.read(context).spaceCursorOverlay)
+        assertTrue(KeyboardInputPreferences.SPACE_CURSOR_OVERLAY_KEY in KeyboardInputPreferences.watchedKeys)
+    }
+
     @Test fun `space layout name fades by default and can be turned back to always shown`() {
         // 他 12-13：群友嫌空格上「中文26键」多余，默认换布局时写一下再淡掉；关掉回到一直显示。
         assertTrue(KeyboardInputPreferences().spaceNameFade)
@@ -195,15 +216,16 @@ class KeyboardInputPreferencesTest {
         assertEquals(false, KeyboardInputPreferences.read(context).symbolNames)
     }
 
-    @Test fun `greek letter candidates are off by default and persist`() {
-        // 别人请求的功能默认关，不改原有习惯；在 语言与方案 › 中文输出 打开。
-        assertEquals(false, KeyboardInputPreferences().greekLetters)
-        assertEquals(false, KeyboardInputPreferences.read(context).greekLetters)
-        KeyboardInputPreferences.read(context).copy(greekLetters = true).save(context)
-        assertEquals(true, values[KeyboardInputPreferences.GREEK_LETTERS_KEY])
+    @Test fun `greek letter candidates are on by default and persist`() {
+        // 12-27 默认由关改开（换新键 greek_letter_candidates_v2，老用户 save() 顺手写下的旧关不再算数）。
+        assertEquals("greek_letter_candidates_v2", KeyboardInputPreferences.GREEK_LETTERS_KEY)
+        assertEquals(true, KeyboardInputPreferences().greekLetters)
         assertEquals(true, KeyboardInputPreferences.read(context).greekLetters)
         KeyboardInputPreferences.read(context).copy(greekLetters = false).save(context)
+        assertEquals(false, values[KeyboardInputPreferences.GREEK_LETTERS_KEY])
         assertEquals(false, KeyboardInputPreferences.read(context).greekLetters)
+        KeyboardInputPreferences.read(context).copy(greekLetters = true).save(context)
+        assertEquals(true, KeyboardInputPreferences.read(context).greekLetters)
     }
 
     @Test fun `chemical formula candidates are off by default and persist`() {

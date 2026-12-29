@@ -31,7 +31,7 @@ RIME_JSON = """{
   "conversion_chain": [ { "dict": { "type": "text", "file": "cyime_emoji_en.txt" } } ]
 }
 """
-LANGUAGES = ["en", "es", "de", "fr", "it", "ru", "vi", "ms", "ko"]
+LANGUAGES = ["en", "es", "de", "fr", "it", "pt", "ru", "vi", "ms", "ko"]
 FREQUENCY = ROOT / "app/data/emoji_frequency_unicode.tsv"
 COMMON_GROUP = 10
 ANNOTATION = re.compile(r'<annotation cp="([^"]+)"( type="tts")?(?: draft="[^"]*")?>([^<]*)</annotation>')

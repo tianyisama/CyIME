@@ -77,6 +77,8 @@ object ModelManager {
                 check(guard.install(generation, staging, ModelStorage.getModelDir(context, model.id)) {
                     if (usesRimeModelAssets(model))
                         CandidateModelAssets.installDownloaded(context, model, version, replaceUnknown)
+                    if (model.id == com.kingzcheung.xime.handwriting.CyInkZhRecognizer.MODEL_ID)
+                        com.kingzcheung.xime.handwriting.CyInkZhRecognizer.release()
                     MarketVersionStore.setModelVersion(context, model.id, version.version)
                 }) { "模型导入已取消：${model.id}" }
                 _downloadStates.update { it + (model.id to ModelDownloadState.Complete) }
@@ -209,7 +211,9 @@ object ModelManager {
         onProgress: (ModelDownloadState) -> Unit = {}, version: ModelVersion? = null,
         onlyIfDefaultPending: Boolean = false,
         /** 用户在模型页确认替换认不出版本的同名文件（[unknownRuntimeFiles]）；只有模型页传 true。 */
-        replaceUnknown: Boolean = false): kotlinx.coroutines.Deferred<Unit> {
+        replaceUnknown: Boolean = false,
+        /** 用户在模型页主动安装/切换：装好后立即按该版本更新自动更新锁定，页面离开也不会丢。 */
+        pinInstalledVersion: Boolean = false): kotlinx.coroutines.Deferred<Unit> {
         val app = context.applicationContext
         val key = "${model.id}:${(version ?: model.resolvedVersion())?.version.orEmpty()}" + if (replaceUnknown) ":replace" else ""
         return downloads.start(key) {
@@ -230,8 +234,8 @@ object ModelManager {
                 onProgress(state)
                 return@start
             }
-            if (!installFromPackage(app, model, onProgress, version, onlyIfDefaultPending, replaceUnknown))
-                performDownload(app, model, onProgress, version, onlyIfDefaultPending, replaceUnknown)
+            if (!installFromPackage(app, model, onProgress, version, onlyIfDefaultPending, replaceUnknown, pinInstalledVersion))
+                performDownload(app, model, onProgress, version, onlyIfDefaultPending, replaceUnknown, pinInstalledVersion)
         }
     }
 
@@ -240,8 +244,9 @@ object ModelManager {
      * 包里没有、或取回失败时返回 false，照常下载。
      */
     private suspend fun installFromPackage(context: Context, model: ModelInfo, onProgress: (ModelDownloadState) -> Unit,
-        version: ModelVersion?, onlyIfDefaultPending: Boolean, replaceUnknown: Boolean): Boolean {
-        val target = version ?: model.resolvedVersion() ?: return false
+        version: ModelVersion?, onlyIfDefaultPending: Boolean, replaceUnknown: Boolean,
+        pinInstalledVersion: Boolean): Boolean {
+        val target = version ?: BundledModelInstaller.packagedVersion(context, model) ?: return false
         val source = BundledModelInstaller.packagedSource(context, model, target, replaceUnknown) ?: return false
         if (onlyIfDefaultPending && !DefaultModelInstaller.isPendingDefault(context, model.id)) {
             onProgress(ModelDownloadState.Idle)
@@ -250,6 +255,7 @@ object ModelManager {
         return try {
             onProgress(ModelDownloadState.Downloading(0f, 0, -1))
             source()
+            if (pinInstalledVersion) ModelAutoUpdater.onUserInstalled(context, model, target)
             _downloadStates.update { it + (model.id to ModelDownloadState.Complete) }
             onProgress(ModelDownloadState.Complete)
             true
@@ -262,8 +268,9 @@ object ModelManager {
 
     suspend fun downloadModel(context: Context, model: ModelInfo,
         onProgress: (ModelDownloadState) -> Unit, version: ModelVersion? = null,
-        onlyIfDefaultPending: Boolean = false, replaceUnknown: Boolean = false) {
-        downloadModelInBackground(context, model, onProgress, version, onlyIfDefaultPending, replaceUnknown).await()
+        onlyIfDefaultPending: Boolean = false, replaceUnknown: Boolean = false,
+        pinInstalledVersion: Boolean = false) {
+        downloadModelInBackground(context, model, onProgress, version, onlyIfDefaultPending, replaceUnknown, pinInstalledVersion).await()
     }
 
     private suspend fun performDownload(
@@ -273,6 +280,7 @@ object ModelManager {
         version: ModelVersion?,
         onlyIfDefaultPending: Boolean,
         replaceUnknown: Boolean = false,
+        pinInstalledVersion: Boolean = false,
     ) {
         val guard = installGuards.getOrPut(model.id) { ModelInstallGuard() }
         val generation = guard.currentGeneration()
@@ -288,6 +296,7 @@ object ModelManager {
             if (guard.completionRevision != completionBeforeRequest && target != null &&
                 installed == target.version && hasDownloadedModelFiles(ModelStorage.getModelDir(context, model.id), target) &&
                 (!usesRimeModelAssets(model) || isModelDownloaded(context, model))) {
+                if (pinInstalledVersion) ModelAutoUpdater.onUserInstalled(context, model, target)
                 _downloadStates.update { it + (model.id to ModelDownloadState.Complete) }
                 onProgress(ModelDownloadState.Complete)
                 return@withLock
@@ -303,6 +312,7 @@ object ModelManager {
                         isStillRequested = { !onlyIfDefaultPending || DefaultModelInstaller.isPendingDefault(context, model.id) }) {
                         CandidateModelAssets.installDownloaded(context, model, target, replaceUnknown)
                         MarketVersionStore.setModelVersion(context, model.id, target.version)
+                        if (pinInstalledVersion) ModelAutoUpdater.onUserInstalled(context, model, target)
                     }
                     val state = if (applied) ModelDownloadState.Complete else ModelDownloadState.Idle
                     _downloadStates.update { it + (model.id to state) }
@@ -317,6 +327,9 @@ object ModelManager {
                         com.kingzcheung.xime.settings.JapanesePack.afterInstall(context, model.id)
                         // 轻量版下好汉字手写模型时，生僻字模板一起下。
                         com.kingzcheung.xime.handwriting.HandwritingRarePack.afterInstall(context, model)
+                        if (model.id == com.kingzcheung.xime.handwriting.CyInkZhRecognizer.MODEL_ID) {
+                            com.kingzcheung.xime.handwriting.CyInkZhRecognizer.release()
+                        }
                         notifyInstalledModelsChanged()
                     }
                     onProgress(state)
@@ -326,7 +339,10 @@ object ModelManager {
                         if (usesRimeModelAssets(model) && target != null) {
                             CandidateModelAssets.installDownloaded(context, model, target, replaceUnknown)
                         }
-                        if (target != null) MarketVersionStore.setModelVersion(context, model.id, target.version)
+                        if (target != null) {
+                            MarketVersionStore.setModelVersion(context, model.id, target.version)
+                            if (pinInstalledVersion) ModelAutoUpdater.onUserInstalled(context, model, target)
+                        }
                     }
                 })
             } catch (cancelled: CancellationException) {
@@ -383,6 +399,12 @@ object ModelManager {
             }
             if (success) {
                 if (model.category == ModelCategory.ASR) com.kingzcheung.xime.speech.OptimizedEncoder.forget(context, model.id)
+                if (model.id == BuiltinModelCatalog.HANDWRITING_RARE || model.id == "ochwpro") {
+                    com.kingzcheung.xime.handwriting.CyInkZhRecognizer.invalidateRareTemplates()
+                }
+                if (model.id == com.kingzcheung.xime.handwriting.CyInkZhRecognizer.MODEL_ID) {
+                    com.kingzcheung.xime.handwriting.CyInkZhRecognizer.release()
+                }
                 MarketVersionStore.removeModelVersion(context, model.id)
                 DefaultModelInstaller.markHandled(context, model.id)
                 notifyInstalledModelsChanged()

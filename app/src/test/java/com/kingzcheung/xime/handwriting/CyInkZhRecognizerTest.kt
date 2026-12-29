@@ -273,4 +273,135 @@ class CyInkZhRecognizerTest {
         assertEquals(-3.302759f, fused[2], 1e-3f)
         assertEquals(-1.19547f, fused[7358], 1e-3f)
     }
+
+    @Test fun mergeOovRareCandidatesRecallsOutOfVocabCharacterIntoUnifiedOutput() {
+        // Construct a 1-template HanziRareTemplates for 栞 matching class 10 (.6) + class 11 (.4)
+        val n = 2
+        val norm = kotlin.math.sqrt(0.6 + 0.4).toFloat()
+        val rec = ByteBuffer.allocate(2 + n * 3).order(ByteOrder.LITTLE_ENDIAN).apply {
+            putShort(0) // label index 0 = 栞
+            putShort(10); put(Math.round(kotlin.math.sqrt(0.6f) / norm * 255).toByte())
+            putShort(11); put(Math.round(kotlin.math.sqrt(0.4f) / norm * 255).toByte())
+        }.array()
+        val metaJson = org.json.JSONObject()
+            .put("model_sha256", "abc")
+            .put("n", n)
+            .put("count", 1)
+            .put("labels", "栞")
+            .toString()
+        val templates = HanziRareTemplates.decode(metaJson, rec, null)!!
+
+        val baseSingles = listOf(
+            HandwritingCandidate("架", 0.50f),
+            HandwritingCandidate("刊", 0.25f),
+            HandwritingCandidate("某", 0.12f),
+            HandwritingCandidate("朵", 0.08f),
+            HandwritingCandidate("荣", 0.05f),
+        )
+        val unifiedRanked = listOf(
+            HandwritingCandidate("架", 0.48f),
+            HandwritingCandidate("干本", 0.22f),
+            HandwritingCandidate("刊", 0.15f),
+            HandwritingCandidate("某", 0.09f),
+            HandwritingCandidate("朵", 0.06f),
+        )
+        val v13Raw = listOf(
+            HandwritingRawCandidate("架", 10, 0.58f),
+            HandwritingRawCandidate("刊", 11, 0.40f),
+        )
+        val merged = CyInkZhRecognizer.mergeOovRareCandidates(
+            ranked = unifiedRanked,
+            singleBase = baseSingles,
+            v13Raw = v13Raw,
+            rare = templates,
+            freq = mapOf("架" to 5000, "刊" to 4000, "某" to 3500, "栞" to 2),
+            topK = 6,
+        )
+        assertTrue("栞 must be recalled into CyInkZh candidates: $merged", merged.any { it.char == "栞" })
+        // Top-3 common/split candidates keep their places ahead of low-frequency OOV unless OOV dominates
+        assertEquals("架", merged[0].char)
+        assertTrue("栞 should sit right after top-3 anchor, got $merged", merged.indexOfFirst { it.char == "栞" } in 0..3)
+
+        // 当 1-vs-2 统一排序首选是多字词（如「你好」）时，单字生僻模板绝不允许顶掉多字首选
+        val twoCharWins = listOf(
+            HandwritingCandidate("你好", 0.72f),
+            HandwritingCandidate("架", 0.10f),
+            HandwritingCandidate("刊", 0.08f),
+        )
+        val weakSingles = listOf(
+            HandwritingCandidate("架", 0.14f),
+            HandwritingCandidate("刊", 0.12f),
+        )
+        val mergedWord = CyInkZhRecognizer.mergeOovRareCandidates(
+            ranked = twoCharWins,
+            singleBase = weakSingles,
+            v13Raw = v13Raw,
+            rare = templates,
+            freq = mapOf("架" to 5000, "刊" to 4000, "栞" to 2),
+            topK = 6,
+        )
+        assertEquals("单字生僻模板绝不能劫持胜出的两字词首选", "你好", mergedWord.first().char)
+    }
+
+    @Test fun multiCharViterbiAndLocalBoundaryHandleFiveCharLineWithoutBoundaryModel() {
+        val vocab = listOf("今", "天", "气", "真", "好", "杂")
+        val meta = CyInkZhRecognizer.parseMeta(
+            buildMetaBytes(
+                vocab = vocab,
+                priors = FloatArray(vocab.size),
+                ochCount = vocab.size,
+                word2Entries = listOf(
+                    Triple(0, 1, 240), // 今天
+                    Triple(1, 2, 220), // 天气
+                    Triple(3, 4, 230), // 真好
+                ),
+            ),
+        )!!
+        // 5 个横向并排汉字，每字 2 笔，共 10 笔
+        val strokes = mutableListOf<List<Pair<Float, Float>>>()
+        for (c in 0 until 5) {
+            val x0 = c * 110f
+            strokes += listOf(x0 to 10f, (x0 + 80f) to 10f)
+            strokes += listOf((x0 + 40f) to 0f, (x0 + 40f) to 95f)
+        }
+        val layout = CyInkZhRecognizer.computeStrokeLayout(strokes)
+        assertTrue("5 字并排宽高比应大于 4.0, got ${layout.aspect}", layout.aspect > 4f)
+        val (geoProbs, _) = CyInkZhRecognizer.estimateMultiGeoBoundaries(layout, emptySet())
+        // 验证局部窗口切分特征在 5 字长行中保持局部双字视野
+        val localB = CyInkZhRecognizer.extractLocalBoundaries(strokes, listOf(2, 4, 6, 8), layout)
+        assertEquals(4, localB.count)
+        assertEquals(4 * 2 * 32 * 32, localB.imgs.size)
+        assertEquals(4 * 22, localB.geos.size)
+        assertTrue("局部切分窗应保持正向水平间隙", localB.geos[12] > 0.05f)
+
+        val (cutsNodes, edges) = CyInkZhRecognizer.buildMultiCharLattice(
+            n = strokes.size,
+            layout = layout,
+            geoProbs = geoProbs,
+            effProbs = geoProbs,
+            isWideMulti = true,
+        )
+        val edgeLpMap = HashMap<Long, FloatArray>()
+        for ((a, b) in edges) {
+            val lp = FloatArray(vocab.size) { -6.0f }
+            if (b - a == 2 && a % 2 == 0) {
+                lp[a / 2] = -0.1f
+            } else {
+                lp[5] = -2.5f
+            }
+            edgeLpMap[(a.toLong() shl 20) or b.toLong()] = lp
+        }
+        val decoded = CyInkZhRecognizer.decodeMultiCharViterbi(
+            n = strokes.size,
+            layout = layout,
+            cutsNodes = cutsNodes,
+            edges = edges,
+            effProbs = geoProbs,
+            isWideMulti = true,
+            edgeLpMap = edgeLpMap,
+            meta = meta,
+        )
+        assertEquals(listOf("今", "天", "气", "真", "好"), decoded.map { vocab[it.classId] })
+        assertEquals(listOf(0, 2, 4, 6, 8), decoded.map { it.start })
+    }
 }

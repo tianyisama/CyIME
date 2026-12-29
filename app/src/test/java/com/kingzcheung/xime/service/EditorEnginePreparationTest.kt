@@ -42,7 +42,7 @@ class EditorEnginePreparationTest {
             release.complete(Unit)
             withTimeout(3000) { keys.joinAll() }
             assertEquals(listOf("switch", "clear", "options", "n", "i", "h", "a", "o"), events)
-            assertFalse(queue.hasPendingCommands)
+            awaitIdle(queue)
         } finally { queue.close() }
     }
 
@@ -118,4 +118,8 @@ class EditorEnginePreparationTest {
         assertTrue(pass > 0)
         assertTrue(pass < onKeyDown.indexOf("keyRouter.handleKeyPress(key, isShifted"))
     }
+
+    /** 计数在任务完成的回调里减：任务刚显示完成、回调还没跑完的那一瞬间仍算有任务，等它归零（CI 上碰到过一次）。 */
+    private suspend fun awaitIdle(queue: InputCommandQueue) =
+        withTimeout(3000) { while (queue.hasPendingCommands) delay(1) }
 }

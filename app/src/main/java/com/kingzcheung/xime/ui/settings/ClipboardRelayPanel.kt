@@ -16,6 +16,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.kingzcheung.xime.clipboard.sync.ClipboardRelayChannel
 import com.kingzcheung.xime.clipboard.sync.RelayFailure
+import com.kingzcheung.xime.clipboard.sync.RelayGroupExists
 import com.kingzcheung.xime.clipboard.sync.WindowsDevices
 import com.kingzcheung.xime.settings.SettingsPreferences
 import kotlinx.coroutines.launch
@@ -43,12 +44,28 @@ fun ClipboardRelayPanel(onOpenWebDav: () -> Unit = {}) {
     var saving by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var showCode by remember { mutableStateOf<String?>(null) }
+    var groupExists by remember { mutableStateOf(false) }
     LaunchedEffect(scanned) {
         scanned?.let { code = it; editing = true; error = null; ClipboardRelayChannel.scannedCode.value = null }
     }
     fun turnOnClipboardSync() {
         SettingsPreferences.setClipboardSyncPluginId(context, WindowsDevices.ID)
         SettingsPreferences.setClipboardSyncEnabled(context, true)
+    }
+    fun save(newGroup: Boolean) {
+        saving = true; error = null
+        scope.launch {
+            try {
+                ClipboardRelayChannel.configure(context, code, newGroup)
+                turnOnClipboardSync()
+                editing = false; code = ""
+            } catch (_: RelayGroupExists) { groupExists = true }
+            catch (e: IllegalArgumentException) { error = e.message }
+            catch (e: RelayFailure) { error = e.message }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (e: Exception) { error = "没有保存成功，请重试" }
+            finally { saving = false }
+        }
     }
     SettingsSection(title = "跨网络同步", content = {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -82,18 +99,9 @@ fun ClipboardRelayPanel(onOpenWebDav: () -> Unit = {}) {
                     supportingText = { Text("加入已有同步时，在另一台设备上点击「显示同步码」，然后扫码或粘贴同步码。留空则新建同步。") },
                     modifier = Modifier.fillMaxWidth().testTag("relay-code"))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Button(enabled = !saving, modifier = Modifier.weight(1f).testTag("relay-save"), onClick = {
-                        saving = true; error = null
-                        scope.launch {
-                            try {
-                                ClipboardRelayChannel.configure(context, code)
-                                turnOnClipboardSync()
-                                editing = false; code = ""
-                            } catch (e: IllegalArgumentException) { error = e.message }
-                            catch (e: RelayFailure) { error = e.message }
-                            finally { saving = false }
-                        }
-                    }) { Text(if (saving) "正在连接网盘…" else "保存并连接") }
+                    Button(enabled = !saving, modifier = Modifier.weight(1f).testTag("relay-save"), onClick = { save(newGroup = false) }) {
+                        Text(if (saving) "正在连接网盘…" else "保存并连接")
+                    }
                     TextButton(enabled = !saving, onClick = { editing = false; error = null; code = "" }) { Text("取消") }
                 }
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
@@ -109,6 +117,15 @@ fun ClipboardRelayPanel(onOpenWebDav: () -> Unit = {}) {
             }
         }
     })
+    if (groupExists) {
+        AlertDialog(onDismissRequest = { groupExists = false },
+            title = { Text("网盘里已有同步") },
+            text = { Text("网盘里已经有一组同步（电脑或别的手机建的，也可能是这台手机以前建的）。\n\n" +
+                "要和那台设备互通：点「取消」，在那台设备上点「显示同步码」，扫码或把同步码粘贴到这里再保存。\n" +
+                "确实要另起一组（和那些设备互不相通）：点「仍然新建」。") },
+            confirmButton = { TextButton(modifier = Modifier.testTag("relay-new-group"), onClick = { groupExists = false; save(newGroup = true) }) { Text("仍然新建") } },
+            dismissButton = { TextButton(onClick = { groupExists = false }) { Text("取消") } })
+    }
     showCode?.let { text ->
         val bitmap = remember(text) { qrBitmap(text) }
         AlertDialog(onDismissRequest = { showCode = null }, confirmButton = { TextButton(onClick = { showCode = null }) { Text("关闭") } },

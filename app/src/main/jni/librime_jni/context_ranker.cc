@@ -1,5 +1,6 @@
 #include "context_ranker.h"
 #include "candidate_pins.h"
+#include <exact_letter_mask.h>
 #include "pinyin_syllable_selection.h"
 #include "jni_text.h"
 #include <jni.h>
@@ -42,7 +43,7 @@ struct Pending {
   bool scored = false, handled = false;
 };
 std::mutex state_mutex;
-std::atomic<bool> enabled{false};
+std::atomic<bool> enabled{false}, smart_mode{false};
 uint64_t epoch = 1, next_id = 1;
 Pending pending;
 std::weak_ptr<Menu> manually_highlighted;
@@ -80,6 +81,8 @@ bool Scene(Context* ctx, const std::string& schema, std::string* identity, std::
   const auto left = ctx->get_property("cyime_left_context");
   if (left.empty() || left.front() != '\x1e' || ctx->get_option("ascii_mode") ||
       ctx->get_option("_cyime_incognito") || !ctx->get_property("cyime_aux").empty() ||
+      !ctx->get_property("cyime_aux_auto").empty() ||
+      !ctx->get_property(cyime::exact_letter::kProperty).empty() ||
       comp.empty() || !comp.back().menu || !comp.back().HasTag("abc") || comp.back().end != input.size() ||
       ctx->caret_pos() != input.size() || comp.back().status >= Segment::kSelected ||
       comp.back().selected_index != 0 || comp.back().HasTag("paging") || input.empty() || input.size() > 80 ||
@@ -106,6 +109,11 @@ CandidateList Head(const an<Menu>& menu, size_t count) {
 
 an<Phrase> ChinesePhrase(const an<Candidate>& candidate) {
   if (!candidate || candidate->text().empty()) return nullptr;
+  for (auto layer = candidate; layer;) {
+    if (layer->type() == "cyime_omission" || layer->type() == "cyime_spelling_edit") return nullptr;
+    const auto shadow = As<ShadowCandidate>(layer);
+    layer = shadow ? shadow->item() : nullptr;
+  }
   const auto& text = candidate->text();
   try {
     auto position = text.begin();
@@ -169,13 +177,40 @@ int ContextRankingState() {
 bool CaptureContextRanking(rime::Context* ctx, const std::string& schema) {
   if (!enabled.load(std::memory_order_relaxed)) return false;
   Request request;
-  if (!Scene(ctx, schema, &request.scene, &request.prefix)) return false;
+  if (!Scene(ctx, schema, &request.scene, &request.prefix)) {
+    std::lock_guard<std::mutex> lock(state_mutex);
+    pending = {};
+    return false;
+  }
   const auto shown = ctx->composition().back().menu;
   const auto source = NativeSource(shown);
   {
     std::lock_guard<std::mutex> lock(state_mutex);
     if (!enabled.load() || manually_highlighted.lock() == shown ||
         (pending.shown.lock() == shown && pending.request.scene == request.scene)) return false;
+  }
+  // Let the native sentence scorer own full words and corrections.
+  if (smart_mode.load()) {
+    const auto first = ChinesePhrase(source->GetCandidateAt(0));
+    const auto& segment = ctx->composition().back();
+    bool native = !first || request.prefix.empty() || first->start() != segment.start ||
+        first->end() != segment.end || first->fuzzy_spelling() ||
+        first->correction_marks().find('=') != std::string::npos ||
+        ctx->input().find_first_not_of("abcdefghijklmnopqrstuvwxyz' ") != std::string::npos;
+    if (!native && first->code().size() > 1) {
+      if (const auto sentence = As<Sentence>(first)) {
+        size_t complete = 0;
+        for (const auto& part : sentence->components()) complete += part.quality_len;
+        native = complete >= first->end() - first->start();
+      } else {
+        native = first->is_exact_match() && first->spelt_in_full();
+      }
+    }
+    if (native) {
+      std::lock_guard<std::mutex> lock(state_mutex);
+      pending = {};
+      return false;
+    }
   }
   auto head = Head(source, 24);
   an<Phrase> first;
@@ -367,7 +402,7 @@ Java_com_kingzcheung_xime_model_ContextPrediction_nativeInvalidate(JNIEnv*, jobj
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
-Java_com_kingzcheung_xime_model_ContextPrediction_nativeConfigure(JNIEnv* env, jobject, jstring light, jstring standard) {
+Java_com_kingzcheung_xime_model_ContextPrediction_nativeConfigure(JNIEnv* env, jobject, jstring light, jstring standard, jboolean smart) {
   enabled.store(false);
   Java_com_kingzcheung_xime_model_ContextPrediction_nativeInvalidate(env, nullptr);
   try {
@@ -379,6 +414,7 @@ Java_com_kingzcheung_xime_model_ContextPrediction_nativeConfigure(JNIEnv* env, j
     if (small.empty()) return JNI_TRUE;
     const auto full = standard ? CandidateUtf8(env, standard) : std::string();
     scorer = caret_model_create(small.c_str(), full.c_str());
+    smart_mode.store(smart == JNI_TRUE);
     enabled.store(scorer != nullptr);
     return scorer ? JNI_TRUE : JNI_FALSE;
   } catch (...) { return JNI_FALSE; }

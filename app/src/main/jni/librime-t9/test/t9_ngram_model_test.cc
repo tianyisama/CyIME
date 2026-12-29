@@ -198,4 +198,82 @@ TEST_F(NgramModelTest, HeaderCountsThatOverflowTheBoundsCheckAreRefused) {
   std::ofstream(bad2, std::ios::binary).write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
   EXPECT_FALSE(T9NgramModel::Open(bad2));
 }
+
+// A learned word that is no model word holds its place against the sentence model as a name does (T9KeepsLearnedNames).
+// A word the dictionary has, which the model reads from its parts as likelier than a word it never saw, is no name:
+// 2026-12-23, on nine keys two of 650 chat sentences that a fresh install had right stayed wrong with a learned
+// dictionary word in the first sentence, though the sentence model preferred the right one by four times the margin.
+TEST_F(NgramModelTest, ADictionaryWordTheModelCanReadIsNoName) {
+  const std::string path = (directory / "names.lm").string();
+  cyime_t9_ngram::WriteStats stats;
+  ASSERT_TRUE(cyime_t9_ngram::WriteV3(path, TinyModel(), &stats));
+  auto model = T9NgramModel::Open(path);
+  ASSERT_TRUE(model);
+  // 我们: not a model word, its parts 我 and 们 are; read as a chain it is far above an unseen word (-3.0 against -12).
+  EXPECT_TRUE(model->LearnedName("我们", 1, false)) << "a word the dictionary lacks stays a name";
+  EXPECT_FALSE(model->LearnedName("我们", 1, true)) << "a dictionary word the model can read is weighed like the others";
+  EXPECT_FALSE(model->LearnedName("我们", 30, true)) << "however often it was picked";
+  // 你他: both characters outside the model, so the model has nothing to say about it wherever it stands.
+  EXPECT_TRUE(model->LearnedName("你他", 1, true));
+  EXPECT_TRUE(model->LearnedName("你他", 1, false));
+  // Unchanged: never picked, a model word, a single character.
+  EXPECT_FALSE(model->LearnedName("我们", 0, false));
+  EXPECT_FALSE(model->LearnedName("的", 5, false));
+  EXPECT_FALSE(model->LearnedName("你", 5, false));
+}
+
+// person_names.h: 我 stands as a surname here, 心怡 and 昊天 are given names the model has never seen.
+TEST_F(NgramModelTest, AGivenNameAfterASurnameIsReadAsAName) {
+  const std::string path = (directory / "person.lm").string(), table = (directory / "names.txt").string();
+  cyime_t9_ngram::WriteStats stats;
+  ASSERT_TRUE(cyime_t9_ngram::WriteV3(path, TinyModel(), &stats));
+  auto model = T9NgramModel::Open(path);
+  ASSERT_TRUE(model);
+  EXPECT_EQ(nullptr, model->Names()) << "none before the schema names a table";
+  std::ofstream(table, std::ios::binary) << "# 说明\nS\t我\t400\r\nS\t你\t5\nS\t的\t0.1\nS\t们\t0\nT\t老师\t0.000001\nG\t心怡\t3\nG\t昊天\t1\nG\t心怡\t9\n"
+                                         << "G\t坏行\nX\t别的\t1\n\n";
+  model->UseNames(table);
+  const auto* names = model->Names();
+  ASSERT_NE(nullptr, names);
+  // ln P(我 anywhere) = -2.5: a surname with a given name behind it is kRate x 400% of all words (a made-up share, to.
+  // pass kSurnameAtLeast).
+  const double tol = 1.5 / cyime_t9_ngram::kLogScale;
+  EXPECT_NEAR(std::log(cyime::PersonNames::kRate * 4) + 2.5, names->After(model->Id("我")), tol);
+  EXPECT_FALSE(std::isfinite(names->After(model->Id("们")))) << "no share, no surname";
+  EXPECT_FALSE(std::isfinite(names->After(T9NgramModel::kUnseen))) << "你 is no model word: nothing is known of it";
+  EXPECT_NEAR(std::log(0.75), names->Given("心怡"), 1e-6) << "the first row of a name counts";
+  EXPECT_NEAR(std::log(0.25), names->Given("昊天"), 1e-6);
+  EXPECT_FALSE(std::isfinite(names->Given("坏行")));
+  EXPECT_NEAR(std::log(0.5), cyime::PersonNames::Either(std::log(0.25), std::log(0.25)), 1e-9);
+  EXPECT_EQ(-3.0, cyime::PersonNames::Either(-3.0, cyime::PersonNames::Never()));
+  EXPECT_EQ(-3.0, cyime::PersonNames::Either(cyime::PersonNames::Never(), -3.0));
+  EXPECT_EQ(model->Id("我"), names->SurnameOf("我心怡"));
+  EXPECT_NEAR(std::log(0.75), names->GivenAfterSurname("我心怡"), 1e-6);
+  for (const char* text : {"我", "心怡", "我们", "们心怡", "我心怡我", "你心怡", ""}) {
+    EXPECT_EQ(-1, names->SurnameOf(text)) << text;
+    EXPECT_FALSE(std::isfinite(names->GivenAfterSurname(text))) << text;
+  }
+  // Picked once, a name holds its place as one from then on, though the dictionary has it or the model reads its parts.
+  EXPECT_EQ(model->Id("我"), names->PersonsSurname("我心怡"));
+  EXPECT_TRUE(model->LearnedName("我心怡", 1, true));
+  EXPECT_FALSE(model->LearnedName("我心怡", 0, true));
+  // 和老师, 向老师 picked once are phrases that may be a mistake, not somebody known: neither a form of address nor a
+  // given name after a character that is hardly ever a surname.
+  EXPECT_EQ(model->Id("我"), names->SurnameOf("我老师"));
+  EXPECT_EQ(-1, names->PersonsSurname("我老师"));
+  EXPECT_EQ(model->Id("的"), names->SurnameOf("的心怡"));
+  EXPECT_EQ(-1, names->PersonsSurname("的心怡"));
+  model->UseNames((directory / "missing.txt").string());
+  EXPECT_EQ(names, model->Names()) << "read once";
+}
+
+TEST_F(NgramModelTest, WithoutATableThereAreNoNames) {
+  const std::string path = (directory / "nameless.lm").string();
+  cyime_t9_ngram::WriteStats stats;
+  ASSERT_TRUE(cyime_t9_ngram::WriteV3(path, TinyModel(), &stats));
+  auto model = T9NgramModel::Open(path);
+  ASSERT_TRUE(model);
+  model->UseNames((directory / "missing.txt").string());
+  EXPECT_EQ(nullptr, model->Names());
+}
 }  // namespace

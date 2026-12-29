@@ -210,7 +210,7 @@ object DoublePinyinSchemes {
             val id = DoublePinyinScheme.layoutVariantId(scheme.id, layout.id)
             val file = File(rimeDir, "$id.schema.yaml")
             if (!file.exists() || ownsLayoutFile(file, id))
-                writeIfChanged(file, scheme.layoutSchema(base26, id, layout.name, layout.mergedGroups))
+                writeIfChanged(file, scheme.layoutSchema(base26, id, layout.name, layout.mergedGroups, layout.englishSchemaId))
         }
         val keep = wanted.map { it.id }.toSet()
         layoutVariantFiles(rimeDir, scheme.id).filter { (_, layoutId) -> layoutId !in keep }.forEach { (file, _) -> file.delete() }

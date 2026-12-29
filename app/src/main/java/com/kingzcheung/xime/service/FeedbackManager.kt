@@ -87,13 +87,46 @@ class FeedbackManager(private val context: Context) {
     companion object {
         /** 设置页「按键音色」写入的偏好键。 */
         const val KEY_SOUND_STYLE = "key_sound_style"
+        /** 自定义音效文件更新序号，变更后通知运行中的输入法在声音线程热重载 SoundPool。 */
+        const val KEY_CUSTOM_SOUND_REVISION = "custom_key_sound_rev"
+
+        const val STYLE_DEFAULT = "default"
+        const val STYLE_MAHJONG = "mahjong"
+        const val STYLE_ARCTIC_FOX = "arctic_fox"
+        const val STYLE_CUSTOM = "custom"
+
+        private val KEY_SOUND_TYPES = setOf("standard", "space", "enter", "delete")
 
         /**
-         * 按键音色：default（原有）或 mahjong（显示名「Rain75 紫薇轴」，用户实录）；只影响普通键、空格、回车、删除。
-         * 未选音色时软键盘和实体键盘都用 Rain75；显式选用原音或旧值的软键盘保持原音。
+         * 按键音色：
+         * - mahjong（显示名「Rain75 紫薇轴」，默认）
+         * - arctic_fox（显示名「极地狐轴」，有声段落轴实录）
+         * - default（显示名「经典音色」，屏幕键盘原音；实体键盘回退 Rain75）
+         * - custom（显示名「自定义音效」，用户导入音频并自动做响度校准）
+         * 只影响普通键、空格、回车、删除；语音起止与手写橡皮提示音保持原样。
          */
-        fun resolveKeySoundStyle(stored: String?, hardware: Boolean): String =
-            if (hardware || stored == null || stored == "mahjong") "mahjong" else "default"
+        fun resolveKeySoundStyle(stored: String?, hardware: Boolean): String = when (stored) {
+            null, STYLE_MAHJONG -> STYLE_MAHJONG
+            STYLE_ARCTIC_FOX -> STYLE_ARCTIC_FOX
+            STYLE_CUSTOM -> STYLE_CUSTOM
+            else -> if (hardware) STYLE_MAHJONG else STYLE_DEFAULT
+        }
+
+        /**
+         * 解析实际播放的 SoundPool 音频 ID：
+         * - 自定义音色下，未单独设置的空格/回车/删除优先跟随自定义「普通键」，尚未导入任何文件时回退 Rain75；
+         * - 语音起止、手写橡皮等非按键提示音不套用自定义普通键，仍播放各自的提示音。
+         */
+        internal fun resolveSoundId(soundIds: Map<String, Int>, style: String, keyType: String): Int? {
+            if (style == STYLE_CUSTOM) {
+                soundIds["$STYLE_CUSTOM:$keyType"]?.let { return it }
+                if (keyType in KEY_SOUND_TYPES) {
+                    soundIds["$STYLE_CUSTOM:standard"]?.let { return it }
+                    soundIds["$STYLE_MAHJONG:$keyType"]?.let { return it }
+                }
+            }
+            return soundIds["$style:$keyType"] ?: soundIds[keyType] ?: soundIds["standard"]
+        }
 
         /** 不支持点击触感的普通马达上，按键震动时长：短于约 30 ms 时转子马达基本震不起来。 */
         fun plainMotorDurationMs(longPress: Boolean, light: Boolean): Long = when {
@@ -296,14 +329,41 @@ class FeedbackManager(private val context: Context) {
             soundIds["delete"] = pool.load(context, R.raw.kb_key_delete, 1)
             soundIds["space"] = pool.load(context, R.raw.kb_key_space, 1)
             soundIds["enter"] = pool.load(context, R.raw.kb_key_enter, 1)
-            // Rain75 音色预加载（每个仅十几 KB），切换和实体键盘首键都不用等解码。
+            // Rain75 紫薇轴与极地狐轴预加载（每个仅十几 KB），切换和实体键盘首键都不用等解码。
             soundIds["mahjong:standard"] = pool.load(context, R.raw.kb_rec_normal, 1)
             soundIds["mahjong:delete"] = pool.load(context, R.raw.kb_rec_backspace, 1)
             soundIds["mahjong:space"] = pool.load(context, R.raw.kb_rec_space, 1)
             soundIds["mahjong:enter"] = pool.load(context, R.raw.kb_rec_enter, 1)
+            soundIds["arctic_fox:standard"] = pool.load(context, R.raw.kb_fox_normal, 1)
+            soundIds["arctic_fox:delete"] = pool.load(context, R.raw.kb_fox_backspace, 1)
+            soundIds["arctic_fox:space"] = pool.load(context, R.raw.kb_fox_space, 1)
+            soundIds["arctic_fox:enter"] = pool.load(context, R.raw.kb_fox_enter, 1)
             soundIds["voice_start"] = pool.load(context, R.raw.kb_voice_start, 1)
             soundIds["voice_end"] = pool.load(context, R.raw.kb_voice_end, 1)
             soundIds["handwriting_erase"] = pool.load(context, R.raw.kb_handwriting_erase, 1)
+            // 旧的自定义音效要先重调响度，不能占着主线程；没导入过就不必为它开声音线程。
+            if (hasCustomSounds()) soundHandler().post { if (soundPool === pool) reloadCustomSounds(pool) }
+        }
+    }
+
+    private fun hasCustomSounds(): Boolean = com.kingzcheung.xime.platform.DirectBoot.isUserUnlocked(context) &&
+        runCatching { CustomKeySounds.dir(context.filesDir).isDirectory }.getOrDefault(false)
+
+    private fun reloadCustomSounds(pool: SoundPool) {
+        for (slot in KeySoundSlot.entries) {
+            soundIds.remove("$STYLE_CUSTOM:${slot.id}")?.let { oldId ->
+                runCatching { pool.unload(oldId) }
+            }
+        }
+        if (!com.kingzcheung.xime.platform.DirectBoot.isUserUnlocked(context)) return
+        val filesDir = runCatching { context.filesDir }.getOrNull() ?: return
+        CustomKeySounds.relevelStored(filesDir)
+        for (slot in KeySoundSlot.entries) {
+            val file = CustomKeySounds.slotFile(filesDir, slot)
+            if (file.isFile && file.length() > 44L) {
+                val id = runCatching { pool.load(file.absolutePath, 1) }.getOrDefault(0)
+                if (id != 0) soundIds["$STYLE_CUSTOM:${slot.id}"] = id
+            }
         }
     }
 
@@ -340,6 +400,9 @@ class FeedbackManager(private val context: Context) {
                 "sound_enabled" -> soundEnabled = SettingsPreferences.isSoundEnabled(context)
                 "sound_volume" -> soundVolume = SettingsPreferences.getSoundVolume(context)
                 KEY_SOUND_STYLE -> keySoundStyle = readKeySoundStyle()
+                KEY_CUSTOM_SOUND_REVISION -> soundHandler().post {
+                    soundPool?.let(::reloadCustomSounds)
+                }
                 KEY_SOUND_CAPTURABLE -> {
                     val capturable = SettingsPreferences.getPrefsPublic(context).getBoolean(KEY_SOUND_CAPTURABLE, false)
                     if (capturable != soundCapturable) {
@@ -378,7 +441,7 @@ class FeedbackManager(private val context: Context) {
             if (soundIsStale(postedAt, android.os.SystemClock.uptimeMillis())) return@post
             if (capturable && runCatching { mutedForCapture(context, true) }.getOrDefault(false)) return@post
             val pool = soundPool ?: return@post
-            val soundId = soundIds["$style:$keyType"] ?: soundIds[keyType] ?: soundIds["standard"] ?: return@post
+            val soundId = resolveSoundId(soundIds, style, keyType) ?: return@post
             // 长按删除每 30 ms 连发一次：新的一下切断上一下删除音，避免多层叠成刺耳的嗡声。
             if (chokesPrevious(keyType)) lastDeleteStream.takeIf { it != 0 }?.let { pool.stop(it) }
             val stream = pool.play(soundId, volume, volume, 1, 0, 1.0f)

@@ -68,6 +68,40 @@ class HandwritingCandidateQueueTest {
         assertEquals(20, queue.candidates.size)
         assertEquals("炤", queue.select(queue.candidates.indexOf("炤")))
     }
+    /** #1295：开着「繁體輸出」时候选显示、点选、空格上屏的都是正体；排序照旧按简体，转完重了的合成一条。 */
+    @Test fun traditionalOutputShowsAndCommitsConvertedTextKeepingTheSimplifiedRanking() {
+        val table = mapOf('们' to '們', '发' to '發', '这' to '這', '个' to '個', '后' to '後')
+        var converting = true
+        var calls = 0
+        val queue = HandwritingCandidateQueue(output = {
+            if (!converting) null else { text: String -> calls++; text.map { table[it] ?: it }.joinToString("") }
+        })
+        queue.append(listOf(segment("你", "他")))
+        queue.append(listOf(segment("们", "好")))
+        assertEquals("你們", queue.candidates.first())
+        assertTrue(queue.candidates.containsAll(listOf("他們", "你好")))
+        assertFalse(queue.candidates.any { '们' in it })
+        // 同一份候选反复读不重转（候选栏每次重组都读）
+        val before = calls
+        repeat(3) { queue.candidates }
+        assertEquals(before, calls)
+        assertEquals("他們", queue.select(queue.candidates.indexOf("他們")))
+        // 简体里不同、转完相同的（发 / 發）只留一条，下标和显示的一致
+        queue.append(listOf(segment("发", "發", "友")))
+        assertEquals(listOf("發", "友"), queue.candidates)
+        assertEquals("友", queue.select(1))
+        // 关掉繁体输出：原样
+        converting = false
+        queue.append(listOf(segment("这", "个")))
+        assertEquals("这", queue.confirmAll())
+        // 预览（边写边识别）也转
+        converting = true
+        queue.newInk()
+        queue.preview(listOf(segment("后", "候")))
+        assertEquals("後", queue.candidates.first())
+        assertEquals("後", queue.confirmAll())
+    }
+
     @Test fun sequentialWritingOffersWholePhraseAndCommitsOnce() {
         val queue = HandwritingCandidateQueue()
         queue.append(listOf(segment("你", "他")))

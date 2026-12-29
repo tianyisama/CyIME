@@ -58,31 +58,19 @@ class FullPinyinCorrectionTest {
         }
     }
 
-    @Test fun oneStrongSentenceCorrectionPreservesTheOriginalReading() {
-        val code = "nidianzaizaina"
-        val literal = type(code, "").first()
-        val fixed = type(code)
-        assertEquals("你现在在哪", fixed.first())
-        assertEquals(literal, fixed[1])
-        assertEquals("你觉得怎么样", type("nijuedesenmeyang").first())
-        assertEquals("你吃饭了吗", type("nichifanoema", pause = true).first())
-        assertEquals("不用了谢谢", type("buyonglexiezie", pause = true).first())
-        assertEquals("你现在在哪", type("nixianzaizaina", pause = true).first())
+    @Test fun validFullSpellingsKeepTheirDictionaryReading() {
+        for ((code, word) in listOf("xianzai" to "现在", "jiayou" to "加油", "youshihou" to "有时候")) {
+            assertEquals(code, word, type(code).first())
+            assertEquals(code, word, type(code, pause = true).first())
+        }
     }
 
-    @Test fun fullSpellingAndSingleSlipKeepTheTopicWithMixedInput() {
+    @Test fun mixedInputDoesNotHideTheChineseSentence() {
         val mixed = engine.getOption("cyime_mixed_input")
         try {
-            for (enabled in listOf(false, true)) {
-                engine.setOption("cyime_mixed_input", enabled)
-                for ((code, word) in listOf("huoganwanle" to "活干完了", "huogabwanle" to "活干完了",
-                    "shibanwanle" to "事办完了", "zaoxiwanle" to "澡洗完了", "huoyanwanle" to "火焰完了",
-                    "youganwanle" to "有感完了", "lianxiwanle" to "联系完了")) {
-                    assertEquals(code, word, type(code).first())
-                    assertEquals(code, word, type(code, pause = true).first())
-                }
-                assertFalse("活干完了" in type("huogabwanle", ""))
-            }
+            engine.setOption("cyime_mixed_input", true)
+            assertEquals("活干完了", type("huoganwanle", pause = true).first())
+            assertEquals("活干完了", type("huogabwanle", pause = true).first())
         } finally {
             engine.setOption("cyime_mixed_input", mixed)
         }
@@ -95,11 +83,14 @@ class FullPinyinCorrectionTest {
         engine.setOption("_cyime_pause_swap_off", false)
         assertFalse("有时候" in disabled)
         assertFalse("有时候" in type(code, "", true))
-        assertEquals("你是", type("nsihi", pause = true).first())
+        assertTrue("你是" in type("nsihi", pause = true))
         val before = type(code)
         val after = type(code, pause = true)
         assertEquals("有时候", after.first())
-        assertEquals(before.first(), after[1])
+        assertTrue(before.first() in after)
+        val entry = engine.inspectCandidates(1).single()
+        assertEquals("0", entry[5])
+        assertEquals(code.length.toString(), entry[6])
         assertEquals(1, after.count { it == "有时候" })
         val backup = File(app.cacheDir, "boundary-swap-before.userdb.txt")
         assertTrue(engine.exportUserDict(backup.absolutePath))

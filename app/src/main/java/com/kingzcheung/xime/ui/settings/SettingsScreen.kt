@@ -137,6 +137,7 @@ fun SettingsScreen(
                 onImportSchema = { navController.navigate(SettingsRoutes.SchemaImport) },
                 onOpenDoublePinyin = { navController.navigate(SettingsRoutes.DoublePinyin) },
                 onOpenAuxCode = { navController.navigate(SettingsRoutes.AuxCode) },
+                onOpenRimeFiles = { navController.navigate(SettingsRoutes.RimeFileBrowser) },
                 onOpenChineseInput = { navController.navigate(SettingsRoutes.ChineseInput) },
                 onOpenEnglishInput = { navController.navigate(SettingsRoutes.EnglishInput) },
                 onOpenJapaneseInput = { navController.navigate(SettingsRoutes.JapaneseInput) })
@@ -166,12 +167,20 @@ fun SettingsScreen(
             SchemaSettingsContent(
                 onBack = leaveSchema,
                 onNavigateToRimeFileBrowser = { navController.navigate(SettingsRoutes.RimeFileBrowser) },
+                onOpenSchemaFiles = { schemaId, schemaName ->
+                    val encoded = android.net.Uri.encode(schemaName)
+                    navController.navigate("${SettingsRoutes.RimeFileBrowser}?schemaId=$schemaId&schemaName=$encoded")
+                },
             )
         }
         composable(SettingsRoutes.SchemaImport) {
             SchemaSettingsContent(
                 onBack = { navController.popBackStack() },
                 onNavigateToRimeFileBrowser = { navController.navigate(SettingsRoutes.RimeFileBrowser) },
+                onOpenSchemaFiles = { schemaId, schemaName ->
+                    val encoded = android.net.Uri.encode(schemaName)
+                    navController.navigate("${SettingsRoutes.RimeFileBrowser}?schemaId=$schemaId&schemaName=$encoded")
+                },
                 startImport = true,
             )
         }
@@ -322,9 +331,17 @@ fun SettingsScreen(
         composable(SettingsRoutes.CellDictionaries) {
             CellDictionarySettingsContent(onBack = { navController.popBackStack() })
         }
-        composable(SettingsRoutes.RimeFileBrowser) {
+        composable(
+            route = "${SettingsRoutes.RimeFileBrowser}?schemaId={schemaId}&schemaName={schemaName}",
+            arguments = listOf(
+                navArgument("schemaId") { type = NavType.StringType; nullable = true; defaultValue = null },
+                navArgument("schemaName") { type = NavType.StringType; nullable = true; defaultValue = null },
+            ),
+        ) { entry ->
             RimeFileBrowserContent(
-                onBack = { navController.popBackStack() }
+                onBack = { navController.popBackStack() },
+                initialSchemaId = entry.arguments?.getString("schemaId"),
+                initialSchemaName = entry.arguments?.getString("schemaName"),
             )
         }
         composable(SettingsRoutes.ClipboardSync) {

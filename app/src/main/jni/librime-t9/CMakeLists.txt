@@ -84,7 +84,8 @@ if(T9_BUILD_TESTS)
     file(GLOB T9_TEST_SOURCES test/*_test.cc)
     add_executable(t9_test ${T9_TEST_SOURCES} test/t9_test_main.cc)
     target_link_libraries(t9_test PRIVATE gtest t9-algo-objs)
-    target_include_directories(t9_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+    # ../librime/include: utf8.h for utf8_safe_test.
+    target_include_directories(t9_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/../librime/include)
     # 测试只测试纯算法层，与 t9-algo-objs 一致使用 T9_ALGO_ONLY_BUILD
     target_compile_definitions(t9_test PRIVATE T9_ALGO_ONLY_BUILD)
     # learned_spelling_test checks that both copies of the Rime patch apply the rule (run from jni/librime-t9).

@@ -73,8 +73,8 @@ internal val tierNames = mapOf(PerformanceTier.HIGH to "高配", PerformanceTier
  */
 private fun tierHint(tier: PerformanceTier, speech: Boolean, hasSecondPass: Boolean): String = when (tier) {
     PerformanceTier.HIGH -> "按下亮起，开启回弹和炫光"
-    PerformanceTier.MEDIUM -> "按键只亮灭，关闭液态玻璃"
-    PerformanceTier.LOW -> "关闭按键亮灭、动效、气泡、玻璃和动态背景"
+    PerformanceTier.MEDIUM -> "按键只亮灭，关闭液态玻璃和键缝动效"
+    PerformanceTier.LOW -> "关闭按键亮灭、动效、气泡、玻璃、动态背景、滑行实时显示和手写边写边识别"
 } + if (!speech) "" else when (tier) {
     PerformanceTier.LOW -> "\n语音空闲 1 分钟后全部释放"
     PerformanceTier.MEDIUM -> if (hasSecondPass) "\n语音空闲 5 分钟释放校正模型，10 分钟全部释放" else "\n语音空闲 10 分钟后全部释放"
@@ -181,7 +181,7 @@ fun PerformanceSettingsContent(onBack: () -> Unit, onOpenSetupGuide: (() -> Unit
             val models = com.kingzcheung.xime.speech.AsrModelManager(context)
             com.kingzcheung.xime.settings.InputLanguage.speech.any { language ->
                 models.getSelectedModelId(language) in setOf(com.kingzcheung.xime.speech.SpeechModelCatalog.TWO_PASS,
-                    com.kingzcheung.xime.speech.SpeechModelCatalog.ZIPFORMER_TWO_PASS)
+                    com.kingzcheung.xime.speech.SpeechModelCatalog.ZIPFORMER_TWO_PASS, com.kingzcheung.xime.speech.SpeechModelCatalog.XSTREAM_TWO_PASS)
             }
         }.getOrDefault(true)
     }
@@ -261,7 +261,7 @@ fun PerformanceSettingsContent(onBack: () -> Unit, onOpenSetupGuide: (() -> Unit
     // 开销列表里的开关：和各自设置页写同一个值。
     fun toggle(item: PerformanceCosts.Item, on: Boolean) {
         scope.launch {
-            withContext(Dispatchers.IO) {
+            val saved = withContext(Dispatchers.IO) { runCatching {
                 when {
                     // 九键那一行管的是「九键按数字也模糊」，不动各组本身（各组在模糊音页改）。
                     item.nineKey && item.id.startsWith(PerformanceCosts.T9_PREFIX + "fuzzy_") -> {
@@ -274,8 +274,13 @@ fun PerformanceSettingsContent(onBack: () -> Unit, onOpenSetupGuide: (() -> Unit
                     }
                     else -> PerformanceCosts.set(context, item, on)
                 }
+            } }
+            // 存储写满时写不下：说一声，开关退回真实的状态。
+            saved.onFailure {
+                com.kingzcheung.xime.util.FileLogger.e("Performance", "Could not switch ${item.id}", it)
+                com.kingzcheung.xime.ui.i18n.UiToast.makeText(context, "没有保存成功，请检查存储空间", android.widget.Toast.LENGTH_LONG).show()
             }
-            if (!on) shownOff = shownOff + item.id
+            if (!on && saved.isSuccess) shownOff = shownOff + item.id
             refresh()
         }
     }

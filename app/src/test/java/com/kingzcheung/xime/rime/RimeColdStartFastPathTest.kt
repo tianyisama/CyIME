@@ -1,5 +1,6 @@
 package com.kingzcheung.xime.rime
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -67,5 +68,28 @@ class RimeColdStartFastPathTest {
         assertFalse(healthy(cellDictPending = true))
         assertFalse(healthy(candidateModelPending = true))
         assertFalse(healthy(japaneseDictPending = true))
+    }
+
+    /** 引擎每次选方案都重写 user.yaml；只有它变了时照样走快路，别的 yaml 变了照旧要重新检查。 */
+    @Test
+    fun engineStateFileIsNotADeploymentInput() {
+        val rime = java.nio.file.Files.createTempDirectory("rime").toFile()
+        try {
+            val since = 1_700_000_000_000L
+            fun write(name: String, at: Long) = java.io.File(rime, name).apply { parentFile!!.mkdirs(); writeText("a: 1"); setLastModified(at) }
+            write("default.custom.yaml", since - 60_000)
+            write("user.yaml", since + 60_000)
+            write("build/default.yaml", since + 60_000)
+            assertEquals("none", RimeConfigHelper.changedSince(rime, since))
+            write("cn_dicts/user.yaml", since + 60_000)
+            assertEquals("cn_dicts/user.yaml", RimeConfigHelper.changedSince(rime, since))
+            write("default.custom.yaml", since + 60_000)
+            assertEquals("cn_dicts/user.yaml,default.custom.yaml", RimeConfigHelper.changedSince(rime, since))
+            assertEquals("unknown", RimeConfigHelper.changedSince(rime, 0L))
+            assertEquals("手机日期往回调过", "unknown", RimeConfigHelper.changedSince(rime, System.currentTimeMillis() + 86_400_000L))
+            write("custom_phrase.txt", since + 200_000)
+            write("custom_phrase_t9.txt", since + 200_000)
+            assertEquals("换算出来的那几份不算，原稿算", "custom_phrase.txt", RimeConfigHelper.changedSince(rime, since + 100_000))
+        } finally { rime.deleteRecursively() }
     }
 }

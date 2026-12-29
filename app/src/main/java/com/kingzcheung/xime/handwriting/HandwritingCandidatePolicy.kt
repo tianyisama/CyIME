@@ -44,32 +44,62 @@ internal object HandwritingCandidatePolicy {
     /** 没把握的生僻字排在模型前几个候选之后。 */
     const val RARE_AFTER = 3
 
+    /** 极端高相似度阈值：模型无明确首选时（真写字表外生僻字如「犇」），模板相似度达此值才允许顶上第 1 位。 */
+    const val RARE_STRONG_PROMOTE_SIM = 0.82f
+    /** 低置信保护：模型首选概率低于此值时多为错切/多字糊片，禁止中低相似度生僻字模板抢占第 1 位。 */
+    const val RARE_GUARD_MIN_MODEL_TOP = 0.12f
+    const val RARE_GUARD_COMPETE_SIM = 0.72f
+
     /**
      * 把字表外生僻字（[HanziRareTemplates]）并进候选，常用字的首选和前 [RARE_AFTER] 个不让位：
-     * - 生僻字的模板分（[RARE_WEIGHT] × 相似度² × [mass]）和模型候选一起按常用度重排后仍排第一的，放最前面；
+     * - 生僻字的模板分（[RARE_WEIGHT] × 相似度² × [mass]）和模型候选一起按常用度重排后仍排第一、
+     *   且满足低置信防误触保护的，放最前面；
      * - 其余生僻字排在模型前 [RARE_AFTER] 个候选之后。
      * 分数仍按模型候选原来的分数依次分给新顺序（同 [preferCommon]），叠写切分只看首位分数，不受影响。
      *
      * @param han 模型给的汉字候选，概率从高到低（[preferCommon] 之前）
      * @param rare 生僻字和相似度，从高到低
      * @param mass 模型前若干类概率之和（模板相似度在归一化空间里，换回模型概率的量纲）
+     * @param guardLowConfidence 防止多字糊片/错切低置信段被生僻字模板误劫持首位（默认开）
      */
     fun mergeRare(
         han: List<HandwritingCandidate>,
         rare: List<Pair<String, Float>>,
         weights: Map<String, Int>,
         mass: Float = 1f,
+        guardLowConfidence: Boolean = true,
     ): List<HandwritingCandidate> {
         val ranked = preferCommon(han, weights)
         if (ranked.isEmpty()) return ranked
         val known = han.mapTo(HashSet()) { it.char }
-        val add = rare.asSequence().filter { it.second >= RARE_MIN_SIMILARITY && it.first !in known }
-            .distinctBy { it.first }.take(RARE_MAX)
-            .map { HandwritingCandidate(it.first, RARE_WEIGHT * it.second * it.second * mass) }.toList()
-        if (add.isEmpty()) return ranked
-        val added = add.mapTo(HashSet()) { it.char }
-        val strong = preferCommon((han + add).sortedByDescending { it.score }, weights)
-            .takeWhile { it.char in added }.map { it.char }
+        val filteredRare = rare.asSequence()
+            .filter { it.second >= RARE_MIN_SIMILARITY && it.first !in known }
+            .distinctBy { it.first }
+            .take(RARE_MAX)
+            .toList()
+        if (filteredRare.isEmpty()) return ranked
+        val add = filteredRare.map { (ch, sim) ->
+            HandwritingCandidate(ch, RARE_WEIGHT * sim * sim * mass)
+        }
+        val strong = if (guardLowConfidence) {
+            val topHanP = han.firstOrNull()?.score ?: 0f
+            val promoted = ArrayList<String>(1)
+            for (i in filteredRare.indices) {
+                val (ch, origSim) = filteredRare[i]
+                val cand = add[i]
+                if (origSim >= RARE_STRONG_PROMOTE_SIM && cand.score > topHanP * 1.15f) {
+                    promoted.add(ch)
+                } else if (topHanP >= RARE_GUARD_MIN_MODEL_TOP && origSim >= RARE_GUARD_COMPETE_SIM) {
+                    val comp = preferCommon((han + cand).sortedByDescending { it.score }, weights)
+                    if (comp.firstOrNull()?.char == ch) promoted.add(ch)
+                }
+            }
+            promoted
+        } else {
+            val added = add.mapTo(HashSet()) { it.char }
+            preferCommon((han + add).sortedByDescending { it.score }, weights)
+                .takeWhile { it.char in added }.map { it.char }
+        }
         val weak = add.map { it.char }.filter { it !in strong }
         val order = (strong + ranked.take(RARE_AFTER).map { it.char } + weak + ranked.drop(RARE_AFTER).map { it.char }).distinct()
         return order.mapIndexed { i, c -> HandwritingCandidate(c, ranked.getOrNull(i)?.score ?: ranked.last().score) }

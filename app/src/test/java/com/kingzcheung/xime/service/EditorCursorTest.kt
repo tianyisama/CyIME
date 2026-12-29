@@ -754,6 +754,27 @@ class EditorCursorTest {
         verify(ic).setSelection(1, 6)
     }
 
+    @Test fun `a host that remembers the direction is never collapsed while selecting upwards`() {
+        // #1158：编辑面板「选择」后往上选，长按方向键时选区一闪一闪，走一阵还会自己取消。
+        val ic = editor(6, text = "one\nabcd\nlast")
+        val cursor = EditorCursor()
+        cursor.beginSelection(ic)
+        cursor.move(ic, -1, true)
+        clearInvocations(ic)
+        val shift = KeyEvent.META_SHIFT_ON or KeyEvent.META_SHIFT_LEFT_ON
+        val up = listOf(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_UP, shift)
+        assertEquals(up, keyEvents { cursor.moveLine(ic, -1, selecting = true, multiLine = true) }[1])
+        // 照方向重设一次（起点 6、活动端 5），选区一直在，没有折叠。
+        verify(ic).setSelection(6, 5)
+        verify(ic, never()).setSelection(5, 5)
+        // 宿主按住 Shift 走到 1，报回来的就是反向选区：下一步不用再设。
+        ic.setSelection(6, 1)
+        cursor.observeSelection(ic, 6, 1)
+        clearInvocations(ic)
+        assertEquals(up, keyEvents { cursor.moveLine(ic, -1, selecting = true, multiLine = true) }[1])
+        verify(ic, never()).setSelection(any(), any())
+    }
+
     @Test fun `line start after selecting leftwards keeps the original anchor`() {
         val ic = editor(7, text = "今天天气真好世", ignoresReverse = true)
         val cursor = EditorCursor()

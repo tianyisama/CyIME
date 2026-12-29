@@ -248,9 +248,9 @@ class BackgroundImageSlot {
         private set
     private var key: Any? = null
 
-    /** [key] 是这张图本身（位图对象）：同一张图只换画法时不淡入淡出。 */
+    /** [key] 是这张图的逻辑身份（优先图片来源路径）：同一张图重排或按新高度重画时不淡入淡出，避免松手闪白。 */
     fun update(key: Any?, frame: () -> Rect?, draw: (DrawScope.() -> Unit)?) {
-        if (key != null && this.key != null && key !== this.key && this.draw != null) {
+        if (key != null && this.key != null && key != this.key && this.draw != null) {
             previousDraw = this.draw
             fade.floatValue = 0f
             fadeToken++

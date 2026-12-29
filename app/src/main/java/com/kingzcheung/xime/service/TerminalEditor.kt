@@ -21,11 +21,21 @@ internal object TerminalEditor {
     @Volatile var active: Boolean = false
         internal set
 
-    /** 「编码显示在输入框」在终端里改到候选栏显示；只影响这个输入框，用户的设置不变。 */
+    /**
+     * 远程桌面的画面输入框（[EditorInfoClassifier.isRemoteScreenEditor]）：打的字转给对面，框里只有一段占位字。
+     * 不是终端（联想、学习照旧），但同样不能写组合区、不能自己移光标，光标只能靠方向键让对面去移（#732、#893）。
+     */
+    @Volatile var remoteScreen: Boolean = false
+        internal set
+
+    /** 组合区里的编码、语音临时结果会被直接发走的输入框。 */
+    val noComposing: Boolean get() = active || remoteScreen
+
+    /** 「编码显示在输入框」在终端、远程桌面里改到候选栏显示；只影响这个输入框，用户的设置不变。 */
     fun inputTextLocation(context: Context): String = inputTextLocation { SettingsPreferences.getInputTextLocation(context) }
 
     inline fun inputTextLocation(preferred: () -> String): String =
-        if (active) SettingsPreferences.INPUT_TEXT_CANDIDATE_BAR else preferred()
+        if (noComposing) SettingsPreferences.INPUT_TEXT_CANDIDATE_BAR else preferred()
 
     /** 发 [times] 次按下/抬起；每次都发出去才算一步。 */
     fun sendKeys(ic: InputConnection, keyCode: Int, times: Int = 1, onStep: () -> Unit = {}) {

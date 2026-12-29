@@ -24,6 +24,17 @@ class ContextPredictionSettingsTest {
         assertEquals(ContextPrediction.NATIVE, ContextPrediction.selected(context))
     }
 
+    @Test fun smartUsesAnInstalledPairOrFallsBackToLightWithoutChangingTheChoice() {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val smart = ContextPrediction.SMART
+        ContextPrediction.select(context, smart)
+        assertEquals(smart, ContextPrediction.selected(context))
+        assertEquals(listOf(ContextModelCatalog.LIGHT), ContextPrediction.resources(smart, false))
+        assertEquals(listOf(ContextModelCatalog.LIGHT, ContextModelCatalog.STANDARD),
+            ContextPrediction.resources(smart, true))
+        assertTrue(ContextPrediction.resources(ContextPrediction.NATIVE, true).isEmpty())
+    }
+
     @Test fun unknownPreferenceFallsBackAndInvalidChoiceIsRejected() {
         val context = ApplicationProvider.getApplicationContext<Application>()
         SettingsPreferences.getPrefsPublic(context).edit().putString("context_prediction_model", "old-model").commit()

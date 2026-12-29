@@ -260,4 +260,40 @@ class HandwritingInputSessionTest {
         advanceUntilIdle()
         assertEquals(listOf(1), f.windows)
     }
+
+    @Test fun keyboardHandwritingDeleteDropsLastStrokeWithoutDeletingHostText() = runTest {
+        val events = mutableListOf<String>()
+        var now = 1_000L
+        val guard = HandwritingTouchGuard(blockDelete = false) { now }
+        val session = HandwritingInputSession(
+            this,
+            { 1000L },
+            { strokes -> listOf(Segment(0, strokes.size, listOf(HandwritingCandidate("字", 1f)))) },
+            { events += "begin" },
+            { events += "result" },
+            { events += it },
+            deleteDropsStroke = { true },
+            guard = guard,
+        )
+        fun draw() {
+            val t = session.begin(StrokePoint(10f, 10f, now))
+            session.move(t, StrokePoint(60f, 10f, now + 20))
+            session.end(t)
+        }
+        draw()
+        now += 50
+        draw()
+        // 刚抬笔 50ms 立刻按退格：不被 400ms 误触窗口吞掉，退回最后一笔而非整字清空，更不删宿主正文
+        now += 50
+        session.press("delete")
+        assertEquals(1, session.strokes.size)
+        assertEquals(listOf("begin"), events)
+        // 再按一次退光最后一笔，回到空白，不触发识别也不传给宿主 delete
+        now += 50
+        session.press("delete")
+        advanceUntilIdle()
+        assertFalse(session.hasInk)
+        assertEquals(HandwritingPhase.IDLE, session.phase)
+        assertEquals(listOf("begin"), events)
+    }
 }

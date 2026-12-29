@@ -458,9 +458,10 @@ internal fun HardwareKeyboardToolbar(
                 // 表情、剪贴板、语音、手写、设置：屏幕键盘工具栏同一张按钮表，名字、图标一样（12-14 查重复实现）
                 toolButtons.forEach { (item, action) ->
                     val voice = item == HardwareToolbarButton.VOICE
-                    val readyMark = if (voice && !voiceActive && voiceModelReady()) voiceReadyMark(protectedContentColor, accentColor) else null
-                    HardwareToolbarAction(item.button.icon, item.button.label, item.tag, protectedContentColor, itemSize,
-                        active = voice && voiceActive, readyMark = readyMark, onClick = { moreExpanded = false; action() })
+                    val voiceReady = voice && !voiceActive && voiceModelReady()
+                    val icon = if (voice) voiceMicIcon(voiceActive || voiceReady) else item.button.icon
+                    HardwareToolbarAction(icon, item.button.label, item.tag, protectedContentColor, itemSize,
+                        active = voice && voiceActive, voiceReady = voiceReady, onClick = { moreExpanded = false; action() })
                 }
             }
             val handleView: @Composable () -> Unit = {
@@ -734,7 +735,7 @@ internal fun HardwareToolbarAction(
     contentColor: Color,
     size: Dp = 48.dp,
     active: Boolean = false,
-    readyMark: VoiceReadyMark? = null,
+    voiceReady: Boolean = false,
     onClick: () -> Unit,
 ) {
     val source = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
@@ -743,15 +744,14 @@ internal fun HardwareToolbarAction(
         Modifier.size(size).clickable(source, indication = null, role = Role.Button, onClick = onClick)
             .semantics {
                 contentDescription = description; selected = active
-                if (readyMark != null) stateDescription = VOICE_READY_DESCRIPTION
+                if (voiceReady) stateDescription = VOICE_READY_DESCRIPTION
             }.testTag(tag),
         contentAlignment = Alignment.Center,
     ) {
         Box(Modifier.size(minOf(34.dp, size)).clip(CircleShape)
             .background(contentColor.copy(alpha = if (active) .22f else if (pressed) .14f else 0f)),
             contentAlignment = Alignment.Center) {
-            Icon(icon, null, tint = readyMark?.iconTint ?: contentColor,
-                modifier = Modifier.size(minOf(19.dp, size)).voiceReadyDot(readyMark?.dot))
+            Icon(icon, null, tint = contentColor, modifier = Modifier.size(minOf(19.dp, size)))
         }
     }
 }

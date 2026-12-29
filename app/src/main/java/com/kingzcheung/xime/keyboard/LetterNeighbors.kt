@@ -14,6 +14,8 @@ class SpellingKeyGeometry(
     val encode: (Map<Char, LetterKeyRect>) -> String,
     /** 一个键上有几个字母的键盘（14 键）：按键上的字母组（"qw"）给键码；没有或给 null 时按键帽 [code]。 */
     val codeOfGroup: ((String) -> Char?)? = null,
+    /** 这种键盘的键位也给按键落点用（14 键）；没有时不交落点。 */
+    val touchKeys: LiveMergedKeys? = null,
 )
 
 /**
@@ -37,12 +39,14 @@ val NINE_KEY_CODES: Set<Char> = ('2'..'9').toSet()
  * 方案里写死的 3×3 表（t9_pinyin translator/cyime_merged_key_neighbors）只在键盘没交键位时用。八个键都量到才交，
  * 位置变了重交；键盘只在「九键打字时纠错」开着时登记，关着时交空的，所以引擎照旧由这个开关决定纠不纠。
  */
-class NineKeyNeighbors(private val publish: (String) -> Unit) {
+class NineKeyNeighbors(private val touchKeys: LiveMergedKeys? = null, private val publish: (String) -> Unit) {
     private val keys = mutableMapOf<Char, LetterKeyRect>()
     fun place(digit: Char, rect: LetterKeyRect) {
         if (digit !in NINE_KEY_CODES) return
-        if (keys.put(digit, rect) != rect && keys.size == NINE_KEY_CODES.size)
+        if (keys.put(digit, rect) != rect && keys.size == NINE_KEY_CODES.size) {
+            touchKeys?.publish(keys)
             publish(encodeKeyNeighbors(keys.toMap(), NINE_KEY_CODES, ";"))
+        }
     }
 }
 
@@ -58,6 +62,7 @@ val FOURTEEN_KEY_NEIGHBORS = SpellingKeyGeometry(
     code = { null },
     encode = { keys -> encodeKeyNeighbors(keys, FOURTEEN_KEY_CODES, ";") },
     codeOfGroup = ::fourteenKeyCode,
+    touchKeys = LiveMergedKeys.fourteen,
 )
 
 fun encodeLetterNeighbors(keys: Map<Char, LetterKeyRect>): String =

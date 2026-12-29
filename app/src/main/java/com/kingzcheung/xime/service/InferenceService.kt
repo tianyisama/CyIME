@@ -17,6 +17,9 @@ class InferenceService : Service() {
     companion object {
         private const val TAG = "InferenceService"
         private const val MODEL_HANDWRITING = "handwriting"
+        private const val MODEL_HANDWRITING_NO_RARE = "handwriting_no_rare"
+        /** ochwpro v1.3：与 v1.2 同为 7185 类字表上的贡献样本微调，新版生僻字模板尚未下完或离线时允许暂用现有同字表模板。 */
+        private const val OCHWPRO_V1_3_SHA = "e0250abf61e7efdf9ae0e4abd64ef7d52d86fc412d9f11a7c2615cdd4fca6d2b"
     }
 
     private var onnxLibsLoaded = false
@@ -66,7 +69,11 @@ class InferenceService : Service() {
         override fun predict(modelId: String, text: String, topK: Int): MutableList<String> = mutableListOf()
 
         override fun recognizeHandwriting(modelId: String, points: FloatArray, strokePointCounts: IntArray, topK: Int): MutableList<String> {
-            if (modelId != MODEL_HANDWRITING) return mutableListOf()
+            val includeRare = when (modelId) {
+                MODEL_HANDWRITING -> true
+                MODEL_HANDWRITING_NO_RARE -> false
+                else -> return mutableListOf()
+            }
             // 模型未加载时（如进程重启后客户端状态未同步）直接返回空，
             // 避免在未初始化的 native 引擎上推理导致进程崩溃
             if (!HandwritingNativeEngine.isInitialized()) {
@@ -74,7 +81,7 @@ class InferenceService : Service() {
                 return mutableListOf()
             }
             val strokes = HandwritingInference.decodeStrokes(points, strokePointCounts)
-            val candidates = HandwritingInference.recognize(strokes, topK)
+            val candidates = HandwritingInference.recognize(strokes, topK, includeRare = includeRare)
             val result = mutableListOf<String>()
             for (c in candidates) {
                 result.add(c.char)
@@ -166,13 +173,30 @@ class InferenceService : Service() {
         // 下载的和安装包里的都有时先试下载的：手写模型从网上换了新版后只有它对得上。
         val personal = File(modelPath).name == "ochwpro-personal.onnx"
         val modelSha = runCatching { if (personal) null else sha256(File(modelPath)) }.getOrNull()
-        HandwritingInference.loadRareTemplates(
-            com.kingzcheung.xime.handwriting.HandwritingRarePack.copies(this).firstNotNullOfOrNull { read ->
+        val packCopies = com.kingzcheung.xime.handwriting.HandwritingRarePack.copies(this)
+        val exactRare = packCopies.firstNotNullOfOrNull { read ->
+            runCatching {
+                HanziRareTemplates.decode(
+                    String(read(com.kingzcheung.xime.handwriting.HandwritingRarePack.META), Charsets.UTF_8),
+                    read(com.kingzcheung.xime.handwriting.HandwritingRarePack.BIN),
+                    modelSha,
+                )
+            }.onFailure { Log.w(TAG, "rare hanzi templates unreadable", it) }.getOrNull()
+        }
+        val effectiveRare = exactRare ?: if (modelSha.equals(OCHWPRO_V1_3_SHA, ignoreCase = true)) {
+            // 这里是 :inference 进程：只用手上已有的模板，不在这里发起下载（主进程的 migrateOnce / afterInstall 会补，
+            // 也照「删掉的不补、移动数据等 Wi-Fi」的规矩）。在这里叫下载器会另起一套和主进程抢同一批文件。
+            packCopies.firstNotNullOfOrNull { read ->
                 runCatching {
-                    HanziRareTemplates.decode(String(read(com.kingzcheung.xime.handwriting.HandwritingRarePack.META), Charsets.UTF_8),
-                        read(com.kingzcheung.xime.handwriting.HandwritingRarePack.BIN), modelSha)
-                }.onFailure { Log.w(TAG, "rare hanzi templates unreadable", it) }.getOrNull()
-            })
+                    HanziRareTemplates.decode(
+                        String(read(com.kingzcheung.xime.handwriting.HandwritingRarePack.META), Charsets.UTF_8),
+                        read(com.kingzcheung.xime.handwriting.HandwritingRarePack.BIN),
+                        null,
+                    )
+                }.getOrNull()
+            }
+        } else null
+        HandwritingInference.loadRareTemplates(effectiveRare)
         return true
     }
 

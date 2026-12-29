@@ -14,7 +14,8 @@ class SetupGuidePlanTest {
         SpeechModelCatalog.SENSEVOICE to 228 * mb, SpeechModelCatalog.PARAFORMER to 226 * mb, SpeechModelCatalog.XASR to 136 * mb,
         SpeechModelCatalog.ZIPFORMER to 133 * mb, SpeechModelCatalog.ZIPFORMER_JA_INT8 to 153 * mb, SpeechModelCatalog.ZIPFORMER_JA to 586 * mb,
         BuiltinModelCatalog.SPEAKER_MODEL to 27 * mb,
-        CandidateModelCatalog.NGRAM to 203 * mb, CandidateModelCatalog.NGRAM_SMALL to 105 * mb, CandidateModelCatalog.NGRAM_LITE to 17 * mb,
+        CandidateModelCatalog.NGRAM to 213 * mb, CandidateModelCatalog.NGRAM_ENHANCED to 96 * mb,
+        CandidateModelCatalog.NGRAM_SMALL to 49 * mb, CandidateModelCatalog.NGRAM_LITE to 16 * mb,
         CandidateModelCatalog.GRAMMAR to 399 * mb,
         "ochwpro" to 7 * mb,
     )
@@ -505,7 +506,7 @@ class SetupGuidePlanTest {
         val metered = facts(DeviceModelTier.ENHANCED, metered = true).copy(sentenceModelRequired = true)
         val answers = SetupAnswers(VoiceUse.SOMETIMES, t9 = true, caption = false)
         val plan = SetupGuidePlanner.plan(metered, answers)
-        assertTrue(plan.notes.toString(), plan.notes.any { "整句小模型现在就下载（17 MB）" in it && "连接 Wi-Fi 后自动下载" in it })
+        assertTrue(plan.notes.toString(), plan.notes.any { "整句小模型现在就下载（16 MB）" in it && "连接 Wi-Fi 后自动下载" in it })
         val full = SetupGuidePlanner.plan(metered, answers.copy(sentenceModel = CandidateModelCatalog.NGRAM))
         assertTrue(full.notes.toString(), full.notes.any { "整句小模型现在就下载" in it && "会替换小模型" in it })
         // 完整版或已经有一档时照旧。

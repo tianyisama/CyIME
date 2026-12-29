@@ -157,6 +157,15 @@ internal class ThirdPassGate(
             return gb
         }
 
+        /**
+         * 一整窗（相邻几段合在一起送千问）的结果比各段初稿合起来少了三成以上的字：千问跳过了一截（12-20 一段 120 s 视频上，
+         * 提示词带热词时整段漏掉 18 s）。这时按段切回去，漏掉那截落到哪几段说不准，短段逐段查不出来，所以整窗都留初稿。
+         */
+        internal fun windowLost(drafts: List<String>, refined: String): Boolean {
+            val before = drafts.sumOf { contentUnits(it).size }
+            return before >= 8 && contentUnits(refined).size * 100 < before * 70
+        }
+
         internal fun isSeverelyTruncated(stage2: String, stage3: String): Boolean {
             val u2 = contentUnits(stage2)
             if (u2.size < 8) return false

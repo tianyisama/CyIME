@@ -145,6 +145,14 @@ internal object BackupRestoreTransaction {
                                 require(BackupManager.isCellEntry(file)) { "备份包包含未知文件: $file" }
                                 target(File(filesDir, BackupManager.CELLS_DIR), file)
                             }
+                            rel.startsWith("cell_extras/") -> rel.removePrefix("cell_extras/").let { file ->
+                                require(BackupManager.isCellExtraEntry(file)) { "备份包包含未知文件: $file" }
+                                target(File(filesDir, BackupManager.CELLS_DIR), file)
+                            }
+                            rel.startsWith("key_sounds/") -> rel.removePrefix("key_sounds/").let { file ->
+                                require(com.kingzcheung.xime.service.CustomKeySounds.isBackupEntry(file)) { "备份包包含未知文件: $file" }
+                                target(com.kingzcheung.xime.service.CustomKeySounds.dir(filesDir), file)
+                            }
                             else -> null
                         }
                         if (destination != null) {
@@ -160,6 +168,12 @@ internal object BackupRestoreTransaction {
                                 when (filesRelPath) {
                                     "custom-keyboard-layouts.json" -> CustomKeyboardLayouts.parseJson(staged.readText())
                                     DoublePinyinSchemes.FILE -> DoublePinyinSchemes.validateArchiveJson(staged.readText())
+                                }
+                                if (metadata && rel.startsWith("key_sounds/")) {
+                                    com.kingzcheung.xime.service.CustomKeySounds.validateBackupFile(
+                                        rel.removePrefix("key_sounds/"),
+                                        staged,
+                                    )
                                 }
                                 changes += destination to staged
                             }

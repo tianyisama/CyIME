@@ -27,6 +27,11 @@ class HandwritingForgetTest {
         val left = (0 until saved.length()).map { saved.getJSONObject(it).let { o -> o.getString("l") + "/" + o.getString("s") } }
         assertEquals(listOf("c/train:abc", "a/pick:3"), left)
         assertEquals(0, HandwritingTemplates.forget(context, "c"))
+
+        // 存储写满、写不下时（这里用同名文件夹占住临时文件）不抛出去：以前键盘会退出。内存里照样忘掉。
+        File(templates, "latin.json.tmp/occupied").mkdirs()
+        assertEquals(1, HandwritingTemplates.forget(context, "a"))
+        assertEquals(0, HandwritingTemplates.forget(context, "a"))
         dir.deleteRecursively()
     }
 }

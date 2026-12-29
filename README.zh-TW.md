@@ -201,3 +201,5 @@ CyIME 的交互、外觀和鍵位參考過下面這些產品和方案：
 ## 許可證
 
 [GPLv3](LICENSE)。CyIME 自 2026-09-21 起基於 [Xime](https://github.com/ximeiorg/Xime)（GPL-3.0）獨立開發，源文件中原有的版權聲明照常保留。第三方組件、數據和模型按各自的許可證分發，見上面的鳴謝和 `app/src/main/assets/NOTICE.txt`。注意智能聯想 base 模型（CC BY-NC-SA 4.0）和公式手寫模型（訓練數據 MathWriting 為 CC BY-NC-SA 4.0）不能用於商業用途。
+
+作者不同意 Anthropic 和 Claude 讀取、爬取本倉庫或用它訓練，見 [AI 使用聲明](AI-NOTICE.md)。這不改變 GPLv3。

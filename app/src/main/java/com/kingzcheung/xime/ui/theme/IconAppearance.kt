@@ -132,9 +132,9 @@ object ThemeIconColors {
         "sakura_pink" -> "sakura"
         "sunset_gradient" -> "sunset"
         "aurora_gradient" -> "aurora"
-        "mint_green" -> "mint"
+        "mint_green", FlatThemes.SAGE_ID, FlatThemes.LEGACY_SAGE_ID -> "mint"
         "cream_beige" -> "cream"
-        "olivcelso_desert" -> "desert"
+        "olivcelso_desert", FlatThemes.AMBER_ID, FlatThemes.LEGACY_AMBER_ID -> "desert"
         CustomImageTheme.ID -> forTheme(CustomImageTheme.baseThemeId)
         else -> "lavender"
     }

@@ -68,11 +68,50 @@ std::shared_ptr<const T9NgramModel> T9NgramModel::Open(const std::string& path) 
   auto found = models.find(path);
   if (found != models.end()) return found->second;
   std::shared_ptr<T9NgramModel> model(new T9NgramModel());
-  if (path.empty() || !model->Map(path)) model.reset();
+  if (path.empty() || !model->Map(path)) {
+    model.reset();
+    // Zero-download & corrupted-download fallback: when t9_ngram.lm is absent or fails header validation,
+    // fall back to t9_ngram_builtin.lm if bundled beside it.
+    constexpr const char kPrimary[] = "t9_ngram.lm";
+    constexpr size_t kPrimaryLen = sizeof(kPrimary) - 1;
+    if (path.size() >= kPrimaryLen &&
+        path.compare(path.size() - kPrimaryLen, kPrimaryLen, kPrimary) == 0) {
+      const std::string builtin_path = path.substr(0, path.size() - 3) + "_builtin.lm";
+      auto bfound = models.find(builtin_path);
+      if (bfound != models.end()) {
+        models[path] = bfound->second;
+        return bfound->second;
+      }
+      std::shared_ptr<T9NgramModel> builtin(new T9NgramModel());
+      if (builtin->Map(builtin_path)) {
+        builtin->is_builtin_ = true;
+        models[builtin_path] = builtin;
+        models[path] = builtin;
+        return builtin;
+      }
+      models[builtin_path] = nullptr;
+    }
+  } else if (path.size() >= 11 && path.compare(path.size() - 11, 11, "_builtin.lm") == 0) {
+    model->is_builtin_ = true;
+  }
   // A missing file is also remembered, so the decoder never stats the file on every key. The keyboard calls
   // ForgetOpened when the settings install, switch or delete the model.
   models[path] = model;
   return model;
+}
+
+void T9NgramModel::UseNames(const std::string& path) const {
+  if (names_read_.load(std::memory_order_acquire)) return;
+  static std::mutex mutex;
+  std::lock_guard<std::mutex> lock(mutex);
+  if (names_read_.load(std::memory_order_relaxed)) return;
+  auto names = std::make_shared<cyime::PersonNames>();
+  if (names->Load(path, [&](const std::string& text) { return Id(text); }, [&](int32_t word) { return LnMl(word); })) {
+    names_kept_ = names;
+    names_.store(names.get(), std::memory_order_release);
+    cyime::PersonNames::Share(names);
+  }
+  names_read_.store(true, std::memory_order_release);
 }
 
 T9NgramModel::~T9NgramModel() {

@@ -36,12 +36,17 @@ class KeyboardSurfaceConsistencyTest {
         assertEquals("面板底色写死了黑/白/灰，不跟主题", emptyList<String>(), scrims)
         // 玻璃下面板底是透的：盖在按键上的覆盖层要用 keyboardOverlayBackground 挡住，否则按键和字叠在一起。
         assertTrue(source("ui/keyboard/RejectedCommitOverlay.kt").contains("keyboardOverlayBackground("))
-        // 按住空格移光标时键盘不压淡、不盖字（用户 11-15：那一层把键缝动效挡住了），提示写在空格自己上面。
+        // 开启「光标调整遮罩」（默认开）时压淡按键并居中显示「光标调整」图标，不铺不透明主题底色以免遮挡键盘背景和毛玻璃；
+        // 关闭该开关时回退到空格键上的「移动光标」提示。
         val keyboardView = source("ui/keyboard/KeyboardView.kt")
-        assertTrue("移光标时键盘又被压淡或盖住了",
-            listOf("hiddenDuringCursorControl", "CursorControlOverlay", "cursorControlActive").none { keyboardView.contains(it) })
+        assertTrue("光标调整未接入压淡与遮罩层",
+            keyboardView.contains("hiddenDuringCursorControl(") && keyboardView.contains("KeyboardCursorOverlayLayer("))
+        val cursorOverlay = source("ui/keyboard/CursorControlOverlay.kt")
+        assertTrue("光标调整遮罩又铺了底色", listOf("keyboardPanelBackground(", "keyboardOverlayBackground(", ".background(")
+            .none { cursorOverlay.contains(it) })
+        assertTrue("光标调整时按键未保持半透明压淡", cursorOverlay.contains("CURSOR_CONTROL_KEY_ALPHA = 0.22f"))
         val spaceKey = source("ui/keyboard/SpaceKeyButton.kt")
-        assertTrue("移光标时空格上没有提示", spaceKey.contains("} else if (cursorActive) {") && spaceKey.contains("testTag(\"space-cursor-hint\")"))
+        assertTrue("关闭遮罩时空格上没有回退提示", spaceKey.contains("!settings.spaceCursorOverlay") && spaceKey.contains("testTag(\"space-cursor-hint\")"))
     }
 
     @Test fun cardsAndDimsOverTheKeyboardShareTheKeyboardCardColors() {

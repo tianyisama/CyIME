@@ -13,6 +13,7 @@ import com.charleskorn.kaml.YamlNode
 import com.charleskorn.kaml.YamlScalar
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -51,6 +52,8 @@ data class SchemaMeta(
     val languageChosen: Boolean = false,
     /** 仅 CyIME 生成的方案可以按「原方案 × 自建布局」处理，不能靠用户文件名猜。 */
     val generatedLayout: Boolean = false,
+    /** schema.dependencies 中声明的依赖方案 ID（用于详情页展示与关联文件跳转）。 */
+    val dependencies: List<String> = emptyList(),
 ) {
     fun toSchemaInfo() = SchemaInfo(schemaId, name, version, author, description,
         isDownloaded = true, language = language, scheme = scheme)
@@ -245,6 +248,8 @@ object SchemaManager {
         val canInstallWithoutUserConfig: Boolean = false,
         /** 装上了、但要告诉用户的事（包自带的标点表为什么没用上等），每条一行。 */
         val notes: List<String> = emptyList(),
+        /** 包里装上的语法模型文件名。 */
+        val grammarModels: List<String> = emptyList(),
     )
 
     /**
@@ -328,6 +333,17 @@ object SchemaManager {
                 return@withContext InstallFromDirResult(success = false, failureReason = "安装失败")
             }
 
+            // 电脑上存成 GBK、Big5、UTF-16 的方案和词库，Rime 读出来全是乱码：装之前转成 UTF-8（ImportedTextEncoding）。
+            // 内置方案集都是 UTF-8，词库又大，不看。
+            val encodingNotes: List<Pair<String, String>> = if (packageId == SchemaManifestManager.BUILTIN_PACKAGE_ID) emptyList() else
+                targetFiles.filter(ImportedTextEncoding::isText).mapNotNull { name ->
+                    val file = File(staged, name)
+                    if (!file.isFile || !file.canonicalPath.startsWith(staged.canonicalPath + File.separator)) return@mapNotNull null
+                    runCatching { ImportedTextEncoding.note(name, ImportedTextEncoding.fixInPlace(file)) }
+                        .onFailure { FileLogger.w(TAG, "installPackageFromMarketDir: encoding check skipped for $name: ${it.message}") }
+                        .getOrNull()?.let { name to it }
+                }
+
             // Rime 装载根目录下以 schema_id 命名的方案；目录名和文件名不是方案 ID。
             val definitions = targetFiles.filter { it.endsWith(".schema.yaml") }
             val rootDefinitions = definitions.filterNot { '/' in it || '\\' in it }
@@ -360,68 +376,89 @@ object SchemaManager {
             val punctuationFile = packagePunctuation?.let { text ->
                 PackageDefaults.fileName(packageId).also { File(staged, it).writeText(text) }
             }
-            val installTargets = targetFiles - unreadableFiles.toSet() + listOfNotNull(punctuationFile)
-            val installedFiles = SchemaManifestManager.installStagedFiles(
+            // 包里的语法模型没下完、不是模型：不装，原来那份照用（和单独导入一样）。
+            val badGrammars = targetFiles.filter { GrammarModelFile.isGrammar(it) }
+                .mapNotNull { name -> File(staged, name).takeIf { it.isFile }?.let(GrammarModelFile::problem)?.let { name to it } }.toMap()
+            if (badGrammars.isNotEmpty() && targetFiles.all { it in badGrammars })
+                return@withContext InstallFromDirResult(false, failureReason =
+                    badGrammars.entries.joinToString("\n") { (name, why) -> "「$name」没有导入：$why" })
+            val installTargets = targetFiles - unreadableFiles.toSet() - badGrammars.keys + listOfNotNull(punctuationFile)
+            var listedBefore: Boolean? = null
+            var enabledBefore: List<String>? = null
+            var frontendChanged = false
+            try {
+              SchemaManifestManager.installStagedFiles(
                 context, packageId, displayName, version, fromMarket, staged, installTargets,
                 overwriteUserConfig = overwriteUserConfig,
-            )
-            if (installedFiles.any { it == "xime.custom.yaml" || it.startsWith("themes/") }) {
+              ) { installedFiles ->
+                frontendChanged = installedFiles.any { it == "xime.custom.yaml" || it.startsWith("themes/") }
                 // 导入包更新了前端键盘/皮肤配置或背景图：立刻刷新内存配置，不必等重启输入法才生效（#1122）。
-                runCatching {
-                    KeysConfigHelper.loadConfig(context)
-                    com.kingzcheung.xime.ui.theme.KeyboardThemes.reload(context)
-                }.onFailure { FileLogger.w(TAG, "installPackageFromMarketDir: frontend config reload skipped: ${it.message}") }
+                if (frontendChanged) reloadFrontendConfig(context)
+                val keptExisting = installTargets.distinct().filter { name ->
+                    name !in installedFiles && !SchemaManifestManager.isProtectedSystemFile(name) &&
+                        File(staged, name).isFile && File(getRimeDir(context), name).exists()
+                }
+                if (keptExisting.isNotEmpty()) FileLogger.i(TAG, "installPackageFromMarketDir: kept existing $keptExisting")
+
+                val after = discoverSchemas(context).map { it.schemaId }.toSet()
+                val newIds = (after - before).toList()
+                FileLogger.i(TAG, "installPackageFromMarketDir: schemas after install: $after, new: $newIds")
+
+                var unresolved = emptyList<String>()
+                var dependencyIds = emptyList<String>()
+                if (dependencies.isNotEmpty()) {
+                    val completion = RimeDependencyResolver.complete(
+                        context = context,
+                        schemaId = newIds.firstOrNull() ?: packageId,
+                        dependencies = dependencies,
+                        resolveUrl = resolveDepUrl,
+                    )
+                    unresolved = (completion.unresolved + completion.failedToDownload + completion.stillMissingFiles).distinct()
+                    dependencyIds = completion.downloaded
+                } else if (!fromMarket) {
+                    unresolved = targetSchemaIds.flatMap { RimeDependencyResolver.missingImportFiles(getRimeDir(context), getBuildDir(context), it) }.distinct()
+                }
+
+                SchemaManifestManager.appendDependencies(context, packageId, dependencyIds)
+
+                if (fromMarket) {
+                    listedBefore = packageId in SettingsPreferences.getInstalledMarketIds(context)
+                    SettingsPreferences.addInstalledMarketId(context, packageId)
+                }
+
+                // 至少启用一个新方案，避免 RimeEngine 因 schema_list 为空而挂起。
+                // 更新已安装方案时（switchEnabled=false）不强制切换启用列表，保留用户现有方案。
+                val availableIds = targetSchemaIds.intersect(after)
+                val firstSchema = CuratedRimeSchemes.preferredSchema(packageId, availableIds)
+                    ?: declaredOrder.firstOrNull { it in availableIds }
+                    ?: newIds.firstOrNull { it in availableIds }
+                    ?: availableIds.firstOrNull()
+                if (firstSchema != null && switchEnabled) {
+                    val enabled = getEnabledSchemas(context)
+                    enabledBefore = enabled
+                    setEnabledSchemas(context, (enabled + firstSchema).distinct())
+                    LanguagePreferences.enableForSchema(context, firstSchema)
+                }
+
+                // 包的标点补丁跟着新装的方案写好（没变不写），接下来的部署就带上。
+                runCatching { PackageDefaults.sync(context) }
+                    .onFailure { FileLogger.e(TAG, "installPackageFromMarketDir: package punctuation failed", it) }
+                FileLogger.i(TAG, "installPackageFromMarketDir: success for $packageId, firstSchema=$firstSchema")
+                InstallFromDirResult(success = true, newSchemaIds = newIds, unresolvedDeps = unresolved,
+                    parseFailures = parseFailures, resourcesOnly = definitions.isEmpty(), keptExistingFiles = keptExisting,
+                    notes = listOfNotNull(packagePunctuationNote) + badGrammars.map { (name, why) -> "「$name」没有导入：$why" } +
+                        encodingNotes.filter { it.first in installedFiles }.map { it.second },
+                    grammarModels = installedFiles.filter { '/' !in it && GrammarModelFile.isGrammar(it) })
+              }
+            } catch (e: Exception) {
+                // 文件和清单已经退回（installStagedFiles）；这里退登记、启用的方案和内存里的键盘配置。
+                if (listedBefore == false) runCatching { SettingsPreferences.removeInstalledMarketId(context, packageId) }
+                enabledBefore?.let { before -> runCatching { setEnabledSchemas(context, before) } }
+                if (frontendChanged) reloadFrontendConfig(context)
+                throw e
             }
-            val keptExisting = installTargets.distinct().filter { name ->
-                name !in installedFiles && !SchemaManifestManager.isProtectedSystemFile(name) &&
-                    File(staged, name).isFile && File(getRimeDir(context), name).exists()
-            }
-            if (keptExisting.isNotEmpty()) FileLogger.i(TAG, "installPackageFromMarketDir: kept existing $keptExisting")
-
-            val after = discoverSchemas(context).map { it.schemaId }.toSet()
-            val newIds = (after - before).toList()
-            FileLogger.i(TAG, "installPackageFromMarketDir: schemas after install: $after, new: $newIds")
-
-            var unresolved = emptyList<String>()
-            var dependencyIds = emptyList<String>()
-            if (dependencies.isNotEmpty()) {
-                val completion = RimeDependencyResolver.complete(
-                    context = context,
-                    schemaId = newIds.firstOrNull() ?: packageId,
-                    dependencies = dependencies,
-                    resolveUrl = resolveDepUrl,
-                )
-                unresolved = (completion.unresolved + completion.failedToDownload + completion.stillMissingFiles).distinct()
-                dependencyIds = completion.downloaded
-            } else if (!fromMarket) {
-                unresolved = targetSchemaIds.flatMap { RimeDependencyResolver.missingImportFiles(getRimeDir(context), getBuildDir(context), it) }.distinct()
-            }
-
-            SchemaManifestManager.appendDependencies(context, packageId, dependencyIds)
-
-            if (fromMarket) {
-                SettingsPreferences.addInstalledMarketId(context, packageId)
-            }
-
-            // 至少启用一个新方案，避免 RimeEngine 因 schema_list 为空而挂起。
-            // 更新已安装方案时（switchEnabled=false）不强制切换启用列表，保留用户现有方案。
-            val availableIds = targetSchemaIds.intersect(after)
-            val firstSchema = CuratedRimeSchemes.preferredSchema(packageId, availableIds)
-                ?: declaredOrder.firstOrNull { it in availableIds }
-                ?: newIds.firstOrNull { it in availableIds }
-                ?: availableIds.firstOrNull()
-            if (firstSchema != null && switchEnabled) {
-                setEnabledSchemas(context, (getEnabledSchemas(context) + firstSchema).distinct())
-                LanguagePreferences.enableForSchema(context, firstSchema)
-            }
-
-            // 包的标点补丁跟着新装的方案写好（没变不写），接下来的部署就带上。
-            runCatching { PackageDefaults.sync(context) }
-                .onFailure { FileLogger.e(TAG, "installPackageFromMarketDir: package punctuation failed", it) }
-            FileLogger.i(TAG, "installPackageFromMarketDir: success for $packageId, firstSchema=$firstSchema")
-            InstallFromDirResult(success = true, newSchemaIds = newIds, unresolvedDeps = unresolved,
-                parseFailures = parseFailures, resourcesOnly = definitions.isEmpty(), keptExistingFiles = keptExisting,
-                notes = listOfNotNull(packagePunctuationNote))
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             FileLogger.e(TAG, "installPackageFromMarketDir: UNCAUGHT exception for $packageId", e)
             return@withContext InstallFromDirResult(success = false, failureReason = "安装异常: ${e.message}")
@@ -429,6 +466,13 @@ object SchemaManager {
             staged.deleteRecursively()
         }
       }
+    }
+
+    private fun reloadFrontendConfig(context: Context) {
+        runCatching {
+            KeysConfigHelper.loadConfig(context)
+            com.kingzcheung.xime.ui.theme.KeyboardThemes.reload(context)
+        }.onFailure { FileLogger.w(TAG, "installPackageFromMarketDir: frontend config reload skipped: ${it.message}") }
     }
 
     /**
@@ -666,7 +710,8 @@ object SchemaManager {
             val text = defaultYaml.readText()
             val updated = replaceSchemaListBlock(text, schemaIds)
             if (updated != text) {
-                defaultYaml.writeText(updated)
+                // 原子写：直接覆盖时存储满了或进程被杀，留下的是空文件，启用的方案全没了。
+                CellDictionaryStore.writeAtomic(defaultYaml, updated)
             }
         } catch (e: Exception) {
             Log.e(TAG, "Failed to write default.yaml schema_list", e)
@@ -776,14 +821,18 @@ object SchemaManager {
             ?: return emptyList()
 
         for (file in schemaFiles) {
-            val meta = parseSchemaYaml(file)?.let {
+            val rawText = runCatching { file.readText().trimStart('\uFEFF') }.getOrNull() ?: continue
+            val stem = file.name.removeSuffix(".schema.yaml")
+            // 内部编译依赖、辅助码查表和导入词库依赖不是用户可启用的输入方案，仅保留文件参与 Rime 部署。
+            if (CyimeInputDefaults.isInternalDependencyYaml(stem, rawText)) continue
+            val meta = parseSchemaYamlText(rawText, file.name)?.let {
+                if (CyimeInputDefaults.isInternalDependencyYaml(it.schemaId, rawText)) return@let null
                 if (!it.languageAssignable) it
                 else SchemaLanguageChoice.resolve(it, SchemaLanguageChoice.isAppProvided(context, it.schemaId)) {
                     SchemaLanguageChoice.get(context, it.schemaId)
                 }
             }
-            // Compilation-only tables of imported English words are not input modes.
-            if (meta != null && !CellDictionaryEnglish.isDependency(meta.schemaId)) {
+            if (meta != null) {
                 schemas.add(meta)
             }
         }
@@ -793,18 +842,22 @@ object SchemaManager {
         return schemas
     }
 
-    internal fun parseSchemaYaml(file: File): SchemaMeta? {
+    internal fun parseSchemaYaml(file: File): SchemaMeta? =
+        runCatching { file.readText().trimStart('\uFEFF') }.getOrNull()?.let { parseSchemaYamlText(it, file.name) }
+
+    internal fun parseSchemaYamlText(text: String, fileName: String = ""): SchemaMeta? {
         return try {
-            val text = file.readText().trimStart('\uFEFF')
             val schemaBlock = extractSchemaBlock(text) ?: return null
             val entry = yaml.decodeFromString(SchemaYaml.serializer(), schemaBlock).schema
             if (entry.schemaId.isEmpty()) return null
 
             val author = parseAuthorFromText(text)
+            val dependencies = parseDependenciesFromSchemaBlock(schemaBlock)
             val declared = entry.language?.let {
                 InputLanguage.fromId(it.trim().replace('_', '-').substringBefore('-').lowercase(java.util.Locale.ROOT))
             }
             val builtinLanguage = InputProfiles.builtin(entry.schemaId).language
+            val isInternal = CyimeInputDefaults.isInternalDependencyYaml(entry.schemaId, text)
 
             SchemaMeta(
                 schemaId = entry.schemaId,
@@ -814,14 +867,42 @@ object SchemaManager {
                 description = entry.description ?: "",
                 language = declared ?: builtinLanguage,
                 scheme = entry.inputScheme?.let(InputScheme::fromId) ?: InputProfiles.builtin(entry.schemaId).scheme,
-                languageAssignable = declared == null && builtinLanguage == InputLanguage.UNSPECIFIED,
-                generatedLayout = text.lineSequence().first() == DoublePinyinScheme.GENERATED_MARK + entry.schemaId &&
+                languageAssignable = !isInternal && declared == null && builtinLanguage == InputLanguage.UNSPECIFIED,
+                generatedLayout = text.lineSequence().firstOrNull() == DoublePinyinScheme.GENERATED_MARK + entry.schemaId &&
                     DoublePinyinScheme.splitLayoutVariant(entry.schemaId) != null,
+                dependencies = dependencies,
             )
         } catch (e: Exception) {
-            try { Log.w(TAG, "Failed to parse schema file: ${file.name}, error=${e.message}, skip", e) } catch (_: Exception) {}
+            try { Log.w(TAG, "Failed to parse schema file: $fileName, error=${e.message}, skip", e) } catch (_: Exception) {}
             null
         }
+    }
+
+    internal fun parseDependenciesFromSchemaBlock(schemaBlock: String): List<String> {
+        val lines = schemaBlock.lines()
+        val start = lines.indexOfFirst { it.trimStart().startsWith("dependencies:") }
+        if (start < 0) return emptyList()
+        val header = lines[start]
+        val indent = header.length - header.trimStart().length
+        val inline = header.substringAfter("dependencies:").trim()
+        if (inline.startsWith("[") && inline.endsWith("]")) {
+            return inline.removePrefix("[").removeSuffix("]").split(',')
+                .map { it.trim().removeSurrounding("\"").removeSurrounding("'") }
+                .filter { it.isNotEmpty() }
+        }
+        val result = mutableListOf<String>()
+        for (line in lines.drop(start + 1)) {
+            val trimmed = line.trimStart()
+            if (trimmed.isEmpty() || trimmed.startsWith("#")) continue
+            val lineIndent = line.length - trimmed.length
+            if (lineIndent <= indent && !trimmed.startsWith("- ")) break
+            if (trimmed.startsWith("- ")) {
+                val dep = trimmed.removePrefix("- ").substringBefore(" #").trim()
+                    .removeSurrounding("\"").removeSurrounding("'")
+                if (dep.isNotEmpty()) result.add(dep)
+            }
+        }
+        return result
     }
 
     /**
@@ -1108,11 +1189,9 @@ object SchemaManager {
         // UI can query while assets are still being copied. Return the intended defaults
         // without creating an empty custom list or marking migrations complete.
         if (getRimeDir(context).listFiles().orEmpty().none { it.name.endsWith(".schema.yaml") }) return BUILTIN_SCHEMAS
-        if (!customFile.exists()) {
-            return initializeEnabledSchemas(context)
-        }
-
         try {
+            // 第一次写方案列表也在 try 里：存储写满时按内置的列，等写得下再存。
+            if (!customFile.exists()) return initializeEnabledSchemas(context)
             val schemas = readEnabledSchemaList(customFile.readText())
             if (schemas != null && schemas.isEmpty()) {
                 val available = getRimeDir(context).listFiles().orEmpty().filter { it.name.endsWith(".schema.yaml") }
@@ -1191,7 +1270,7 @@ object SchemaManager {
             val text = customFile.readText()
             val updated = replaceSchemaListBlock(text, schemaIds)
             if (updated != text) {
-                customFile.writeText(updated)
+                CellDictionaryStore.writeAtomic(customFile, updated)
                 changed = true
             }
         } catch (e: Exception) {
@@ -1209,7 +1288,7 @@ object SchemaManager {
         for (id in schemaIds) {
             sb.appendLine("    - schema: $id")
         }
-        customFile.writeText(sb.toString())
+        CellDictionaryStore.writeAtomic(customFile, sb.toString())
     }
 
     /** 复制 app 固定的 assets/default.custom.yaml 模板（assets 根与 rime 目录同名，与 RimeConfigHelper 同步的是同一份）。 */
@@ -1221,6 +1300,8 @@ object SchemaManager {
             true
         } catch (e: Exception) {
             Log.e(TAG, "Failed to copy builtin $CUSTOM_YAML", e)
+            // 存储写满时会留下截断的文件；不删的话以后一直当作已经有了，模板再也不复制。
+            target.delete()
             false
         }
     }
@@ -1267,7 +1348,32 @@ object SchemaManager {
         uninstallPackage(context, schemaId).success
 
     /** [packageId]：压缩包存进 market/ 的目录名，由 [ImportManager] 接着安装。 */
-    data class ImportResult(val success: Boolean, val installedDirect: Boolean = false, val packageId: String? = null)
+    data class ImportResult(val success: Boolean, val installedDirect: Boolean = false, val packageId: String? = null,
+                            /** 没导入成的原因，说得清才有。 */ val reason: String? = null,
+                            /** 导入成了、要告诉用户的一句（转了编码）。 */ val note: String? = null)
+
+    /**
+     * 先写到旁边的临时文件，写完、[check] 没说有问题，再一次换上。引擎正映射着旧的语法模型，原地改写会让输入法崩溃；
+     * 没写完（存储满、文件读不下去）也不会留下半个。[check] 返回问题就不换，原来的文件不动。
+     * 进程被杀留下的临时文件由 [StorageHousekeeping] 下次启动时清掉。
+     */
+    internal fun replaceFile(target: File, input: java.io.InputStream, check: (File) -> String? = { null }): String? {
+        target.parentFile?.mkdirs()
+        // 不带原来的文件名：名字长的再加一截会超过系统上限。
+        val pending = File(target.parentFile, ".import.${java.util.UUID.randomUUID()}.installing")
+        try {
+            input.use { source -> pending.outputStream().use { output -> source.copyTo(output) } }
+            check(pending)?.let { return it }
+            java.nio.file.Files.move(pending.toPath(), target.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+            return null
+        } finally {
+            pending.delete()
+        }
+    }
+
+    /** 导入时写不进去的原因：存储满了直说，别的给不出人话就不给。 */
+    private fun writeFailure(error: Exception): String? =
+        if (listOf("ENOSPC", "No space left").any { it in error.message.orEmpty() }) "手机存储空间不够" else null
 
     /** 判断文件名是否为压缩包。 */
     fun isArchive(name: String): Boolean =
@@ -1320,37 +1426,29 @@ object SchemaManager {
         autoEnable: Boolean = true,
         stageSchemeFiles: Boolean = false,
     ): ImportResult = withContext(Dispatchers.IO) {
-        val name = sanitizeDisplayName(displayName)
+        val name = GrammarModelFile.storedName(sanitizeDisplayName(displayName))
         if (isFont(name)) {
             // 字体文件：保存到 rime/fonts/，供自定义字体功能使用
             val fontsDir = getFontsDir(context)
             try {
-                fontsDir.mkdirs()
-                val target = File(fontsDir, name)
-                inputStream.use { input ->
-                    target.outputStream().use { output -> input.copyTo(output) }
-                }
+                replaceFile(File(fontsDir, name), inputStream)
                 FileLogger.i(TAG, "Imported $name -> rime/fonts/")
                 ImportResult(true)
             } catch (e: Exception) {
                 FileLogger.e(TAG, "Failed to import font $name", e)
-                ImportResult(false)
+                ImportResult(false, reason = writeFailure(e))
             }
         } else if (isImage(name)) {
             // 图片：背景图等，保存到 rime/themes/，供主题使用
             val themesDir = getThemesDir(context)
             try {
-                themesDir.mkdirs()
-                val target = File(themesDir, name)
-                inputStream.use { input ->
-                    target.outputStream().use { output -> input.copyTo(output) }
-                }
+                replaceFile(File(themesDir, name), inputStream)
                 FileLogger.i(TAG, "Imported $name -> rime/themes/")
                 runCatching { com.kingzcheung.xime.ui.theme.KeyboardThemes.reload(context) }
                 ImportResult(true)
             } catch (e: Exception) {
                 FileLogger.e(TAG, "Failed to import image $name", e)
-                ImportResult(false)
+                ImportResult(false, reason = writeFailure(e))
             }
         } else if (isArchive(name) || (stageSchemeFiles &&
                 (name.endsWith(".schema.yaml") || name.endsWith(".dict.yaml")))) {
@@ -1368,17 +1466,18 @@ object SchemaManager {
             } catch (e: Exception) {
                 FileLogger.e(TAG, "Failed to import archive $name", e)
                 try { if (pkgDir.exists()) pkgDir.deleteRecursively() } catch (_: Exception) {}
-                ImportResult(false)
+                ImportResult(false, reason = writeFailure(e))
             }
         } else {
             // 非压缩包：直接放入 rime/ 目录，不经过 market
             val rimeDir = getRimeDir(context)
             try {
-                rimeDir.mkdirs()
-                val target = File(rimeDir, name)
-                inputStream.use { input ->
-                    target.outputStream().use { output -> input.copyTo(output) }
-                }
+                var encodingNote: String? = null
+                replaceFile(File(rimeDir, name), inputStream) {
+                    if (ImportedTextEncoding.isText(name))
+                        encodingNote = runCatching { ImportedTextEncoding.note(name, ImportedTextEncoding.fixInPlace(it)) }.getOrNull()
+                    if (GrammarModelFile.isGrammar(name)) GrammarModelFile.problem(it) else null
+                }?.let { return@withContext ImportResult(false, reason = it) }
                 // 如果是 .schema.yaml 文件，自动启用
                 if (autoEnable && name.endsWith(".schema.yaml")) {
                     val schemaId = name.removeSuffix(".schema.yaml")
@@ -1395,10 +1494,10 @@ object SchemaManager {
                     }.onFailure { FileLogger.w(TAG, "saveImportedFile: frontend config reload skipped: ${it.message}") }
                 }
                 FileLogger.i(TAG, "Imported $name -> rime/ (direct)")
-                ImportResult(true, installedDirect = true)
+                ImportResult(true, installedDirect = true, note = encodingNote)
             } catch (e: Exception) {
                 FileLogger.e(TAG, "Failed to import $name directly", e)
-                ImportResult(false)
+                ImportResult(false, reason = writeFailure(e))
             }
         }
     }

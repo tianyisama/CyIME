@@ -332,11 +332,17 @@ fun TranscribeScreen(
                         val taskId = selectedTask.id
                         val idx = segToEdit.index
                         val updatedText = editingText
-                        editingSegment = null
-                        scope.launch(Dispatchers.IO) {
-                            TranscribeStore.updateSegmentText(context, taskId, idx, updatedText)
-                            val refreshed = TranscribeStore.listTasks(context)
-                            withContext(Dispatchers.Main) { tasks = refreshed }
+                        // 存好了才关：长录音占满存储时写不下，改的字还留在框里。
+                        scope.launch {
+                            withContext(Dispatchers.IO) {
+                                runCatching { TranscribeStore.updateSegmentText(context, taskId, idx, updatedText) }
+                            }.onFailure {
+                                android.util.Log.e("TranscribeScreen", "segment save failed", it)
+                                UiToast.makeText(context, "没有保存成功，请检查存储空间", android.widget.Toast.LENGTH_LONG).show()
+                                return@launch
+                            }
+                            if (editingSegment == segToEdit) editingSegment = null
+                            tasks = withContext(Dispatchers.IO) { TranscribeStore.listTasks(context) }
                         }
                     },
                 ) { Text("保存") }

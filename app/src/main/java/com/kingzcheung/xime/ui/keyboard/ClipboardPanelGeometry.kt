@@ -7,7 +7,7 @@ import kotlin.math.roundToInt
 /** 剪贴板及其拆词页、翻译页、工具栏排列页共用同一套面板高度。 */
 internal fun clipboardPanelCanExpand(page: KeyboardPage, resizing: Boolean, compact: Boolean): Boolean =
     !resizing && !compact && (page as? KeyboardPage.Overlay)?.route.let {
-        it is OverlayRoute.Clipboard || it is OverlayRoute.SplitWords ||
+        it is OverlayRoute.Clipboard || it is OverlayRoute.Phrases || it is OverlayRoute.SplitWords ||
             it is OverlayRoute.ClipboardTranslate || it is OverlayRoute.ToolbarCustomize
     }
 

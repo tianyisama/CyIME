@@ -57,6 +57,27 @@ class KeepStateOnHideTest {
         assertNull(keep.prepared(6))
     }
 
+    /** 一分钟内是临时收起，停的页原样回来；再久看开关（#1233）。准备完再放的那次和弹出时一个判断。 */
+    @Test fun pageExpiresAfterAMinute() {
+        var now = 1_000L
+        val timed = KeepStateOnHide<Triple<String, Int, Int>, String> { now }
+        timed.hide(chat) { "number" }
+        now += KeepStateOnHide.KEEP_PAGE_MS
+        assertEquals("number", timed.shown(chat, 1, false))
+        assertEquals(false, timed.pageExpired)
+        timed.hide(chat) { "number" }
+        now += KeepStateOnHide.KEEP_PAGE_MS + 1
+        assertEquals("number", timed.shown(chat, 2, preparationPending = true))
+        assertEquals(true, timed.pageExpired)
+        now += 5_000
+        assertEquals("number", timed.prepared(2))
+        assertEquals(true, timed.pageExpired)
+        timed.hide(chat) { "number" }
+        now += 10
+        timed.shown(chat, 3, false)
+        assertEquals(false, timed.pageExpired)
+    }
+
     @Test fun nextHideRecordsAgain() {
         keep.hide(chat) { "number" }
         keep.shown(chat, 1, false)

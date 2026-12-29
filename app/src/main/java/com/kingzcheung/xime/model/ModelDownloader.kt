@@ -130,7 +130,10 @@ object ModelDownloader {
                 downloadAndExtractArchive(context, DownloadMirrors.candidates(context, target.archiveUrl, target.archiveMirrors),
                     staging, onProgress, target.sha256)
             } else {
-                downloadFiles(context, target.files, staging, onProgress)
+                // 候选模型安装后（或安装包自带时）在 rime/ 里，下载过的在 models/ 里：两处都看。
+                val reusable = listOfNotNull(storageDir,
+                    File(context.filesDir, "rime").takeIf { usesRimeModelAssets(modelInfo) })
+                downloadFiles(context, target.files, staging, reusable, onProgress)
             }
             validateDownloadedModel(staging, target)
             currentCoroutineContext().ensureActive()
@@ -159,6 +162,7 @@ object ModelDownloader {
         context: Context,
         files: List<ModelFile>,
         targetDir: File,
+        reusable: List<File>,
         onProgress: (ModelDownloadState) -> Unit
     ) {
         val totalFiles = files.size
@@ -175,7 +179,9 @@ object ModelDownloader {
                 onProgress(ModelDownloadState.Downloading(overall.coerceIn(0f, 1f),
                     completedBytes + (file.sizeBytes.coerceAtLeast(0) * fraction).toLong(), totalBytes))
             }
-            if (file.parts.isEmpty()) {
+            if (reuseModelFile(file, reusable, target)) {
+                report(1f)
+            } else if (file.parts.isEmpty()) {
                 downloadPinnedFile(context, file, target, report)
             } else {
                 downloadMultipartModelFile(file, target, download = { part, destination, callback ->

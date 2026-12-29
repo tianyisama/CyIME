@@ -42,6 +42,7 @@ internal fun Modifier.pressableKeyFill(
     foreground: Color,
     highlighted: Boolean,
     directFill: Boolean = false,
+    alwaysHighlight: (() -> Boolean)? = null,
     held: () -> Boolean,
 ): Modifier {
     val preferences = LocalKeyboardInputPreferences.current
@@ -53,17 +54,23 @@ internal fun Modifier.pressableKeyFill(
             legacyStateColor = if (highlighted) background.copy(alpha = 0.8f) else background,
             highlighted = highlighted, opacityScale = opacity, functionDepth = depth)
     }
-    if (!preferences.keyHighlightEnabled) return this.background(normal)
+    val accent = LocalKeyboardPalette.current?.accent ?: MaterialTheme.colorScheme.primary
+    val radius = LocalKeyCornerRadius.current
+    if (!preferences.keyHighlightEnabled) {
+        if (alwaysHighlight == null) return this.background(normal)
+        return drawBehind {
+            drawRect(normal)
+            if (alwaysHighlight()) drawHeldHighlight(accent, radius)
+        }
+    }
     val down = if (directFill) lerp(background, foreground.copy(alpha = background.alpha), PRESSED_KEY_TINT) else {
         val opacity = glassFunctionKeyScale(background)
         val depth = glassFunctionKeyDepth(background)
         frostedKeyColor(background, foreground, glass, pressed = true,
             highlighted = highlighted, opacityScale = opacity, functionDepth = depth)
     }
-    val accent = LocalKeyboardPalette.current?.accent ?: MaterialTheme.colorScheme.primary
-    val radius = LocalKeyCornerRadius.current
     return drawBehind {
-        if (held()) {
+        if (held() || alwaysHighlight?.invoke() == true) {
             drawRect(down)
             drawHeldHighlight(accent, radius)
         } else drawRect(normal)

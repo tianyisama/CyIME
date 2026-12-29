@@ -75,6 +75,24 @@ internal fun KeyEditorJumpRow(
     }
 }
 
+/** 角标大小（75%–150%，5% 一档，默认 100%）：独立调节键上标点与数字角标字号，不影响主字符大小。 */
+@Composable
+internal fun CornerHintScaleSetting(modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val keyPrefs = com.kingzcheung.xime.ui.keyboard.rememberKeyboardInputPreferences()
+    var cornerScale by remember(keyPrefs.cornerHintScale) { mutableStateOf(keyPrefs.cornerHintScale) }
+    Column(modifier.settingsSearchAnchor("角标大小").fillMaxWidth()) {
+        Text("角标大小：${kotlin.math.round(cornerScale * 100).toInt()}%", style = MaterialTheme.typography.titleSmall)
+        Slider(value = cornerScale,
+            onValueChange = { cornerScale = com.kingzcheung.xime.ui.keyboard.normalizeCornerHintScale(it) },
+            onValueChangeFinished = {
+                com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences.read(context)
+                    .withCornerHintScale(cornerScale).save(context)
+            },
+            valueRange = 0.75f..1.5f, steps = 14, modifier = Modifier.testTag("corner-hint-scale"))
+    }
+}
+
 /** 角标不透明度（GitHub #7 #60）：乘在原来的淡化上，100% 就是原样；开了玻璃也起作用。原在「主题与外观 › 角标与气泡」。 */
 @Composable
 internal fun CornerHintOpacitySetting(modifier: Modifier = Modifier) {

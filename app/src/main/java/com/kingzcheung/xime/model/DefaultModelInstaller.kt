@@ -42,6 +42,18 @@ object DefaultModelInstaller {
         start(context.applicationContext)
     }
 
+    /** 是不是本应用的主进程（键盘、设置页所在的那个）。模型下载和它的记录只在主进程里做。 */
+    internal fun isMainProcess(context: Context): Boolean =
+        runCatching { android.app.Application.getProcessName() == context.packageName }.getOrDefault(true)
+
+    /** 现在可以下载：不是移动数据，或用户已同意用流量下载。 */
+    internal fun meteredAllowed(context: Context): Boolean =
+        preferences(context).getBoolean(KEY_ALLOW_METERED, false) || !isMetered(context)
+
+    /** 装好了、能用：手写生僻字模板还得和现在的手写模型对得上（手写模型换新后旧模板不算装好）。 */
+    private fun isReady(context: Context, model: ModelInfo): Boolean = ModelManager.isModelDownloaded(context, model) &&
+        (model.id != BuiltinModelCatalog.HANDWRITING_RARE || !com.kingzcheung.xime.handwriting.HandwritingRarePack.missing(context))
+
     /** 当前网络按流量计费（移动数据、热点）。没联网时不算，照旧由下载失败重试处理。 */
     private fun isMetered(context: Context): Boolean = try {
         val connectivity = context.getSystemService(ConnectivityManager::class.java)
@@ -51,7 +63,7 @@ object DefaultModelInstaller {
 
     /** 这些默认模型里还没装好的文件一共多大（字节）。 */
     internal fun missingBytes(context: Context, ids: List<String>): Long = ids.mapNotNull { ModelManager.getModel(it) }
-        .filterNot { ModelManager.isModelDownloaded(context, it) }
+        .filterNot { isReady(context, it) }
         .sumOf { model -> model.files.sumOf { it.sizeBytes } }
 
     /**
@@ -160,15 +172,17 @@ object DefaultModelInstaller {
                         // 前一模型可能下载较久，用户此时删除后续模型应立即从队列退出。
                         if (!isPendingDefault(app, id)) continue
                         val model = ModelManager.getModel(id) ?: continue
-                        // 下载先写暂存目录，已有完整市场版本可以直接复用，包括非最新版本。
-                        val ready = ModelManager.isModelDownloaded(app, model)
+                        // 下载先写暂存目录，已有完整市场版本可以直接复用，包括非最新版本（手写生僻字模板若与已升级手写模型哈希失配仍需换新）。
+                        val ready = isReady(app, model)
                         var complete = ready
                         if (!ready) {
                             prefs.edit().putBoolean("pending_$id", true).commit()
                             ModelManager.downloadModel(app, model, { state ->
                                 complete = state is ModelDownloadState.Complete
-                            }, onlyIfDefaultPending = true)
+                            }, version = if (id == BuiltinModelCatalog.HANDWRITING_RARE) model.resolvedVersion() else null, onlyIfDefaultPending = true)
                         }
+                        // 下好了就算处理过，哪怕网上目录里暂时没有配得上新手写模型的模板：不然每次启动、每次联网都重下三遍。
+                        // 手写模型以后再换新时 afterInstall 会重新排队。
                         if (complete && ModelManager.isModelDownloaded(app, model)) {
                             // 完成后不再自动补回，用户在模型中心删除模型也是有效选择。
                             markHandled(app, id)

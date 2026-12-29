@@ -81,9 +81,10 @@ class ContextModelIntegrationTest {
     private fun use(id: String) {
         ContextPrediction.select(context, id)
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30)
-        while ((!ModelRuntime.isLoaded(id) || id == ContextModelCatalog.LIGHT &&
+        val resource = if (id == ContextPrediction.SMART) ContextModelCatalog.STANDARD else id
+        while ((!ModelRuntime.isLoaded(resource) || id == ContextModelCatalog.LIGHT &&
                 ModelRuntime.isLoaded(ContextModelCatalog.STANDARD)) && System.nanoTime() < deadline) Thread.sleep(20)
-        assertTrue("Model load failed: ${ContextPrediction.status.value}", ModelRuntime.isLoaded(id))
+        assertTrue("Model load failed: ${ContextPrediction.status.value}", ModelRuntime.isLoaded(resource))
     }
 
     private fun type(code: String, prefix: String?): RimeProcessResult {
@@ -104,6 +105,17 @@ class ContextModelIntegrationTest {
         return engine.getProcessResult(true).also {
             assertEquals("No async menu change", result.inputText, it.inputText)
         }
+    }
+
+    @Test fun smartRoutesInitialsAndKeepsFullWordsAndEmptyContextNative() {
+        use(ContextPrediction.SMART)
+        val full = type("zhiwuyuan", "这里是")
+        assertEquals(0, engine.contextRankingState(full.engineRevision))
+        assertEquals("植物园", full.candidates.first().text)
+        val empty = type("zwy", "")
+        assertEquals(0, engine.contextRankingState(empty.engineRevision))
+        assertEquals("这玩意", ranked(type("zwy", "话说")).candidates.first().text)
+        assertEquals("是", ranked(type("shi", "但是预测")).candidates.first().text)
     }
 
     @Test fun bothModelsRankRealMenuCandidatesAndKeepTheirOriginalCommitPaths() {

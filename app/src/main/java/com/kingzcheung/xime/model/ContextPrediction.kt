@@ -20,6 +20,15 @@ import java.util.concurrent.atomic.AtomicLong
 /** One inference lane, independent of the serial Rime key queue. Only the latest menu can be published. */
 object ContextPrediction {
     const val NATIVE = "native"
+    const val SMART = "smart"
+
+    internal fun resources(mode: String, standardReady: Boolean): List<String> = when (mode) {
+        SMART -> if (standardReady) listOf(ContextModelCatalog.LIGHT, ContextModelCatalog.STANDARD)
+            else listOf(ContextModelCatalog.LIGHT)
+        ContextModelCatalog.STANDARD -> listOf(ContextModelCatalog.LIGHT, ContextModelCatalog.STANDARD)
+        ContextModelCatalog.LIGHT -> listOf(ContextModelCatalog.LIGHT)
+        else -> emptyList()
+    }
     private const val KEY = "context_prediction_model"
     private val scope = CoroutineScope(SupervisorJob() + Executors.newSingleThreadExecutor { task ->
         Thread(task, "context-model").apply { isDaemon = true; priority = Thread.MIN_PRIORITY }
@@ -44,10 +53,10 @@ object ContextPrediction {
     private var releaseJob: Job? = null
 
     fun selected(context: Context): String = SettingsPreferences.getPrefsPublic(context).getString(KEY, NATIVE)
-        ?.takeIf { it == NATIVE || ContextModelCatalog.contains(it) } ?: NATIVE
+        ?.takeIf { it == NATIVE || it == SMART || ContextModelCatalog.contains(it) } ?: NATIVE
 
     fun select(context: Context, id: String) {
-        require(id == NATIVE || ContextModelCatalog.contains(id))
+        require(id == NATIVE || id == SMART || ContextModelCatalog.contains(id))
         SettingsPreferences.getPrefsPublic(context).edit().putString(KEY, id).apply()
     }
 
@@ -121,10 +130,10 @@ object ContextPrediction {
     }
 
     /** No file I/O, inference or waiting on the keyboard thread. */
-    fun request(revision: Long) {
+    fun request(revision: Long, captured: Boolean) {
         if (listener == null) return
         this.revision.set(revision)
-        if (loaded) signals.trySend(Unit)
+        if (loaded && captured) signals.trySend(Unit)
     }
 
     fun invalidate() {
@@ -134,10 +143,9 @@ object ContextPrediction {
 
     private fun configure(context: Context) {
         val id = if (listener == null || suspendedForMemory || !keyboardVisible) NATIVE else selected(context)
-        val wanted = if (id == NATIVE) emptyList() else listOf(ContextModelCatalog.LIGHT) +
-            if (id == ContextModelCatalog.STANDARD) listOf(ContextModelCatalog.STANDARD) else emptyList()
+        val wanted = resources(id, id == SMART && ModelManager.isModelReady(context, ContextModelCatalog.STANDARD))
         val ready = wanted.all { ModelManager.isModelReady(context, it) }
-        val next = if (ready) wanted.joinToString("|") {
+        val next = if (ready && wanted.isNotEmpty()) wanted.joinToString("|", prefix = "$id:") {
             "$it:${ModelManager.installedVersionOf(context, requireNotNull(ModelManager.getModel(it)))?.version}"
         } else ""
         if (next == fingerprint && (loaded || next.isEmpty())) {
@@ -146,9 +154,9 @@ object ContextPrediction {
         }
         loaded = false
         val light = if (next.isNotEmpty()) ModelStorage.getModelDir(context, ContextModelCatalog.LIGHT).absolutePath else ""
-        val standard = if (next.isNotEmpty() && id == ContextModelCatalog.STANDARD)
+        val standard = if (next.isNotEmpty() && ContextModelCatalog.STANDARD in wanted)
             ModelStorage.getModelDir(context, ContextModelCatalog.STANDARD).absolutePath else ""
-        val ok = nativeConfigure(light, standard)
+        val ok = nativeConfigure(light, standard, id == SMART)
         ContextModelCatalog.models.forEach { ModelRuntime.markUnloaded(it.id) }
         loaded = ok && next.isNotEmpty()
         fingerprint = if (ok) next else ""
@@ -162,7 +170,7 @@ object ContextPrediction {
         if (loaded) revision.get().takeIf { it > 0 }?.let { listener?.invoke(it) }
     }
 
-    private external fun nativeConfigure(light: String, standard: String): Boolean
+    private external fun nativeConfigure(light: String, standard: String, smart: Boolean): Boolean
     private external fun nativeRunPending(): Boolean
     private external fun nativeInvalidate()
 }

@@ -15,6 +15,11 @@ internal class HandwritingCandidateQueue(
     private val sentenceRank: (left: String?) -> com.kingzcheung.xime.handwriting.HandwritingSentenceRank? = { null },
     /** 光标前已上屏的字。每轮手写（队列从空开始）读一次，这一轮的候选都按它排。 */
     private val leftContext: () -> String? = { null },
+    /**
+     * 候选显示和上屏的写法：开着「繁體輸出」时给简转台湾正体（和打字、语音同一份表，#1295），否则 null 原样。
+     * 只换写法：认字、按词表和词组模型排序都还用简体（模型和词表是简体的），转完同一个字的合成一条。
+     */
+    private val output: () -> ((String) -> String)? = { null },
 ) {
     private val pending = ArrayDeque<Segment>()
     private var rank: com.kingzcheung.xime.handwriting.HandwritingSentenceRank? = null
@@ -34,7 +39,21 @@ internal class HandwritingCandidateQueue(
     private var previewPhrases: List<String>? = null
     /** 点了预览候选：笔迹已上屏，停顿那次识别如果抢在清板前回来也不要。下一笔开始新字时恢复。 */
     private var stale = false
-    val candidates: List<String> get() = previewPhrases ?: phrases
+    val candidates: List<String> get() = shown(previewPhrases ?: phrases)
+    /** 上一次转出来的（同一份列表不重转：候选栏每次重组都读，点选也按它的下标）。 */
+    private var shownFrom: List<String>? = null
+    private var shownList: List<String> = emptyList()
+    private fun shown(source: List<String>): List<String> {
+        val convert = if (source.isEmpty()) null else runCatching { output() }.getOrNull()
+        if (convert == null) { shownFrom = null; return source }
+        if (source === shownFrom) return shownList
+        val joined = runCatching { convert(source.joinToString("\n")) }.getOrNull()?.split('\n')
+        val converted = if (joined != null && joined.size == source.size) joined
+            else source.map { runCatching { convert(it) }.getOrDefault(it) }
+        shownList = converted.filter { it.isNotEmpty() }.distinct().ifEmpty { source }
+        shownFrom = source
+        return shownList
+    }
     val size: Int get() = pending.size
 
     private fun List<Segment>.options() = mapNotNull { segment ->

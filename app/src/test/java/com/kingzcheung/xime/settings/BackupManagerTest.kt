@@ -306,6 +306,62 @@ class BackupManagerTest {
         )
     }
 
+    private fun userDb(files: File) = File(files, "rime/rime_ice.userdb").also {
+        listOf("000004.log", "000003.ldb", "CURRENT", "MANIFEST-000002", "LOCK", "LOG").forEach { name ->
+            write(files, "rime/rime_ice.userdb/$name")
+        }
+    }
+
+    private fun contents(entries: List<Pair<String, File>>) = entries.associate { it.first to it.second.readText() }
+
+    /** 备份拷到一半，leveldb 整理了文件：旧的删掉、新的写出来、清单换了。包里必须是整理完的那一套。 */
+    @Test
+    fun `a user dictionary tidied up while being copied is copied again`() {
+        val files = tempDir.newFolder("files")
+        val db = userDb(files)
+        write(files, "rime/default.custom.yaml")
+        var copies = 0
+        val result = BackupManager.copyUserDbs(BackupManager.localBackupFiles(files, includePersonal = true), tempDir.newFolder("temp")) { from, to ->
+            if (++copies == 2) {
+                File(db, "000003.ldb").delete(); File(db, "MANIFEST-000002").delete()
+                write(files, "rime/rime_ice.userdb/000005.ldb"); write(files, "rime/rime_ice.userdb/MANIFEST-000006")
+                File(db, "CURRENT").writeText("MANIFEST-000006")
+            }
+            from.copyTo(to, overwrite = true)
+        }
+        assertEquals(listOf("default.custom.yaml", "rime_ice.userdb/000004.log", "rime_ice.userdb/000005.ldb",
+            "rime_ice.userdb/CURRENT", "rime_ice.userdb/MANIFEST-000006"), result.map { it.first })
+        assertEquals("MANIFEST-000006", contents(result)["rime_ice.userdb/CURRENT"])
+    }
+
+    @Test
+    fun `typing during a backup only grows the log and does not restart the copy`() {
+        val files = tempDir.newFolder("files")
+        val db = userDb(files)
+        var copies = 0
+        val result = BackupManager.copyUserDbs(BackupManager.localBackupFiles(files, includePersonal = true), tempDir.newFolder("temp")) { from, to ->
+            copies++
+            File(db, "000004.log").appendText("+")
+            from.copyTo(to, overwrite = true)
+        }
+        assertEquals(4, copies)
+        assertEquals(4, result.size)
+    }
+
+    @Test
+    fun `a dictionary that never settles fails the backup instead of writing a broken one`() {
+        val files = tempDir.newFolder("files")
+        val db = userDb(files)
+        var n = 10
+        val failed = runCatching {
+            BackupManager.copyUserDbs(BackupManager.localBackupFiles(files, includePersonal = true), tempDir.newFolder("temp")) { from, to ->
+                File(db, "0000${n++}.ldb").writeText("x")
+                from.copyTo(to, overwrite = true)
+            }
+        }
+        assertTrue(failed.exceptionOrNull() is java.io.IOException)
+    }
+
     @Test
     fun `restore routes extra prefs and files back to their places`() {
         val filesDir = tempDir.newFolder("files")
@@ -392,15 +448,43 @@ class BackupManagerTest {
         val files = tempDir.newFolder("files")
         val cells = File(files, BackupManager.CELLS_DIR).apply { mkdirs() }
         listOf("state.json", "cell_local_abc.dict.yaml", "cell_local_abc.en.txt", "cell_sogou_1.dict.yaml",
-            "word-updates-3.json", "cell_builtin_arknights.dict.yaml", "cell_builtin_arknights.en.txt", ".cell-1.tmp")
+            "word-updates-3.json", "cell_builtin_arknights.dict.yaml", "cell_builtin_arknights.en.txt", ".cell-1.tmp",
+            "cell_local_abc.mixed.txt", "cell_local_def.stroke.txt", "cell_builtin_arknights.mixed.txt")
             .forEach { File(cells, it).writeText(it) }
 
         val plain = BackupManager.localBackupFiles(files, includePersonal = false).map { it.first }
         assertEquals(
-            listOf("cell_local_abc.dict.yaml", "cell_local_abc.en.txt", "cell_sogou_1.dict.yaml", "state.json",
-                "word-updates-3.json").map { "${BackupManager.META_PREFIX}cells/$it" },
+            listOf("cell_local_abc.mixed.txt", "cell_local_def.stroke.txt").map { "${BackupManager.META_PREFIX}cell_extras/$it" } +
+                listOf("cell_local_abc.dict.yaml", "cell_local_abc.en.txt", "cell_sogou_1.dict.yaml", "state.json",
+                    "word-updates-3.json").map { "${BackupManager.META_PREFIX}cells/$it" },
             plain
         )
+    }
+
+    @Test
+    fun `imported mixed and stroke word lists come back after restore`() {
+        val filesDir = tempDir.newFolder("files")
+        val result = restore(filesDir, zipOfText(mapOf(
+            "${BackupManager.META_PREFIX}settings.json" to "{}",
+            "${BackupManager.META_PREFIX}cells/cell_local_abc.dict.yaml" to "words",
+            "${BackupManager.META_PREFIX}cell_extras/cell_local_abc.mixed.txt" to "U盘\tupan",
+            "${BackupManager.META_PREFIX}cell_extras/cell_local_abc.stroke.txt" to "笔画",
+        )))
+        assertTrue(result.exceptionOrNull()?.toString(), result.isSuccess)
+        assertEquals("U盘\tupan", File(filesDir, "cell-dictionaries/cell_local_abc.mixed.txt").readText())
+        assertEquals("笔画", File(filesDir, "cell-dictionaries/cell_local_abc.stroke.txt").readText())
+    }
+
+    @Test
+    fun `restore rejects other files in the extra word lists folder`() {
+        for ((i, name) in listOf("../plugins.xml", "cell_local_abc.dict.yaml", "cell_builtin_x.mixed.txt").withIndex()) {
+            val filesDir = tempDir.newFolder("files-extra-$i")
+            val result = restore(filesDir, zipOfText(mapOf(
+                "${BackupManager.META_PREFIX}settings.json" to "{}",
+                "${BackupManager.META_PREFIX}cell_extras/$name" to "x",
+            )))
+            assertTrue(name, result.isFailure)
+        }
     }
 
     @Test

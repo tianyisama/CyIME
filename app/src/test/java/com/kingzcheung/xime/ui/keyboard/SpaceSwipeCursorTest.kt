@@ -36,22 +36,34 @@ class SpaceSwipeCursorTest {
     fun resetGuard() = SpaceAfterCursorGuard.resetForTest()
 
     private var moved = 0
+    private var verticalMoves = mutableListOf<Int>()
     private var spaces = 0
     private var voiceStarts = 0
 
-    private fun setKey(gesture: CursorGestureMode) {
+    private fun setKey(
+        gesture: CursorGestureMode,
+        spaceHold: SpaceHoldAction = SpaceHoldAction.VOICE_TOGGLE,
+        onSwipeUp: (() -> Unit)? = null,
+    ) {
         rule.setContent {
             CompositionLocalProvider(
-                LocalKeyboardInputPreferences provides KeyboardInputPreferences(spaceHold = SpaceHoldAction.VOICE_TOGGLE,
+                LocalKeyboardInputPreferences provides KeyboardInputPreferences(spaceHold = spaceHold,
                     cursorGesture = gesture),
                 LocalKeyboardInputActions provides KeyboardInputActions(
                     onCursorMove = { moved += it },
+                    onCursorMoveVertical = { verticalMoves += it },
                     onVoiceToggle = { voiceStarts++ },
                     onVoiceHoldEnd = {}),
             ) {
                 Box(Modifier.size(320.dp, 64.dp)) {
-                    SpaceKeyButton(onClick = { spaces++ }, backgroundColor = Color.White, textColor = Color.Black,
-                        modifier = Modifier.testTag("space"))
+                    SpaceKeyButton(
+                        onClick = { spaces++ },
+                        backgroundColor = Color.White,
+                        textColor = Color.Black,
+                        onSwipeUp = onSwipeUp,
+                        swipeUpLabel = if (onSwipeUp != null) "0" else null,
+                        modifier = Modifier.testTag("space"),
+                    )
                 }
             }
         }
@@ -134,12 +146,54 @@ class SpaceSwipeCursorTest {
         assertEquals(1, voiceStarts)
         rule.onNodeWithTag("space").performTouchInput {
             repeat(10) { moveBy(Offset(width * 0.03f, 0f)) }
+            repeat(8) { moveBy(Offset(0f, -15.dp.toPx())) }
             up()
         }
         rule.mainClock.autoAdvance = true
         rule.waitForIdle()
         assertEquals(0, moved)
+        assertEquals(emptyList<Int>(), verticalMoves)
         assertFalse(spaces > 0)
+    }
+
+    @Test fun `quick horizontal swipe on space enters cursor mode and supports vertical line moves`() {
+        setKey(CursorGestureMode.NONE, spaceHold = SpaceHoldAction.VOICE_TOGGLE)
+        rule.mainClock.autoAdvance = false
+        rule.onNodeWithTag("space").performTouchInput {
+            down(Offset(10f, centerY))
+            // 不等长按计时，直接横滑超过点击容差进入光标模式。
+            repeat(6) { moveBy(Offset(10.dp.toPx(), 0f)) }
+            // 进入后再上滑、下滑，应触发垂直移动光标。
+            repeat(8) { moveBy(Offset(0f, -15.dp.toPx())) }
+            repeat(8) { moveBy(Offset(0f, 15.dp.toPx())) }
+            up()
+        }
+        rule.mainClock.autoAdvance = true
+        rule.waitForIdle()
+        assertTrue("横滑应水平移动光标: $moved", moved > 0)
+        assertTrue("进入光标模式后上滑应上移行: $verticalMoves", verticalMoves.any { it < 0 })
+        assertTrue("进入光标模式后下滑应下移行: $verticalMoves", verticalMoves.any { it > 0 })
+        assertEquals("不应输入空格", 0, spaces)
+        assertEquals("不应触发语音", 0, voiceStarts)
+    }
+
+    @Test fun `swiping sideways then up moves cursor vertically without firing space swipe-up zero`() {
+        var zeros = 0
+        setKey(CursorGestureMode.NONE, spaceHold = SpaceHoldAction.VOICE_TOGGLE, onSwipeUp = { zeros++ })
+        rule.mainClock.autoAdvance = false
+        rule.onNodeWithTag("space").performTouchInput {
+            down(Offset(10f, centerY))
+            repeat(6) { moveBy(Offset(10.dp.toPx(), 0f)) }
+            repeat(8) { moveBy(Offset(0f, -15.dp.toPx())) }
+            up()
+        }
+        rule.mainClock.autoAdvance = true
+        rule.waitForIdle()
+        assertTrue("横滑应水平移动光标: $moved", moved > 0)
+        assertTrue("进光标后再上滑应上移行: $verticalMoves", verticalMoves.any { it < 0 })
+        assertEquals("进光标后再上滑不应触发上滑输入 0", 0, zeros)
+        assertEquals(0, spaces)
+        assertEquals(0, voiceStarts)
     }
 
     @Test fun `swiping space up to type zero does not fire extra haptic feedback`() {

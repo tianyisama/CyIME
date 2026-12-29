@@ -178,7 +178,10 @@ fun CommonSymbolKeyboardLayout(
     // 键缝动效的光层（默认关，关着时是 null）。
     val gapLight = rememberKeyGapLight()
 
-    CompositionLocalProvider(LocalKeyCornerRadius provides keyCornerRadius, LocalLongPressMenuKeyboard provides longPressMenuKeyboard,
+    val resolvedCornerRadius = com.kingzcheung.xime.ui.theme.currentThemeLook()
+        ?.resolveCornerRadius(keyCornerRadius, LocalKeyboardKeyVisualMetrics.current.capShortEdge)
+        ?: com.kingzcheung.xime.ui.theme.KeyShapes.current.radius(keyCornerRadius)
+    CompositionLocalProvider(LocalKeyCornerRadius provides resolvedCornerRadius, LocalLongPressMenuKeyboard provides longPressMenuKeyboard,
         LocalKeyGapLight provides gapLight) {
     Box(
         modifier = bodyModifier

@@ -124,20 +124,23 @@ internal class DictionarySubscriptionManager(
         val item = installed[entry.latestId] ?: return false
         return store.dictionaryFile(item.id).isFile &&
             (item.english == 0 || File(store.directory, "cell_${item.id}.en.txt").isFile) &&
-            (item.stroke == 0 || store.strokeWordsFile(item.id).isFile)
+            (item.stroke == 0 || store.strokeWordsFile(item.id).isFile) &&
+            (item.mixed == 0 || store.mixedWordsFile(item.id).isFile)
     }
 
     private fun convert(source: DictionarySubscription, descriptor: SubscribedDictionary, raw: File,
         directory: File): StagedSubscribedDictionary {
         val converted = CellDictionaryStore(directory)
         val imported = raw.inputStream().use { converted.installFile(it, annotations) }
-        require(imported.count + imported.english + imported.stroke > 0) { "「${descriptor.name}」没有有效词条，请使用词库文件或清单链接" }
+        require(imported.count + imported.english + imported.stroke + imported.mixed > 0) { "「${descriptor.name}」没有有效词条，请使用词库文件或清单链接" }
         val dictionary = converted.dictionaryFile(imported.id)
         val english = File(directory, "cell_${imported.id}.en.txt").takeIf { it.isFile }
         val stroke = converted.strokeWordsFile(imported.id).takeIf { it.isFile }
+        val mixed = converted.mixedWordsFile(imported.id).takeIf { it.isFile }
         val fingerprint = listOf(source.id, descriptor.key, imported.sha256, CONVERSION_VERSION.toString(),
             DictionarySubscriptionStore.fileHash(dictionary), english?.let(DictionarySubscriptionStore::fileHash).orEmpty(),
-            stroke?.let(DictionarySubscriptionStore::fileHash).orEmpty()).joinToString("\n")
+            stroke?.let(DictionarySubscriptionStore::fileHash).orEmpty(),
+            mixed?.let(DictionarySubscriptionStore::fileHash).orEmpty()).joinToString("\n")
         val id = "local_" + CellDictionaryStore.digest(fingerprint.toByteArray()).take(24)
         val renamed = File(directory, "published.dict.yaml")
         dictionary.bufferedReader().use { input -> renamed.bufferedWriter().use { output ->
@@ -148,11 +151,11 @@ internal class DictionarySubscriptionManager(
             }
         } }
         return StagedSubscribedDictionary(descriptor.key,
-            imported.copy(id = id, name = descriptor.name, category = "订阅词库", sourceUrl = descriptor.url), renamed, english, stroke)
+            imported.copy(id = id, name = descriptor.name, category = "订阅词库", sourceUrl = descriptor.url), renamed, english, stroke, mixed)
     }
 
     companion object {
-        private const val CONVERSION_VERSION = 1
+        private const val CONVERSION_VERSION = 2
         private const val MAX_BATCH_BYTES = 512L * 1024 * 1024
         private fun defaultName(url: String): String = url.toHttpUrl().let {
             it.pathSegments.lastOrNull { part -> part.isNotBlank() }?.removeSuffix(".dict.yaml") ?: it.host

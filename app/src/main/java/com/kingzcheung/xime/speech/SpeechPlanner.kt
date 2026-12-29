@@ -90,6 +90,7 @@ internal object SpeechPlanner {
         SpeechModelCatalog.ZIPFORMER -> "zipformer"
         SpeechModelCatalog.SENSEVOICE -> "sensevoice"
         SpeechModelCatalog.XASR -> "xasr"
+        SpeechModelCatalog.XSTREAM -> "xstream"
         SpeechModelCatalog.QWEN3_ASR_06B -> "qwen3"
         SpeechModelCatalog.ZIPFORMER_JA -> "zipformer-ja-fp32"
         SpeechModelCatalog.ZIPFORMER_JA_INT8 -> "zipformer-ja-int8"

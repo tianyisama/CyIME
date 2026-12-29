@@ -45,30 +45,32 @@ class ChoiceCardClipTest {
         com.kingzcheung.xime.ui.keyboard.KeyboardInputPreferences(reverseSymbolSwipe = true)
             .withCornerModeAll(com.kingzcheung.xime.ui.keyboard.CornerMode.SWIPE_BUBBLE).save(rule.activity)
         rule.setContent {
-            val density = LocalDensity.current
-            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale)) {
-                XimeTheme(darkTheme = true, themeId = "soft_blue") {
+            XimeTheme(darkTheme = true, themeId = "soft_blue") {
+                // XimeTheme 把字号固定成 1 倍，大字要套在它里面才有用。
+                CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
                     androidx.compose.foundation.layout.Column(Modifier.width(360.dp)
                         .verticalScroll(androidx.compose.foundation.rememberScrollState())) { KeyGestureSettingsSections() }
                 }
             }
         }
         rule.waitForIdle()
-        // 2×2 四张卡里每一行字（上滑、下滑、长按和结果）都不能被切。
-        for (mode in com.kingzcheung.xime.ui.keyboard.CornerMode.entries) {
-            rule.onNodeWithTag("corner-mode-chinese_letters:${mode.name}").performScrollTo()
+        // 四张卡的名字、下面那处说明，每一行都要露全；图在卡里面。
+        fun assertWhole(tag: String, atLeast: Int) {
+            rule.onNodeWithTag(tag).performScrollTo()
             rule.waitForIdle()
-            val nodes = rule.onAllNodes(hasAnyAncestor(hasTestTag("corner-mode-plan-chinese_letters:${mode.name}")), useUnmergedTree = true)
+            val nodes = rule.onAllNodes(hasAnyAncestor(hasTestTag(tag)), useUnmergedTree = true)
                 .fetchSemanticsNodes().filter { it.config.contains(androidx.compose.ui.semantics.SemanticsProperties.Text) }
-            assertTrue("${mode.label} 卡没有字", nodes.size >= 6)
+            assertTrue("$tag 没有字", nodes.size >= atLeast)
             nodes.forEach { node ->
                 val full = node.size
                 val visible = node.boundsInRoot
-                assertTrue("字号 ×$fontScale ${mode.label}：${node.config[androidx.compose.ui.semantics.SemanticsProperties.Text]} 只露出 " +
+                assertTrue("字号 ×$fontScale $tag：${node.config[androidx.compose.ui.semantics.SemanticsProperties.Text]} 只露出 " +
                     "${visible.width}×${visible.height} / ${full.width}×${full.height}",
                     visible.height >= full.height - 1f && visible.width >= full.width - 1f)
             }
         }
+        for (mode in com.kingzcheung.xime.ui.keyboard.CornerMode.entries) assertWhole("corner-mode-chinese_letters:${mode.name}", 1)
+        assertWhole("corner-mode-description", 3)
     }
 
     @Test fun normalFontShowsEveryLine() = assertCornerCardsShowEveryLine(1f)

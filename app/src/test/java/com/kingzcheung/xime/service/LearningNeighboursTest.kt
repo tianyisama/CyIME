@@ -30,6 +30,18 @@ class LearningNeighboursTest {
         assertEquals("", pair("明天出发回家", "回家"))
     }
 
+    @Test fun scopedPickProofExpiresOnUnpairedEditorChangesAndFieldSwitches() {
+        commit("外部早上好", "早上好")
+        assertEquals("早上好", history.acceptedTail)
+        history.contextUpdated()
+        assertEquals("", history.acceptedTail)
+        commit("粘贴早上好喵", "喵")
+        assertEquals("喵", history.acceptedTail)
+        assertEquals("", history.choicePrefix)
+        history.clear()
+        assertEquals("", history.acceptedTail)
+    }
+
     @Test fun onlyAnAdjacentAcceptedPairMayTeachAWholePinyinWordOnce() {
         commit("已有早上好", "好")
         assertEquals(null, history.takePrevious("好"))

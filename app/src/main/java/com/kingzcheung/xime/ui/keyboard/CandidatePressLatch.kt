@@ -19,6 +19,17 @@ internal data class CandidatePressFrame(
         else -> state
     }
     fun compatible(other: CandidatePressFrame): Boolean = owner == other.owner && input == other.input
+
+    // Only the source-aware short-tap path can resolve a word after queued
+    // keys have arrived. Its engine-side check still requires a unique row
+    // with identical text and reading. Do not relax deletion or long press.
+    fun mayTap(other: CandidatePressFrame): Boolean {
+        if (compatible(other)) return true
+        if (callbacks.onCandidatePressSelect == null || owner != other.owner) return false
+        val before = (state as? CandidateBarState.ChineseCandidates)?.inputText ?: return false
+        val after = (other.state as? CandidateBarState.ChineseCandidates)?.inputText ?: return false
+        return before.isNotEmpty() && after.length > before.length && after.startsWith(before)
+    }
 }
 
 // Android may deliver DOWN after the next draw. Keep one earlier menu for
@@ -58,7 +69,7 @@ private class DrawnMenus<T : Any>(val same: (T, T) -> Boolean, val compatible: (
 internal class CandidatePressLatch {
     private val menus = DrawnMenus<CandidatePressFrame>(
         { a, b -> a.owner == b.owner && (a.state === b.state || a.state == b.state) },
-        { a, b -> a.compatible(b) })
+        { a, b -> a.mayTap(b) })
     fun draw(frame: CandidatePressFrame, time: Long) = menus.draw(frame, time)
     private var held by mutableStateOf<CandidatePressFrame?>(null)
 
@@ -66,12 +77,12 @@ internal class CandidatePressLatch {
         if (held == null) held = menus.at(time) ?: current
     }
     fun release() { held = null; menus.release() }
-    fun shown(current: CandidatePressFrame): CandidatePressFrame = held?.takeIf { it.compatible(current) } ?: current
+    fun shown(current: CandidatePressFrame): CandidatePressFrame = held?.takeIf { it.mayTap(current) } ?: current
 
     fun select(current: CandidatePressFrame, index: Int) {
         if (menus.cancelled) return
         val captured = held ?: return current.callbacks.onCandidateSelect(index)
-        if (!captured.compatible(current)) return
+        if (!captured.mayTap(current)) return
         captured.callbacks.onCandidatePressSelect?.let { it(index); return }
         val old = rows(captured.state) ?: return
         val next = rows(current.state) ?: return
@@ -118,16 +129,26 @@ internal fun Modifier.candidatePressEvents(key: Any, press: (Long) -> Unit, rele
 
 // The expanded grid can reflow while the user's finger is down. Hold both its
 // entries and their selection source, independent of the rows' lazy-list keys.
+internal data class PageSelectionOwner(val controls: List<Any?>, val input: String)
+
 internal data class PagePressFrame(
     val owner: Any?,
     val entries: List<CandidateEntry>,
     val callbacks: CandidatePageCallbacks,
-)
+) {
+    fun mayTap(other: PagePressFrame): Boolean {
+        if (owner == other.owner) return true
+        val before = owner as? PageSelectionOwner ?: return false
+        val after = other.owner as? PageSelectionOwner ?: return false
+        return before.controls == after.controls && before.input.isNotEmpty() &&
+            after.input.length > before.input.length && after.input.startsWith(before.input)
+    }
+}
 
 internal class PagePressLatch {
     private val menus = DrawnMenus<PagePressFrame>(
         { a, b -> a.owner == b.owner && (a.entries === b.entries || a.entries == b.entries) },
-        { a, b -> a.owner == b.owner })
+        { a, b -> a.mayTap(b) })
     fun draw(frame: PagePressFrame, time: Long) = menus.draw(frame, time)
     private var held by mutableStateOf<PagePressFrame?>(null)
 
@@ -135,12 +156,12 @@ internal class PagePressLatch {
         if (held == null) held = menus.at(time) ?: current
     }
     fun release() { held = null; menus.release() }
-    fun shown(current: PagePressFrame): PagePressFrame = held?.takeIf { it.owner == current.owner } ?: current
+    fun shown(current: PagePressFrame): PagePressFrame = held?.takeIf { it.mayTap(current) } ?: current
 
     fun select(current: PagePressFrame, entry: CandidateEntry, longPress: Boolean = false) {
         if (menus.cancelled) return
         val source = held ?: current
-        if (source.owner != current.owner) return
+        if (source.owner != current.owner && (longPress || !source.mayTap(current))) return
         val pressed = if (source === current) entry else
             source.entries.singleOrNull { it.globalIndex == entry.globalIndex } ?: return
         if (longPress) source.callbacks.onCandidateLongPress?.invoke(pressed)

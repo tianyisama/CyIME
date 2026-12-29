@@ -29,6 +29,17 @@ class PortableUserDbTest {
         assertEquals(listOf(db()), PortableUserDb.forExport(listOf(max)))
     }
 
+    @Test fun projectionKeepsRecentAndLongTermEvidenceWithInitials() {
+        val legacy = db().let { it.copy(snapshot = it.snapshot.replace("t=18", "t=18 l=2 r=1.5")) }
+        val rich = legacy.copy(snapshot = legacy.snapshot.replace("r=1.5", "r=1.5 i=dj:18,@:17"))
+        assertEquals(rich.snapshot to 0, PortableUserDb.readable(rich.snapshot))
+        val text = PortableUserDb.forExport(listOf(rich)).single().snapshot
+        assertEquals(legacy.snapshot, text)
+        val wire = PortableUserDb.forOlderVersions(text)
+        assertTrue(wire.contains("\n#+ r=1.5"))
+        assertEquals(legacy.snapshot, PortableUserDb.withNewFields(wire))
+    }
+
     @Test fun malformedInitialHistoryIsRejectedBeforeProjection() {
         val normal = db()
         for (value in listOf("", "d:1", "bcdfghjklmnpq:1", "da:1", "DJ:1", "dj:", "dj:-1", "dj:+1",
@@ -55,5 +66,26 @@ class PortableUserDbTest {
             assertThrows(IllegalArgumentException::class.java) { PortableUserDb.validate(listOf(valid, other)) }
             assertThrows(IllegalArgumentException::class.java) { PortableUserDb.validate(listOf(other, valid)) }
         }
+    }
+
+    // 五笔、仓颉、速成会自动造词组，引擎存的时候在编码前加 DEL + enc + US。以前有一条就整份备份不了，电脑的也恢复不进来。
+    @Test fun phrasesMadeByTableSchemasAreKept() {
+        val head = "# Rime user dictionary\n#@/db_name\twubi86\n#@/db_type\tuserdb\n#@/tick\t20\n"
+        val made = PortableUserDb("wubi86", head + "\u007Fenc\u001Fdftr \t砖鹅\tc=1 d=1 t=18 l=1\nwqvb \t你好\tc=3 d=1 t=18\n")
+        assertEquals(listOf(made), PortableUserDb.validate(listOf(made)))
+        assertEquals(made.snapshot to 0, PortableUserDb.readable(made.snapshot))
+        for (code in listOf("\u007Fenc\u001F", "\u007Fenc\u001F \u001F", "\u007Fabc\u001Fdftr ", "a\u007Fenc\u001Fdftr ")) {
+            val bad = made.copy(snapshot = "$head$code\t砖鹅\tc=1 d=1 t=18\n")
+            assertThrows(IllegalArgumentException::class.java) { PortableUserDb.validate(listOf(bad)) }
+        }
+    }
+
+    @Test fun oneUnreadableRowIsLeftOutOfTheExportInsteadOfFailingIt() {
+        val good = db()
+        val rows = listOf("ni \t\uFFFD\tc=1 d=1 t=1", "ni \t你\tc=1 d=inf t=1", "ni hao", "", "\u0001x \t你\tc=1", "ni \t你\r\tc=1")
+        val (text, skipped) = PortableUserDb.readable(good.snapshot + rows.joinToString("\n", postfix = "\n"))
+        assertEquals(good.snapshot, text)
+        assertEquals(rows.size, skipped)
+        assertEquals(listOf(good), PortableUserDb.validate(listOf(good.copy(snapshot = text))))
     }
 }

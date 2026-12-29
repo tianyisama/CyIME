@@ -397,4 +397,58 @@ class OverlappedHandwritingRecognizerTest {
         OverlappedHandwritingRecognizer.refineJapaneseKanaCoherence(segs)
         assertEquals(listOf("こ", "れ", "は"), segs.map { it.candidates.first().char })
     }
+
+    @Test
+    fun `中文六字并排宽行突破五段上限且剪枝大幅减少推理次数`() {
+        // 6 个汉字横向并排（字高 100、字宽 75、字间距 25 = 0.25*charH），每字 3 笔，共 18 笔
+        val chars = listOf("今", "天", "天", "气", "真", "好")
+        val strokes = mutableListOf<List<Pair<Float, Float>>>()
+        for (cIdx in chars.indices) {
+            val x0 = cIdx * 100f
+            strokes += listOf(x0 to 15f, (x0 + 75f) to 15f)
+            strokes += listOf((x0 + 38f) to 5f, (x0 + 38f) to 95f)
+            strokes += listOf((x0 + 10f) to 85f, (x0 + 70f) to 85f)
+        }
+        var dpCalls = 0
+        var finalCalls = 0
+        val recognizer = OverlappedHandwritingRecognizer(hanWideRatio = OverlappedHandwritingRecognizer.HAN_WIDE_RATIO)
+        val result = recognizer.recognizeDeferred(
+            strokes,
+            fastPredictFn = { seg, _ ->
+                dpCalls++
+                val minX = seg.minOf { s -> s.minOf { it.first } }
+                val maxX = seg.maxOf { s -> s.maxOf { it.first } }
+                val slot = (minX / 100f).toInt()
+                if (seg.size == 3 && slot in chars.indices && maxX <= slot * 100f + 80f) {
+                    cand(chars[slot], 0.90f)
+                } else {
+                    cand("杂", 0.15f)
+                }
+            },
+            finalPredictFn = { seg, _ ->
+                finalCalls++
+                val minX = seg.minOf { s -> s.minOf { it.first } }
+                val slot = (minX / 100f).toInt().coerceIn(chars.indices)
+                listOf(HandwritingCandidate(chars[slot], 0.90f), HandwritingCandidate("𫚕", 0.12f))
+            },
+        )
+        assertEquals(chars, result.segments.map { it.candidates.first().char })
+        assertTrue("18 笔 6 字宽行剪枝后 DP 推理应远低于暴力 171 次，实际 $dpCalls 次", dpCalls <= 55)
+        assertEquals("finalPredictFn 只应对 6 个胜出段调用，不应在 DP 中调用", 6, finalCalls)
+    }
+
+    @Test
+    fun `复用识别器切换不同笔迹时自动按前缀指纹失效旧缓存`() {
+        val recognizer = OverlappedHandwritingRecognizer(hanWideRatio = OverlappedHandwritingRecognizer.HAN_WIDE_RATIO)
+        val firstChar = listOf(listOf(0f to 0f, 50f to 50f), listOf(50f to 0f, 0f to 50f))
+        val secondChar = listOf(listOf(200f to 10f, 260f to 10f), listOf(230f to 10f, 230f to 90f))
+        val r1 = recognizer.recognize(firstChar) { seg, _ ->
+            cand(if (seg[0][0].first < 100f) "叉" else "丁", 0.9f)
+        }
+        val r2 = recognizer.recognize(secondChar) { seg, _ ->
+            cand(if (seg[0][0].first < 100f) "叉" else "丁", 0.9f)
+        }
+        assertEquals("叉", r1.segments.single().candidates.first().char)
+        assertEquals("丁", r2.segments.single().candidates.first().char)
+    }
 }

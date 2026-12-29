@@ -266,4 +266,18 @@ class DigitSeparatorGuessTest {
         assertEquals("3。好", keep.text)
         assertFalse(guess.undoOnDelete(keep.ic, now + 200))
     }
+
+    @Test fun armedColonStaysHalfBeforeDigitsAndRevertsBeforeProse() {
+        val time = Field("12")
+        time.type(":")
+        guess.arm(':', DigitSeparatorGuess.fullFor(':'))
+        time.type("30")
+        assertEquals("12:30", time.text)
+
+        val prose = Field("12")
+        prose.type(":")
+        guess.arm(':', DigitSeparatorGuess.fullFor(':'))
+        prose.type("你好")
+        assertEquals("12：你好", prose.text)
+    }
 }

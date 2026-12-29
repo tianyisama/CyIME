@@ -13,11 +13,23 @@ using cyime::LearnedCodeWeight;
 using cyime::LearnedKeysScore;
 using cyime::LearnedTextBonus;
 using cyime::LearnedWeight;
+using cyime::CodePickWorth;
+using cyime::LettersPickWeight;
 
 namespace {
 // What the schemes set (SchemesTurnItOn checks the number).
 const double kPrior = 3000, kCodePrior = 10;
 const double kNone = -std::numeric_limits<double>::infinity();
+}
+
+// Whether the dictionary itself has a learned word is read from what is left of its sentence weight without the picks.
+TEST(LearnedEvidence, DictionaryKnowsAWordAboveTheUnknownWeight) {
+  const double weight = -6.2, learned = LearnedWeight(weight, 3.0, kPrior), bonus = LearnedBonus(weight, learned);
+  EXPECT_TRUE(cyime::DictionaryKnows(3.0, learned, bonus));
+  // A word only the user dictionary has is weighed from an unknown word's weight: nothing is left above it.
+  const double made = LearnedWeight(kNone, 3.0, kPrior);
+  EXPECT_FALSE(cyime::DictionaryKnows(3.0, made, LearnedBonus(kNone, made)));
+  EXPECT_FALSE(cyime::DictionaryKnows(0.0, weight, 0.0)) << "no evidence was worked out for it";
 }
 
 // Learning adds: a learned word is never below the same dictionary word, on either scale.
@@ -147,6 +159,36 @@ TEST(LearnedEvidence, AFewPicksDoNotPassAClearlyMoreUsualWord) {
             LearnedCodeWeight(rare_weight, 17.0, code_sum, kCodePrior, kPrior));
 }
 
+// 6. (GitHub #1262): typed as initials (dt) the letters read every word of d- t-. Before, three picks of 炖汤 typed in
+// full were worth three tenths of its own homophones (dun tang) and it stayed 23rd for dt; now they are worth three
+// tenths of what dt reads. Spelt in full the two sums are the same and nothing changes; it never lowers a weight.
+TEST(LearnedEvidence, PicksCountAmongWhatInitialsRead) {
+  // The weights of rime_ice's base dictionary (count / 1e8): 炖汤 10386, 冬天 664170.
+  const double abbreviation = std::log(0.5) * 2;            // two syllables typed as initials
+  const double code_sum = 1.1e-4;                            // 炖汤 and its homophones
+  const double word = std::log(1.0386e-4);                   // 炖汤 itself
+  const double letters_sum = 0.05 * std::exp(abbreviation);  // every word of d- t-, as the list of dt has them
+  const double usual = std::log(6.6417e-3) + abbreviation;   // 冬天, 13 % of them
+  const double worth = CodePickWorth(code_sum, kCodePrior, kPrior) * std::exp(abbreviation);
+  const double before = LearnedCodeWeight(word, 2.9, code_sum, kCodePrior, kPrior) + abbreviation;
+  EXPECT_LT(before, usual) << "three picks did nothing for the initials";
+  const double after = LettersPickWeight(before, 2.9, letters_sum, kCodePrior, worth);
+  EXPECT_GT(after, usual) << "three picks pass a word that is 13 % of the initials";
+  EXPECT_LT(LettersPickWeight(before, 2.9, letters_sum, kCodePrior, worth), std::log(0.4 * letters_sum))
+      << "and not one that is 40 % of them (怎么 for zm)";
+  // Spelt in full: the letters read the word's own code, nothing is missing.
+  const double spelt = LearnedCodeWeight(word, 2.9, code_sum, kCodePrior, kPrior);
+  EXPECT_DOUBLE_EQ(LettersPickWeight(spelt, 2.9, code_sum, kCodePrior, CodePickWorth(code_sum, kCodePrior, kPrior)), spelt);
+  // Never lower, nothing without choices or a sum.
+  EXPECT_DOUBLE_EQ(LettersPickWeight(before, 2.9, letters_sum / 1000, kCodePrior, worth), before);
+  EXPECT_DOUBLE_EQ(LettersPickWeight(before, 0.0, letters_sum, kCodePrior, worth), before);
+  EXPECT_DOUBLE_EQ(LettersPickWeight(before, 2.9, 0.0, kCodePrior, worth), before);
+  EXPECT_DOUBLE_EQ(LettersPickWeight(kNone, 1.0, 0.1, kCodePrior, 0.0), std::log(0.01));
+  // More picks, more weight; it stays below what the choices alone could reach (a share of the letters).
+  EXPECT_LT(LettersPickWeight(before, 1.0, letters_sum, kCodePrior, worth),
+            LettersPickWeight(before, 2.9, letters_sum, kCodePrior, worth));
+}
+
 #ifdef CYIME_RIME_PATCH
 namespace {
 std::string ReadAll(const std::string& path) {
@@ -156,6 +198,47 @@ std::string ReadAll(const std::string& path) {
   return text.str();
 }
 }  // namespace
+
+// 5.: what the choices made on some keys leave. A habit of any size gives the place back after about a dozen picks
+// of the other word, one wrong pick is undone by one pick back, and a word still chosen four times in five stays.
+TEST(LearnedEvidence, ChoicesOnTheSameKeysAreBounded) {
+  EXPECT_NEAR(cyime::EvidenceMost(), 20.0, 1e-9);
+  EXPECT_NEAR(cyime::EvidenceOfPicks(1), 1.0, 1e-9);
+  EXPECT_NEAR(cyime::EvidenceOfPicks(3), 2.8525, 1e-4);
+  EXPECT_LT(cyime::EvidenceOfPicks(30), cyime::EvidenceOfPicks(300));
+  EXPECT_LE(cyime::EvidenceOfPicks(1e6), cyime::EvidenceMost());
+  EXPECT_EQ(cyime::EvidenceOfPicks(0), 0.0);
+  // Picks in a row under the rule are what a count of that many is read as.
+  double word = 0;
+  for (int i = 0; i < 30; ++i) word = cyime::EvidenceAfterChoice(word, 1, true);
+  EXPECT_NEAR(word, cyime::EvidenceOfPicks(30), 1e-9);
+  for (double stored : {10.0, 30.0, 100.0, 1000.0}) {
+    double habit = cyime::EvidenceOfPicks(stored), other = 0;
+    int picks = 0;
+    while (other <= habit && picks < 100) {
+      habit = cyime::EvidenceAfterChoice(habit, 1, false);
+      other = cyime::EvidenceAfterChoice(other, 1, true);
+      ++picks;
+    }
+    EXPECT_LE(picks, 14) << "a word stored " << stored << " times";
+    EXPECT_GE(picks, stored >= 30 ? 10 : 4) << "a habit of " << stored << " is not undone by a few picks";
+  }
+  // One wrong pick, one pick back: the order is what it was.
+  double a = cyime::EvidenceOfPicks(5), b = cyime::EvidenceOfPicks(4);
+  b = cyime::EvidenceAfterChoice(b, 1, true), a = cyime::EvidenceAfterChoice(a, 1, false);
+  a = cyime::EvidenceAfterChoice(a, 1, true), b = cyime::EvidenceAfterChoice(b, 1, false);
+  EXPECT_GT(a, b);
+  // Four choices in five: the habit never falls behind.
+  double mostly = 0, sometimes = 0;
+  for (int i = 0; i < 1000; ++i) {
+    const bool first = i % 5 != 4;
+    mostly = cyime::EvidenceAfterChoice(mostly, 1, first);
+    sometimes = cyime::EvidenceAfterChoice(sometimes, 1, !first);
+    if (i >= 5) ASSERT_GT(mostly, sometimes) << i;
+  }
+  // A word inside a longer commit counts a tenth.
+  EXPECT_NEAR(cyime::EvidenceAfterChoice(0, 0.1, true), 0.1, 1e-12);
+}
 
 // The rule is only worth its test while Rime weighs learned words with it and gives them nothing else, in both copies
 // of the patch: no place taken from a dictionary word in the sentence graph, no place before every dictionary word.
@@ -169,6 +252,12 @@ TEST(LearnedEvidence, RimePatchUsesTheRule) {
         << path << ": learned words are counted against the dictionary's places in the sentence graph again";
     EXPECT_NE(patch.find("if (user_exact == word_exact)"), std::string::npos)
         << path << ": learned words come before dictionary words whatever they weigh again";
+    EXPECT_NE(patch.find("cyime::LearnedCodeWeight(dictionary, entry->choices,"), std::string::npos)
+        << path << ": the words of one set of keys go by the long-run use again, which only grows (9443)";
+    EXPECT_NE(patch.find("user_dict_->YieldOthers("), std::string::npos)
+        << path << ": a choice no longer counts against the other learned words of its keys";
+    EXPECT_NE(patch.find("cyime::LettersPickWeight(entry.weight, entry.choices, letters_sum,"), std::string::npos)
+        << path << ": a word typed as initials counts its picks against its own homophones only again (#1262)";
   }
 }
 

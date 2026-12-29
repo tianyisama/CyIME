@@ -63,9 +63,29 @@ class LearningGateTest(unittest.TestCase):
         learned = self.replay('learned.jsonl', wrong=set(learned_wrong), second=set(learned_second))
         return {name: (fresh, learned) for name in m.REQUIRED_LAYOUTS}
 
+    def effect(self, **changes):
+        """What learning_effect.py writes; changes: e.g. back30=(max, not back), once=flipped, habit=flipped."""
+        def back(picks, flipped=10, most=0, not_back=0):
+            return {'readings': 10, 'flipped': flipped, 'notBack': not_back, 'min': min(4, most), 'max': most}
+        layout = {'comeback': {'1': back(1, flipped=changes.get('once', 0)), '10': back(10, most=6),
+                               '30': back(30, most=changes.get('back30', (11, 0))[0],
+                                          not_back=changes.get('back30', (11, 0))[1]),
+                               '100': back(100, most=14)},
+                  'habit': {'readings': 10, 'flipped': changes.get('habit', 0)}}
+        if 'counter' in changes:
+            broken, fixed = changes['counter']
+            layout['transfer'] = {'k3': {'hold': [46, 273], 'counterBroken': broken, 'counterFixed': fixed,
+                                         'guardBroken': 1, 'guardFixed': 1}}
+            layout['accept'] = {'sentences': 300, 'broken': 0, 'fixed': 0}
+        path = self.root / 'effect.json'
+        names = [n for n in m.REQUIRED_LAYOUTS if n not in changes.get('absent', ())]
+        path.write_text(json.dumps({'version': 1, 'layouts': {name: layout for name in names}}, ensure_ascii=False),
+                        encoding='utf-8')
+        return path
+
     def score(self, seeded_firsts=None, fresh_firsts=None, **kwargs):
         seeds, dictionary = self.seeds(seeded_firsts, fresh_firsts)
-        return m.score(self.root, self.corpus, self.layouts(**kwargs), SHA, self.root / m.RECEIPT, seeds, dictionary)
+        return m.score(self.root, self.corpus, self.layouts(**kwargs), SHA, self.root / m.RECEIPT, seeds, dictionary, self.effect())
 
     def test_learning_that_keeps_the_first_choices_passes_and_is_checked_against_the_sources(self):
         receipt = self.score(learned_wrong={'c1'})
@@ -100,11 +120,11 @@ class LearningGateTest(unittest.TestCase):
         del layouts['九键']
         seeds, dictionary = self.seeds()
         with self.assertRaisesRegex(m.GateError, '缺布局'):
-            m.score(self.root, self.corpus, layouts, SHA, self.root / m.RECEIPT, seeds, dictionary)
+            m.score(self.root, self.corpus, layouts, SHA, self.root / m.RECEIPT, seeds, dictionary, self.effect())
         with self.assertRaisesRegex(m.GateError, '缺布局|没过'):
             m.check(self.root)
         with self.assertRaisesRegex(m.GateError, 'sha256'):
-            m.score(self.root, self.corpus, self.layouts(), '', self.root / m.RECEIPT, seeds, dictionary)
+            m.score(self.root, self.corpus, self.layouts(), '', self.root / m.RECEIPT, seeds, dictionary, self.effect())
 
     # 2026-12-15：九键第一版学习补丁，预置词库里选过两次的「照」压过了「小」。
     def test_a_word_picked_a_few_times_that_takes_a_first_choice_fails(self):
@@ -136,20 +156,41 @@ class LearningGateTest(unittest.TestCase):
         seeds, dictionary = self.seeds()
         del seeds['14键']
         with self.assertRaisesRegex(m.GateError, '缺布局'):
-            m.score(self.root, self.corpus, self.layouts(), SHA, self.root / m.RECEIPT, seeds, dictionary)
+            m.score(self.root, self.corpus, self.layouts(), SHA, self.root / m.RECEIPT, seeds, dictionary, self.effect())
         seeds, dictionary = self.seeds()
         short = self.root / 'seed_short.jsonl'
         short.write_text(''.join(seeds['九键'][1].read_text(encoding='utf-8').splitlines(keepends=True)[:100]),
                          encoding='utf-8')
         seeds['九键'] = (seeds['九键'][0], short)
         with self.assertRaisesRegex(m.GateError, '没跑完'):
-            m.score(self.root, self.corpus, self.layouts(), SHA, self.root / m.RECEIPT, seeds, dictionary)
+            m.score(self.root, self.corpus, self.layouts(), SHA, self.root / m.RECEIPT, seeds, dictionary, self.effect())
         # An old receipt without the seed replay does not pass the check.
         receipt = self.score(learned_wrong={'c1'})
         for row in receipt['layouts'].values():
             del row['seed']
         (self.root / m.RECEIPT).write_text(json.dumps(receipt, ensure_ascii=False), encoding='utf-8')
         with self.assertRaisesRegex(m.GateError, '缺 .* 的预置词库回放'):
+            m.check(self.root)
+
+    # 2026-12-20：只拦「学了变差」不够。九键 9443 学歪的词存了几十次，反选二十多次都回不来，门禁一直是绿的。
+    def test_learning_that_does_not_come_back_or_moves_on_one_pick_fails(self):
+        seeds, dictionary = self.seeds()
+        args = (self.root, self.corpus, self.layouts(), SHA, self.root / m.RECEIPT, seeds, dictionary)
+        with self.assertRaisesRegex(m.GateError, '学习效果'):
+            m.score(*args)
+        for changes, said in (({'back30': (32, 0)}, '回不来'), ({'back30': (9, 1)}, '一直没回来'),
+                              ({'once': 3}, '选错一次'), ({'habit': 1}, '常用的词'), ({'counter': (9, 2)}, '对照句')):
+            receipt = m.score(*args, self.effect(**changes))
+            self.assertFalse(receipt['passed'], changes)
+            with self.assertRaisesRegex(m.GateError, said):
+                m.check(self.root)
+        receipt = m.score(*args, self.effect(counter=(2, 2)))
+        self.assertTrue(receipt['passed'])
+        self.assertEqual(receipt['layouts']['九键']['effect']['transfer']['k3']['hold'], [46, 273])
+        m.check(self.root)
+        receipt = m.score(*args, self.effect(absent=('14键',)))
+        self.assertFalse(receipt['passed'])
+        with self.assertRaisesRegex(m.GateError, '14键 没有学习效果'):
             m.check(self.root)
 
     def test_an_unfinished_replay_is_not_scored(self):
@@ -159,7 +200,7 @@ class LearningGateTest(unittest.TestCase):
                          encoding='utf-8')
         layouts['26键'] = (layouts['26键'][0], short)
         with self.assertRaisesRegex(m.GateError, '没回放完'):
-            m.score(self.root, self.corpus, layouts, SHA, self.root / m.RECEIPT, *self.seeds())
+            m.score(self.root, self.corpus, layouts, SHA, self.root / m.RECEIPT, *self.seeds(), self.effect())
 
 
 if __name__ == '__main__':

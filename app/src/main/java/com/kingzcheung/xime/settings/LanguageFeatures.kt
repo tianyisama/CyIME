@@ -59,7 +59,7 @@ data class LanguageTraits(
 
     companion object {
         /** 带了词→表情表的语言（tools/emoji/build_emoji_candidates.py 的 LANGUAGES；LanguageFeatureMatrixTest 对着 assets 查）。 */
-        val EMOJI_TABLES = setOf("en", "es", "de", "fr", "it", "ru", "vi", "ms", "ko")
+        val EMOJI_TABLES = setOf("en", "es", "de", "fr", "it", "pt", "ru", "vi", "ms", "ko")
 
         /** 英文随包带补全词表和前后词表；别的直接上屏语言看 [LetterLanguage.wordsModel]。 */
         fun of(language: InputLanguage, route: CandidateRoute): LanguageTraits = when (route) {

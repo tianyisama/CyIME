@@ -75,6 +75,7 @@ class UserNgramCache(context: Context) {
         val lead = tokenize(preceding.takeLast(2))
         val all = lead + tokens
         synchronized(stateLock) {
+            selections.endUndo()
             tokens.filterTo(recentInputs, String::isNotEmpty)
             if (recentInputs.size > 100) recentInputs.subList(0, recentInputs.size - 100).clear()
             // 未收录字符是边界，不能把「智能@联想」前后两个词拼成三元组，再误推整词。
@@ -133,6 +134,12 @@ class UserNgramCache(context: Context) {
         if (pendingSave?.isActive != true) scheduleSave(saveDelayMs)
     }
 
+    fun undoSelection(word: String) = synchronized(stateLock) {
+        if (!selections.undo(word)) return@synchronized
+        dirty = true
+        if (pendingSave?.isActive != true) scheduleSave(saveDelayMs)
+    }
+
     fun selectedCandidates(context: String): List<AssociationPreference> = synchronized(stateLock) { selections.predict(context) }
 
     internal fun compositionChoices(context: String, repeatedOnly: Boolean) =
@@ -141,6 +148,9 @@ class UserNgramCache(context: Context) {
     /** 打字学到的、上文最后一个词后面接过的词（各自占比）和这个词后面一共接过几次，见 [TypedPhraseTable.predict]。 */
     fun phraseCandidates(context: String, topK: Int = 10): TypedPhraseTable.Prediction =
         synchronized(stateLock) { phrases.predict(context, topK) }
+
+    /** 打字学到的词组接续全表（[TypedPhrasePlaces] 数进打字的学习时读一次）。 */
+    internal fun typedPhrases(): List<PersonalContinuation> = synchronized(stateLock) { phrases.entries() }
 
     internal fun likelySecond(context: String, first: String): Pair<String, Float>? =
         synchronized(stateLock) { trigramTrie.likelySecond(context, first) }
@@ -247,6 +257,62 @@ class UserNgramCache(context: Context) {
         }
     }
     fun clear() { clearAndSave() }
+
+    /**
+     * 精准忘掉某条联想搭配（用户长按联想候选选「忘记」）：
+     * 同步清理词组接续、二/三元字接续、以及导入语料里的同上文条目，并安排落盘。
+     */
+    fun forgetAssociation(context: String, word: String): Boolean {
+        if (context.isEmpty() || word.isEmpty()) return false
+        val ctxTokens = tokenize(context).filter(String::isNotEmpty)
+        val wordTokens = tokenize(word).filter(String::isNotEmpty)
+        return synchronized(stateLock) {
+            var changed = phrases.remove(context, word)
+            if (selections.forget(word, context)) changed = true
+            val first = wordTokens.firstOrNull()
+            val last1 = ctxTokens.lastOrNull()
+            if (first != null && last1 != null) {
+                if (wordTokens.size == 1) {
+                    if (bigramTrie.remove(listOf(last1, first))) changed = true
+                    if (ctxTokens.size >= 2 && trigramTrie.remove(listOf(ctxTokens[ctxTokens.size - 2], last1, first))) {
+                        changed = true
+                    }
+                } else {
+                    // 多字词组：若是从旧三元链推断出来的，删掉对应的边界二/三元条目。
+                    val second = wordTokens[1]
+                    if (trigramTrie.remove(listOf(last1, first, second))) changed = true
+                }
+            }
+            if (continuations.isNotEmpty()) {
+                val filtered = continuations.filterNot { it.text == word && context.endsWith(it.context) }
+                if (filtered.size != continuations.size) {
+                    continuations = filtered
+                    profileIndex = PersonalContinuationIndex(continuations)
+                    storedProfileRows = null
+                    changed = true
+                }
+            }
+            if (changed) {
+                dirty = true
+                if (pendingSave?.isActive != true) scheduleSave(saveDelayMs)
+            }
+            changed
+        }
+    }
+
+    /** 组词态忘掉某个自造/学习词时，同步把词组接续表里以它为后续词的条目清掉。 */
+    fun forgetWord(word: String): Boolean {
+        if (word.isEmpty()) return false
+        return synchronized(stateLock) {
+            var changed = phrases.removeWord(word)
+            if (selections.forget(word)) changed = true
+            if (changed) {
+                dirty = true
+                if (pendingSave?.isActive != true) scheduleSave(saveDelayMs)
+            }
+            changed
+        }
+    }
 
     internal fun clearAndSave(): Job = synchronized(stateLock) {
         replaceInMemory(PersonalLearningData())

@@ -155,10 +155,11 @@ internal fun Modifier.glideTyping(
             next = null
             if (!currentEvent.allowsGlide(down)) break
             if (penWrites && down.type.isPen()) break
-            val keys = letterGeometry.snapshot()
-            if (keys.size < 26) break
+            val physicalKeys = letterGeometry.glidePhysicalKeys()
+            if (!letterGeometry.hasGlideKeys()) break
+            val singleKeys = letterGeometry.snapshot()
             val origin = currentOrigin()
-            val tracker = GlideTracker(keys, glideStartSlop(down),
+            val tracker = GlideTracker.fromPhysicalKeys(physicalKeys, glideStartSlop(down),
                 down.position.x + origin.x, down.position.y + origin.y, down.uptimeMillis, holdMs)
             val local = arrayListOf(down.position)
             var traced = false
@@ -195,7 +196,9 @@ internal fun Modifier.glideTyping(
                             traced = true
                             val trace = GlideTrace(tracker.xs(), tracker.ys(), tracker.ts())
                             // 「贡献滑行轨迹」页开着时才有人收，平时直接返回。
-                            com.kingzcheung.xime.glide.GlideSampleRecorder.record("qwerty", keys, trace.xs, trace.ys, trace.ts)
+                            if (singleKeys.size >= 26) {
+                                com.kingzcheung.xime.glide.GlideSampleRecorder.record("qwerty", singleKeys, trace.xs, trace.ys, trace.ts)
+                            }
                             currentOnTrace(trace)
                         } else next = awaitNextDown(event)
                         break

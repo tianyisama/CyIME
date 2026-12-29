@@ -1,4 +1,4 @@
-﻿package com.kingzcheung.xime.ui.settings
+package com.kingzcheung.xime.ui.settings
 
 import android.widget.Toast
 import androidx.compose.foundation.background
@@ -561,6 +561,17 @@ private fun ModelsMarketTab(
                                 item(key = "section:$sectionLabel") { MarketSectionLabel(sectionLabel) }
                                 items(group, key = { it.model.id }) { item ->
                             val (iconContainer, iconContent) = modelCategoryColors(item.model.category)
+                            val selectedVersion = uiState.selectedVersions[item.model.id]
+                                ?: shownModelVersion(item)
+                            val switchingVersion = item.isDownloaded &&
+                                selectedVersion.isNotEmpty() &&
+                                item.installedVersion != null &&
+                                selectedVersion != item.installedVersion
+                            val downloadTarget = if (item.isDownloaded && item.hasUpdate && !item.isPinned && !switchingVersion) {
+                                item.model.resolvedVersion()
+                            } else {
+                                item.model.downloadableVersions.firstOrNull { it.version == selectedVersion }
+                            }
                             MarketStoreCard(
                                 icon = modelCategoryIcon(item.model.category),
                                 iconContainerColor = iconContainer,
@@ -580,14 +591,14 @@ private fun ModelsMarketTab(
                                     }
                                 },
                                 versions = item.model.downloadableVersions.map { it.version },
-                                selectedVersion = uiState.selectedVersions[item.model.id]
-                                    ?: shownModelVersion(item),
+                                selectedVersion = selectedVersion,
                                 onSelectVersion = { viewModel.selectVersion(item.model.id, it) },
                                 onCardClick = { onNavigateToDetail(item.model.id) },
                                 trailing = {
                                     ModelTrailingButton(
                                         item = item,
-                                        onDownload = { viewModel.downloadModel(item.model.id) },
+                                        selectedVersion = selectedVersion,
+                                        onDownload = { viewModel.downloadModel(item.model.id, downloadTarget) },
                                     )
                                 },
                             )
@@ -611,11 +622,18 @@ private fun ModelsMarketTab(
 }
 
 @Composable
-private fun ModelTrailingButton(
+internal fun ModelTrailingButton(
     item: ModelItemState,
+    selectedVersion: String,
     onDownload: () -> Unit,
+    onUpdate: () -> Unit = onDownload,
 ) {
     val downloadState = item.downloadState
+    val switchingVersion = item.isDownloaded &&
+        selectedVersion.isNotEmpty() &&
+        item.installedVersion != null &&
+        selectedVersion != item.installedVersion
+    val showUpdate = item.isDownloaded && item.hasUpdate && !item.isPinned
     when {
         downloadState is ModelDownloadState.Downloading -> {
             Column(
@@ -641,10 +659,11 @@ private fun ModelTrailingButton(
                 Text("下载失败，重试", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
             }
         }
-        item.isDownloaded && item.hasUpdate -> {
+        switchingVersion || showUpdate -> {
+            val isUpdate = item.hasUpdate && (!switchingVersion || selectedVersion == item.model.resolvedVersion()?.version)
             Column(horizontalAlignment = Alignment.End) {
                 Button(
-                    onClick = onDownload,
+                    onClick = if (isUpdate) onUpdate else onDownload,
                     shape = RoundedCornerShape(50),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.primary,
@@ -654,7 +673,7 @@ private fun ModelTrailingButton(
                 ) {
                     Icon(Icons.Default.CloudDownload, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("更新")
+                    Text(if (isUpdate) "更新" else "切换")
                 }
                 Text(
                     item.installedVersion.orEmpty(),
@@ -1527,14 +1546,16 @@ private fun ModelDetailBody(
 
 /** 模型版本卡片内嵌下载按钮（Play Store 风格）。 */
 @Composable
-private fun ModelVersionDownloadButton(
+internal fun ModelVersionDownloadButton(
     item: ModelItemState,
     version: ModelVersion,
     onDownload: () -> Unit,
 ) {
     val downloadState = item.downloadState
+    val isInstalledVersion = item.isDownloaded && item.installedVersion == version.version
+    val isDownloadingThis = downloadState is ModelDownloadState.Downloading
     when {
-        downloadState is ModelDownloadState.Downloading -> {
+        isDownloadingThis -> {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                 Spacer(Modifier.width(6.dp))
@@ -1552,10 +1573,10 @@ private fun ModelVersionDownloadButton(
             }
         }
 
-        item.isDownloaded -> Text(
+        isInstalledVersion -> Text(
             "已安装",
             style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.outline,
+            color = MaterialTheme.colorScheme.primary,
         )
 
         else -> Button(
@@ -1567,7 +1588,7 @@ private fun ModelVersionDownloadButton(
             ),
             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
         ) {
-            Text("下载", style = MaterialTheme.typography.labelSmall)
+            Text(if (item.isDownloaded) "切换" else "下载", style = MaterialTheme.typography.labelSmall)
         }
     }
 }

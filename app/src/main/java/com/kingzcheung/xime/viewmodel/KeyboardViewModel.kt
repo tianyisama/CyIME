@@ -165,6 +165,21 @@ class KeyboardViewModel(application: Application) : AndroidViewModel(application
 
     private val shiftState = KeyboardShiftState()
     val shiftMode: StateFlow<ShiftMode> = shiftState.mode
+    val autoCaps: StateFlow<Boolean> = shiftState.autoCaps
+    val isAutoCapsSuppressed: Boolean get() = shiftState.isAutoCapsSuppressed
+    internal var onAutoCapsRefreshRequested: (() -> Unit)? = null
+
+    fun setAutoCaps(active: Boolean) {
+        shiftState.setAutoCaps(active)
+    }
+
+    fun clearAutoCapsSuppression() {
+        shiftState.clearAutoCapsSuppression()
+    }
+
+    fun requestAutoCapsRefresh() {
+        onAutoCapsRefreshRequested?.invoke()
+    }
 
     private val _keyboardState = MutableStateFlow<KeyboardLayoutState>(KeyboardLayoutState.Chinese)
     val keyboardState: StateFlow<KeyboardLayoutState> = _keyboardState.asStateFlow()
@@ -297,7 +312,7 @@ class KeyboardViewModel(application: Application) : AndroidViewModel(application
         }
         callbacks.onT9RefreshAfterPreeditEdit = { controller.refreshAfterPreeditEdit() }
         callbacks.onT9RightCandidateWillBeSelected = { pinyin, text, textLength, revision ->
-            if (pinyin.isNullOrBlank()) controller.onRightCandidateSelectedByDirectCommit(revision)
+            if (pinyin.isNullOrBlank()) controller.onRightCandidateSelectedByDirectCommit(text, textLength, revision)
             else controller.onRightCandidateSelected(pinyin, text, textLength, revision)
         }
         callbacks.onT9ForceSendToRime = { controller.refreshRemainingInput() }
@@ -692,19 +707,19 @@ class KeyboardViewModel(application: Application) : AndroidViewModel(application
             (currentRoute is OverlayRoute.Clipboard && route is OverlayRoute.Clipboard && currentRoute.phrases == route.phrases)) {
             leaveClipboard()
         }
-        // 从方向盘（编辑）面板打开剪贴板：记住编辑面板，粘贴或收起剪贴板后回到它，而不是回主键盘。
-        else if (currentRoute == OverlayRoute.Edit && route is OverlayRoute.Clipboard && initialBackStack.isEmpty()) pushOverlay(route)
+        // 从方向盘（编辑）面板打开剪贴板或常用语：记住编辑面板，粘贴或收起后回到它，而不是回主键盘。
+        else if (currentRoute == OverlayRoute.Edit && (route is OverlayRoute.Clipboard || route is OverlayRoute.Phrases) && initialBackStack.isEmpty()) pushOverlay(route)
         else showOverlay(route, initialBackStack)
     }
 
     /**
-     * 离开剪贴板（粘贴、返回或再次点剪贴板图标）：若剪贴板是从编辑面板打开的，回到编辑面板；
+     * 离开剪贴板或常用语（粘贴、返回或再次点图标）：若是从编辑面板打开的，回到编辑面板；
      * 否则照常关闭覆盖页。
      */
     fun leaveClipboard() {
         val current = _page.value
         val editIndex = (current as? KeyboardPage.Overlay)?.backStack?.lastIndexOf(OverlayRoute.Edit) ?: -1
-        if (current is KeyboardPage.Overlay && current.route is OverlayRoute.Clipboard && editIndex >= 0) {
+        if (current is KeyboardPage.Overlay && (current.route is OverlayRoute.Clipboard || current.route is OverlayRoute.Phrases) && editIndex >= 0) {
             _page.value = current.copy(route = OverlayRoute.Edit, backStack = current.backStack.take(editIndex))
             _syncViewState()
         } else closeOverlay()
@@ -729,7 +744,7 @@ class KeyboardViewModel(application: Application) : AndroidViewModel(application
 
     /** Clipboard owns the normal keyboard area; voice and other tools keep their current rules. */
     private fun leaveHandwritingForClipboard(route: OverlayRoute): Boolean {
-        if (route !is OverlayRoute.Clipboard || _page.value.textMainType() != MainType.HANDWRITING) return false
+        if ((route !is OverlayRoute.Clipboard && route !is OverlayRoute.Phrases) || _page.value.textMainType() != MainType.HANDWRITING) return false
         if (!exitTemporaryHandwriting() || _page.value.textMainType() == MainType.HANDWRITING) {
             handwritingReturn = null
             _savedKbStateBeforePanel = null
@@ -829,10 +844,19 @@ class KeyboardViewModel(application: Application) : AndroidViewModel(application
      * - 开着别的工具页（准备时用户点开了 OCR 等）、在语音页：不动页。
      * - 文字键盘已经不是收起时那个（「打开键盘时退出英文」、换了方案）：只放回页，不放大写锁定，
      *   大写锁定只对收起时那个键盘有意义；[capsLock] 为 false 时也不放（调用处知道马上要退出英文）。
+     * - [page] 为 false（收起超过一分钟，「记住上次停在的数字/符号页」又关着，#1233）：不放回页；收起时没关掉的常用符号页也回到文字键盘。
      * - 主键盘类型（手写、笔画）不在这里换：收起不会换它们，手写全屏另有 restoreHandwritingFullscreen。
      */
-    internal fun restoreHiddenKeyboard(kept: HiddenKeyboard, capsLock: Boolean = true) {
+    internal fun restoreHiddenKeyboard(kept: HiddenKeyboard, capsLock: Boolean = true, page: Boolean = true) {
         val current = _page.value
+        if (!page) {
+            if ((current as? KeyboardPage.Panel)?.type == PanelType.COMMON_SYMBOL) returnToTextKeyboard()
+        } else restoreHiddenPage(kept, current)
+        if (capsLock && kept.capsLock && textLayoutState() == kept.textLayout) shiftState.lockCaps()
+        _syncViewState()
+    }
+
+    private fun restoreHiddenPage(kept: HiddenKeyboard, current: KeyboardPage) {
         val toolOpen = current is KeyboardPage.Overlay && current.route != OverlayRoute.Symbol
         if (!toolOpen && current.textMainType() != MainType.VOICE && current.hiddenPage() != kept.page) {
             // 先回到文字键盘（关符号面板、退出数字页），再照收起时的样子一层层放上去。
@@ -844,8 +868,6 @@ class KeyboardViewModel(application: Application) : AndroidViewModel(application
             }
             if (kept.page.symbol) showOverlay(OverlayRoute.Symbol)
         }
-        if (capsLock && kept.capsLock && textLayoutState() == kept.textLayout) shiftState.lockCaps()
-        _syncViewState()
     }
 
     fun resetKeyboard(

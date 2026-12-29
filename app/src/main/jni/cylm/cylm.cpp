@@ -631,6 +631,8 @@ struct Reranker {
     OrtSessionOptions* so = nullptr;
     if (api->CreateEnv(ORT_LOGGING_LEVEL_WARNING, "cylm", &env) || api->CreateSessionOptions(&so)) return false;
     api->SetIntraOpNumThreads(so, threads); api->SetSessionGraphOptimizationLevel(so, ORT_ENABLE_ALL);
+    if (OrtStatus* s1 = api->AddSessionConfigEntry(so, "session.intra_op.allow_spinning", "0")) api->ReleaseStatus(s1);
+    if (OrtStatus* s2 = api->AddSessionConfigEntry(so, "session.inter_op.allow_spinning", "0")) api->ReleaseStatus(s2);
     if (lean) { api->DisableCpuMemArena(so); api->DisableMemPattern(so); api->SetInterOpNumThreads(so, 1); }  // the gate: small, rare calls
 #ifdef _WIN32
     std::wstring w(model, model + std::strlen(model));

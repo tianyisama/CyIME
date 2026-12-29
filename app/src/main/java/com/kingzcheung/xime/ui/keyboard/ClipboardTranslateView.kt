@@ -152,10 +152,16 @@ fun ClipboardTranslateView(
     // 方向、引擎或手动重试变化时立即重新翻译（旧协程自动取消）。
     LaunchedEffect(text, direction, engineChoice, requestVersion) {
         loading = true
-        val res = if (translator != null) {
-            translator(text, direction.source, direction.target, engineChoice)
-        } else {
-            ClipboardTranslator.translate(appContext, text, direction.source, direction.target, engineChoice)
+        // 这里抛出去没有人接，键盘会整个退出：出错就在面板上说，能重试。
+        val res = try {
+            if (translator != null) translator(text, direction.source, direction.target, engineChoice)
+            else ClipboardTranslator.translate(appContext, text, direction.source, direction.target, engineChoice)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // 异常文字可能带着请求内容或密钥，只记类型。
+            com.kingzcheung.xime.util.FileLogger.e("ClipboardTranslate", "translate failed: ${e.javaClass.simpleName}")
+            ClipboardTranslateResult.Error("翻译出错了，请重试")
         }
         result = res
         loading = false

@@ -289,6 +289,7 @@ data class DoublePinyinScheme(
             |  filters:
             |    - cyime_candidate_policy
             |    - t9_filter
+            |    - simplifier@cyime_emoji_all
             |    - simplifier@emoji
             |    - simplifier@cyime_symbols
             |    - simplifier@cyime_chemistry
@@ -325,6 +326,11 @@ data class DoublePinyinScheme(
             |emoji:
             |  option_name: emoji
             |  opencc_config: emoji.json
+            |  inherit_comment: false
+            |
+            |cyime_emoji_all:
+            |  option_name: cyime_emoji_all
+            |  opencc_config: cyime_emoji_all.json
             |  inherit_comment: false
             |
             |cyime_symbols:
@@ -365,12 +371,15 @@ data class DoublePinyinScheme(
             |    space: confirm
             |
             |# 拂动直接送字母（school），点按送数字（724665）。字母只查完整单词，避免数字前缀触发英文补全。
+            |# initial_quality 要在 0 和 1 之间：引擎里打全的字词是 1 加词频，现拼的句子是 0。和 26 键双拼一样，英文排在
+            |# 打全的字词后面、现拼的句子前面（拂 dd 先出「带」，拂 this 仍先出 this）。以前照抄 26 键的 1.1，可这里的
+            |# translator 没有 26 键那份 1.2，dd、so、do、he 都是英文首选（群友 2026-12-22）。
             |melt_eng:
             |  dictionary: melt_eng
             |  enable_completion: false
             |  enable_sentence: false
             |  enable_user_dict: false
-            |  initial_quality: 1.1
+            |  initial_quality: 0.9
             |  comment_format:
             |    - xform/.*//
             |
@@ -380,6 +389,7 @@ data class DoublePinyinScheme(
             |  enable_sentence: false
             |  enable_user_dict: true
             |  initial_quality: 0.2
+            |  exact_quality: 1.01
             |  comment_format: []
             |  digit_suffixes: false
             |  completion_limit: 3
@@ -405,6 +415,14 @@ data class DoublePinyinScheme(
         // 每个字的两位各自可以换成合并键；词库里的单个大写字母音节与合并键的大写编码同形，14 键用不到，先删掉。
         val merged = (0..1).flatMap { position -> K14_GROUPS.map { (letters, key) -> "derive/^(.{$position})[$letters](.*)$/\$1$key\$2/" } }
         text = replaceList(text, "speller", "algebra", listOf("erase/^[A-Z]$/") + algebra() + semicolonOnL() + merged)
+        if (usesSemicolon) {
+            // 14 键上微软双拼同时支持 L 键（derive/;/l/）与直接输入分号键（外接键盘/角标，#1259）。
+            // 分号只进字母表、不进 initials（同 26 键）：方案没写 initials 时 librime 拿字母表当起码，没在打字时按分号就不出「；」。
+            val alphabet = Regex("(?m)^  alphabet: ([^\\r\\n;#\\s]+)").find(text)?.groupValues?.get(1)
+            if (alphabet != null && !Regex("(?m)^  initials:").containsMatchIn(text))
+                text = text.replaceFirst(Regex("(?m)^(  alphabet: .*)$"), "$1\n  initials: $alphabet")
+            text = text.replaceFirst(Regex("(?m)^(  alphabet: [^\\r\\n;#]*?)([ \\t]*(?:#.*)?)$"), "$1;$2")
+        }
         val prism = Regex("(?m)^  prism: double_pinyin_flypy_14jian\\b.*$")
         check(prism.containsMatchIn(text)) { "14 键小鹤双拼方案缺少 prism" }
         text = text.replace(prism, "  prism: $k14")
@@ -417,7 +435,13 @@ data class DoublePinyinScheme(
      * 合并键的代表字母是小写，和精确字母同形，不能再套 26 键的编码显示（会把 we 键的 w 显示成另一个音节），
      * 屏上编码按首选读音换成本方案的双拼键（同 14 键）。临键纠错按 26 键位置算，合并键上不开。
      */
-    fun layoutSchema(base26: String, layoutVariantId: String, layoutName: String, groups: List<String>): String {
+    fun layoutSchema(
+        base26: String,
+        layoutVariantId: String,
+        layoutName: String,
+        groups: List<String>,
+        englishPrism: String? = null,
+    ): String {
         require(this == FLYPY || valid())
         var text = base26.replace("\r\n", "\n").lineSequence().dropWhile { it.startsWith(GENERATED_MARK) }.joinToString("\n")
         val header = Regex("(?ms)^schema:\\n.*?(?=^\\S)").find(text) ?: error("双拼方案缺少 schema 段")
@@ -443,10 +467,17 @@ data class DoublePinyinScheme(
             .replace(Regex("(?m)^  preedit_format:[^\\n]*\\n(?:    [^\\n]*\\n)*"), "  preedit_format: []\n")
             .replaceFirst(prism, "  prism: $layoutVariantId\n  spelling_hints: 8\n  always_show_comments: true")
         text = text.replaceRange(translator.range, translatorBlock)
-        // 停顿后的纠错和邻键纠错一样不开：合并键上一个键是几个字母，少一个键、两键打反的读法太多。
+        // 停顿后的纠错和邻键纠错一样不开：合并键上一个键是几个字母，少一个键、两键打反的读法太多；
+        // 但保留空哨兵 cyime_omission_schema: "" 并对齐合并键的 sentence_beam / learned_evidence_share，保证停顿整句重排照常执行（F3）。
         text = text.replace(Regex("(?m)^    - ${Regex.escape(PAUSE_PREFIX)}\\S+[ \\t]*\\n"), "")
-            .replace(Regex("(?m)^cyime_omission_schema:.*\\n"), "")
             .replace(Regex("(?m)^cyime_pause_correction:[ \\t]*\\n(?:  .*\\n)*"), "")
+            .replace(Regex("(?m)^  sentence_beam: \\d+$"), "  sentence_beam: 16")
+            .replace(Regex("(?m)^  learned_evidence_share: [0-9.]+$"), "  learned_evidence_share: 0")
+        // 自建合并键双拼同步改绑英文词拼写表（F8），避免 ok/hello/good 在合并键上打不出。
+        if (!englishPrism.isNullOrEmpty()) {
+            text = CustomKeyboardLayout.rewireLayoutEnglish(text, englishPrism)
+        }
+        text = CustomKeyboardLayout.refineOnly(text)
         return "$GENERATED_MARK$layoutVariantId\n$text"
     }
 
@@ -610,6 +641,8 @@ data class DoublePinyinScheme(
                 append("  - schema/schema_id: $variantId\n")
                 append("    schema/name: $name\n")
                 append("    translator/prism: $variantId\n")
+                // 原方案要是 CyIME 自己那份改名来的，带着按每键一个字母编的纠错索引，合并键上不能用（见 CustomKeyboardLayout.refineOnly）。
+                if (groups.any { it.length > 1 }) append("    cyime_omission_schema: \"\"\n    cyime_edit_schema: \"\"\n")
                 if (scheme == InputScheme.DOUBLE_PINYIN) {
                     append("    translator/enable_correction: false\n")
                     append("    translator/preedit_format: []\n")

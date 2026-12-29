@@ -3,6 +3,8 @@ package com.kingzcheung.xime.ui.settings
 import com.kingzcheung.xime.ui.keyboard.planKeyGestures
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.indication
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,6 +20,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -26,8 +29,10 @@ import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.ripple
 import com.kingzcheung.xime.ui.i18n.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -36,8 +41,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -107,13 +111,13 @@ internal fun IllustratedChoiceCard(
     illustration: @Composable ColumnScope.() -> Unit,
 ) {
     val primary = MaterialTheme.colorScheme.primary
-    Column(modifier.alpha(if (enabled) 1f else 0.45f)) {
+    val interaction = remember { MutableInteractionSource() }
+    // 卡片和下面的名称是同一个选项，点哪里都选中；按下的波纹只画在卡片里。
+    Column(modifier.alpha(if (enabled) 1f else 0.45f)
+        .then(if (tag != null) Modifier.testTag(tag) else Modifier)
+        .selectable(selected, interaction, indication = null, enabled = enabled, role = Role.RadioButton, onClick = onClick)) {
         Surface(
-            onClick = onClick,
-            enabled = enabled,
             modifier = Modifier.fillMaxWidth().weight(1f)
-                .then(if (tag != null) Modifier.testTag(tag) else Modifier)
-                .semantics { this.selected = selected }
                 .border(if (selected) 2.dp else 0.5.dp,
                     if (selected) primary else MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(12.dp)),
             shape = RoundedCornerShape(12.dp),
@@ -121,7 +125,7 @@ internal fun IllustratedChoiceCard(
         ) {
             LegendKeyboardColors {
                 Column(
-                    Modifier.fillMaxSize().padding(illustrationPadding).clip(RoundedCornerShape(6.dp))
+                    Modifier.fillMaxSize().indication(interaction, ripple()).padding(illustrationPadding).clip(RoundedCornerShape(6.dp))
                         .background(MaterialTheme.colorScheme.surfaceVariant).padding(illustrationPadding),
                     verticalArrangement = Arrangement.Center,
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -534,7 +538,7 @@ internal fun KeyLabelCaseIllustration(choice: com.kingzcheung.xime.ui.keyboard.K
  * 双拼键位提示和角标都开着时分上下两层（和键盘上一样，见 KeyButton 的 dpWithCorners）。
  */
 @Composable
-internal fun KeyFaceHintsLegend(up: Boolean, down: Boolean, doublePinyin: Boolean, opacity: Float) {
+internal fun KeyFaceHintsLegend(up: Boolean, down: Boolean, doublePinyin: Boolean, opacity: Float, scale: Float = 1f) {
     val onSurface = MaterialTheme.colorScheme.onSurface
     // 小鹤双拼的 u、i、o 三个键；角标只是示意。
     val keys = listOf(Triple("u", "sh", "u"), Triple("i", "ch", "i"), Triple("o", null, "uo"))
@@ -544,7 +548,7 @@ internal fun KeyFaceHintsLegend(up: Boolean, down: Boolean, doublePinyin: Boolea
             keys.zip(corners).forEach { (key, corner) ->
                 val (letter, initial, finals) = key
                 SettingsKeyFace(letter, corner.first.takeIf { up }, corner.second.takeIf { down },
-                    Modifier.size(width = 48.dp, height = 54.dp), mainSize = if (doublePinyin) 16.sp else 20.sp, cornerSize = 10.sp,
+                    Modifier.size(width = 48.dp, height = 54.dp), mainSize = if (doublePinyin) 16.sp else 20.sp, cornerSize = (10f * scale).sp,
                     cornerOpacity = opacity, initial = initial.takeIf { doublePinyin }, finals = finals.takeIf { doublePinyin })
             }
         }
@@ -583,9 +587,9 @@ internal fun LiquidGlassStrengthChoice(
             when (current) {
                 com.kingzcheung.xime.ui.theme.LiquidGlassStrength.STANDARD -> Unit
                 com.kingzcheung.xime.ui.theme.LiquidGlassStrength.STRONG ->
-                    PerformanceCostNote(com.kingzcheung.xime.settings.PerformanceCosts.Item.LIQUID_GLASS_STRONG)
+                    PerformanceCostNote(com.kingzcheung.xime.settings.PerformanceCosts.Item.LIQUID_GLASS_STRONG, label = "比标准多")
                 com.kingzcheung.xime.ui.theme.LiquidGlassStrength.STRONGEST ->
-                    PerformanceCostNote(com.kingzcheung.xime.settings.PerformanceCosts.Item.LIQUID_GLASS_STRONGEST)
+                    PerformanceCostNote(com.kingzcheung.xime.settings.PerformanceCosts.Item.LIQUID_GLASS_STRONGEST, label = "比标准多")
             }
         }
     }

@@ -14,7 +14,8 @@ package com.kingzcheung.xime.clipboard
  * - 其余按换行、中英文标点、连续空格分段。中文一段是一个短语（2–[MAX_HAN] 个字，比如人名、地名、标题）；
  *   英文一段是一个词组（最多 [MAX_WORDS] 个词，比如歌名、vibe coding）。中英夹在一起又很长的一段，只拿出里面的英文词组。
  *   太长的整句不给（那就是原文，点卡片本身就行）。按词细拆中文要读词库、拆不准（11-23 量过），留给长按「分词」。
- * - 冒号前的短标签（电话：、邮箱：）、纯数字短串、单个字、标点不给；和整条原文一样的不给；最多 [MAX_SNIPPETS] 块，按在原文里的先后排。
+ * - 冒号前的短标签（电话：、邮箱：）、纯数字短串、单个字、标点不给；和整条原文一样的不给；最多 [MAX_SNIPPETS] 块，
+ *   网址、邮箱、长号码这类高价值项排在普通短语前面（同类内部按原文先后），避免被前面的短语挤出两行展示区。
  */
 internal object ClipboardSnippets {
     /** 只看前这么多字：很长的一条（文章、日志）后面的部分不拆。电脑 JVM 上 2000 字约 1.5 ms 一条。 */
@@ -35,12 +36,17 @@ internal object ClipboardSnippets {
      */
     private val separator = Regex(
         "[\\n\\r\\t\\u2028\\u2029]|[，。；：！？、,;!?|｜／·•…—–()（）\\[\\]【】「」『』《》<>〈〉“”\"‘’〔〕{}]|\\s{2,}|\\s[-~～]\\s|[.:](?=\\s|$)")
-    /** 段首的列表记号：1. 2) ① - * # 。 */
-    private val listMarker = Regex("^(?:[0-9]{1,3}[.)、]|[①-⑳]|[-*#>]+)\\s*")
+    /** 段首的列表记号：1. 2) ① - * # ；数字后紧跟小数点+数字（1.28、8.25）不当作列表序号。 */
+    private val listMarker = Regex("^(?:[0-9]{1,3}(?:\\.(?![0-9])|[)、])|[①-⑳]|[-*#>]+)\\s*")
     private val hanPattern = Regex("\\p{script=Han}")
     private val latinPhrase = Regex("[A-Za-z][A-Za-z0-9'’&+.\\-]*(?:\\s+[A-Za-z0-9][A-Za-z0-9'’&+.\\-]*)*")
 
-    private data class Found(val at: Int, val text: String)
+    private const val PRIORITY_LINK = 0
+    private const val PRIORITY_EMAIL = 1
+    private const val PRIORITY_NUMBER = 2
+    private const val PRIORITY_PHRASE = 3
+
+    private data class Found(val at: Int, val text: String, val priority: Int = PRIORITY_PHRASE)
 
     /** 拆过的记最近 [CACHE_SIZE] 条：重开面板、滚回来时直接给，卡片高度不跳。 */
     private const val CACHE_SIZE = 200
@@ -68,11 +74,11 @@ internal object ClipboardSnippets {
             // 链接后面直接接中文（「https://a.com/x里有…」）：中文不算链接。
             val raw = match.value.takeWhile { !hanPattern.matches(it.toString()) }
             val link = ClipboardLinkChoices.trimTrailing(raw)
-            if (link.length > 4) found += Found(match.range.first, ClipboardLinkChoices.cleanLink(link))
+            if (link.length > 4) found += Found(match.range.first, ClipboardLinkChoices.cleanLink(link), PRIORITY_LINK)
             mask(match.range.first until match.range.first + raw.length)
         }
         emailPattern.findAll(current()).forEach { match ->
-            found += Found(match.range.first, match.value)
+            found += Found(match.range.first, match.value, PRIORITY_EMAIL)
             mask(match.range)
         }
         // 2. 日期、时间戳：不给，当分隔。日期要在号码之前去掉，不然 2024-12-13 会连成一串假号码。
@@ -82,7 +88,7 @@ internal object ClipboardSnippets {
             val value = match.value
             val digits = value.count { it.isDigit() }
             if (digits >= 7) {
-                found += Found(match.range.first, (if (value.startsWith('+')) "+" else "") + value.filter { it.isDigit() })
+                found += Found(match.range.first, (if (value.startsWith('+')) "+" else "") + value.filter { it.isDigit() }, PRIORITY_NUMBER)
                 mask(match.range)
             }
         }
@@ -107,7 +113,7 @@ internal object ClipboardSnippets {
         }
         take(start, rest.length)
 
-        return found.sortedBy { it.at }.map { it.text.trim() }
+        return found.sortedWith(compareBy<Found>({ it.priority }, { it.at })).map { it.text.trim() }
             .filter { it.isNotEmpty() && it != whole }.distinct().take(MAX_SNIPPETS)
     }
 

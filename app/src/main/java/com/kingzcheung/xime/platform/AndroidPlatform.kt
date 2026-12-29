@@ -58,6 +58,7 @@ enum class PlatformFeature(val minSdk: Int, val label: String) {
     // —— 系统 ——
     THERMAL_STATUS(Build.VERSION_CODES.Q, "读发热等级"),
     AUDIO_RECORDING_CALLBACK(Build.VERSION_CODES.Q, "麦克风被别的应用占用时有回调"),
+    EXCLUSIVE_RECORDING(Build.VERSION_CODES.R, "说明这段录音不能分给别的应用（麦克风被占时拿回来）"),
     CALL_AUDIO_ROUTE(Build.VERSION_CODES.S, "通话模式回调、通话音频设备"),
     SOC_INFO(Build.VERSION_CODES.S, "读芯片厂商和型号"),
     PER_APP_LANGUAGE(Build.VERSION_CODES.TIRAMISU, "应用内单独选界面语言"),
@@ -210,6 +211,8 @@ object AndroidPlatform {
     val thermalStatus: Boolean = has(PlatformFeature.THERMAL_STATUS)
     @get:ChecksSdkIntAtLeast(api = Build.VERSION_CODES.Q)
     val audioRecordingCallback: Boolean = has(PlatformFeature.AUDIO_RECORDING_CALLBACK)
+    @get:ChecksSdkIntAtLeast(api = Build.VERSION_CODES.R)
+    val exclusiveRecording: Boolean = has(PlatformFeature.EXCLUSIVE_RECORDING)
     @get:ChecksSdkIntAtLeast(api = Build.VERSION_CODES.S)
     val callAudioRoute: Boolean = has(PlatformFeature.CALL_AUDIO_ROUTE)
     @get:ChecksSdkIntAtLeast(api = Build.VERSION_CODES.S)

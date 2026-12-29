@@ -50,6 +50,7 @@ class T9DoublePinyinOutputParityTest {
             assertTrue(scheme.id, text.contains("  - name: emoji\n    reset: 0\n"))
             assertTrue(scheme.id, text.contains("  - name: traditionalization\n"))
             assertTrue(scheme.id, text.contains("\nemoji:\n  option_name: emoji\n  opencc_config: emoji.json\n"))
+            assertTrue(scheme.id, text.contains("\ncyime_emoji_all:\n  option_name: cyime_emoji_all\n  opencc_config: cyime_emoji_all.json\n"))
             assertTrue(scheme.id, text.contains("\ncyime_chemistry:\n  option_name: cyime_chemical_formulas\n"))
             assertTrue(scheme.id, text.contains("\ntraditionalize:\n  option_name: traditionalization\n  opencc_config: cyime_s2tw.json\n"))
             assertTrue(scheme.id, text.contains("\ntraditionalize_user:\n  option_name: traditionalization\n  opencc_config: cyime_s2tw_user.json\n"))

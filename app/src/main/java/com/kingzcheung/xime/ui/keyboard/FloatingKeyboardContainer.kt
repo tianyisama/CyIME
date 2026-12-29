@@ -357,6 +357,7 @@ internal fun FloatingKeyboardContainer(
                 val touchesRight = curShift >= curTravel - 0.5f
                 val undockPull = remember { UndockPullState() }
 
+                val cardWindowLoc = remember { IntArray(2) }
                 Box(
                     Modifier
                         .fillMaxSize()
@@ -379,7 +380,7 @@ internal fun FloatingKeyboardContainer(
                             .then(if (onUndock != null) Modifier.undockPull(undockPull, onUndock) else Modifier)
                             .onGloballyPositioned { coords ->
                                 undockPull.card = coords
-                                val pos = coords.positionInWindow()
+                                val pos = hostView.liveWindowPosition(coords.positionInRoot(), cardWindowLoc)
                                 onCardPositioned(pos.x.roundToInt(), pos.y.roundToInt(),
                                     (pos.x + coords.size.width).roundToInt(), (pos.y + coords.size.height).roundToInt())
                             }) {
@@ -435,6 +436,7 @@ internal fun FloatingKeyboardContainer(
         } else {
             val previewWidth = with(density) { previewRect.width.toDp() }
             val previewHeight = with(density) { previewRect.height.toDp() }
+            val resizeWindowLoc = remember { IntArray(2) }
             BoxWithConstraints(modifier = Modifier.fillMaxSize().then(measureHost)) {
                 val touchesLeft = previewRect.left <= 0.5f
                 val touchesRight = previewRect.right >= constraints.maxWidth - 0.5f
@@ -450,7 +452,7 @@ internal fun FloatingKeyboardContainer(
                         .clip(cardShape(touchesLeft, touchesRight))
                         .testTag("fixed-keyboard-resize-preview")
                         .onGloballyPositioned { coords ->
-                            val pos = coords.positionInWindow()
+                            val pos = hostView.liveWindowPosition(coords.positionInRoot(), resizeWindowLoc)
                             val size = coords.size
                             onCardPositioned(
                                 pos.x.roundToInt(),
@@ -599,11 +601,13 @@ internal fun FloatingKeyboardContainer(
                 .testTag("floating-position-corners")
                 .semantics { stateDescription = if (cornersLit) "lit" else "off" },
         )
+        val floatingHostView = androidx.compose.ui.platform.LocalView.current
+        val floatingCardLoc = remember { IntArray(2) }
         Box(
             modifier = cardPlacement
                 // 按未旋转的矩形上报；触摸区由后台按角度转过去。
                 .onGloballyPositioned { coords ->
-                    val pos = coords.positionInWindow()
+                    val pos = floatingHostView.liveWindowPosition(coords.positionInRoot(), floatingCardLoc)
                     val size = coords.size
                     onCardPositioned(
                         pos.x.roundToInt(),

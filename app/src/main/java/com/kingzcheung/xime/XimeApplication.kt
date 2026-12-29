@@ -134,6 +134,7 @@ class XimeApplication : Application(), ImageLoaderFactory {
         com.kingzcheung.xime.update.AppUpdater.init(this)
         com.kingzcheung.xime.ui.theme.VisualStyles.current = SettingsPreferences.getVisualStyle(this)
         com.kingzcheung.xime.ui.theme.KeyShapes.current = SettingsPreferences.getKeyShape(this)
+        com.kingzcheung.xime.ui.keyboard.KeySpacings.current = SettingsPreferences.getKeySpacing(this)
         com.kingzcheung.xime.ui.theme.IconAppearance.reload(this)
         try {
             com.kingzcheung.xime.ui.theme.LauncherIcons.apply(this, com.kingzcheung.xime.ui.theme.IconAppearance.effective)
@@ -142,6 +143,8 @@ class XimeApplication : Application(), ImageLoaderFactory {
             FileLogger.e(TAG, "Unable to synchronize launcher icon", e)
         }
         AppFonts.initialize(this)
+        // 被系统移出启用列表或换掉时写日志，桌面补「找回键盘」捷径（ColorOS 会这么干，见 ImeRestore）。
+        com.kingzcheung.xime.platform.ImeRestore.onAppStart(this)
 
         val isDebug = BuildConfig.DEBUG
         PluginManager.configStoreFactory =

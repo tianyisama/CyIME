@@ -277,6 +277,8 @@ CyIME 用到了下面这些项目、数据和模型，感谢作者们的工作�
 
 [GPLv3](LICENSE)。CyIME 自 2026-09-21 起基于 [Xime](https://github.com/ximeiorg/Xime)（GPL-3.0）独立开发，源文件中原有的版权声明照常保留。第三方组件、数据和模型按各自的许可证分发，见上面的鸣谢和 `app/src/main/assets/NOTICE.txt`。注意公式手写模型的训练数据 MathWriting 为 CC BY-NC-SA 4.0，不能用于商业用途。
 
+作者不同意 Anthropic 和 Claude 读取、爬取本仓库或用它训练，见 [AI 使用声明](AI-NOTICE.md)。这不改变 GPLv3。
+
 ## 支持作者
 
 CyIME 输入法是我空闲时间制作的一款输入法, 遵循GPL协议, 所以此项目永久免费开源, 并且此项目的任何fork项目也同样必须开源.

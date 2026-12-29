@@ -60,10 +60,12 @@ engine:
     # 设置 › 中文输入 › 中文输出 的几项（时间日期、表情、符号名、化学式、繁体输出）笔画也要生效（12-13 他：设置写什么就做到什么；
     # GitHub 1002 笔画开了繁体输出打字时还是简体）。表按简体词查，所以放在转繁体之前；同注音、九键。
     - cyime_datetime
+    - simplifier@cyime_emoji_all
     - simplifier@emoji
     - simplifier@cyime_symbols
     - simplifier@cyime_chemistry
     - simplifier@traditionalize
+    - simplifier@traditionalize_user
     # 码表里简繁都有：转成繁体后「门」「門」是同一个字，去掉重复的。
     - uniquifier
 
@@ -127,6 +129,11 @@ emoji:
   opencc_config: emoji.json
   inherit_comment: false
 
+cyime_emoji_all:
+  option_name: cyime_emoji_all
+  opencc_config: cyime_emoji_all.json
+  inherit_comment: false
+
 cyime_symbols:
   option_name: cyime_symbol_names
   opencc_config: cyime_symbols.json
@@ -141,3 +148,10 @@ traditionalize:
   option_name: traditionalization
   opencc_config: cyime_s2tw.json
   tips: none
+  excluded_types: [user_table]
+
+traditionalize_user:
+  option_name: traditionalization
+  opencc_config: cyime_s2tw_user.json
+  tips: none
+  excluded_types: [simplified]

@@ -226,6 +226,38 @@ class ArgsTest(unittest.TestCase):
         self.assertEqual(opts.exclude_dicts, ("x",))
         self.assertFalse(opts.install)
 
+    def test_self_use_and_public_release_output_directories_never_collide(self):
+        config = cp.load_config(cp.ROOT)
+        lite = cp.BuildOptions(**cp.apply_preset("轻量发布包", config))
+        full = cp.BuildOptions(**cp.apply_preset("完整发布包", config))
+        device = cp.BuildOptions(**cp.apply_preset("装到我的设备", config))
+        elder = cp.BuildOptions(**cp.apply_preset("老人包", config))
+        friend = cp.BuildOptions(**cp.apply_preset("朋友包", config))
+
+        self.assertTrue(cp.is_public_release_options(lite))
+        self.assertTrue(cp.is_public_release_options(full))
+        self.assertFalse(cp.is_public_release_options(device))
+        self.assertFalse(cp.is_public_release_options(elder))
+        self.assertFalse(cp.is_public_release_options(friend))
+
+        self.assertEqual(cp.output_subdir("1.16.14", "release", lite), "editions/1.16.14/standard/release")
+        self.assertEqual(cp.output_subdir("1.16.14", "release", full), "editions/1.16.14/full/release")
+        self.assertEqual(cp.output_subdir("1.16.14", "release", device), "personal/1.16.14/device/release")
+        self.assertEqual(cp.output_subdir("1.16.14", "release", elder), "personal/1.16.14/elder/release")
+        self.assertEqual(cp.output_subdir("1.16.14", "release", friend), "personal/1.16.14/friend/release")
+
+        # Even without dev_tools, staging a T9 model into a non-offline build routes to personal/ so standard/ stays clean.
+        custom_t9 = cp.BuildOptions(build_type="release", offline_models=False, t9_model="@best_public")
+        self.assertFalse(cp.is_public_release_options(custom_t9))
+        self.assertEqual(cp.output_subdir("1.16.14", "release", custom_t9), "personal/1.16.14/device/release")
+
+        # Overriding full release preset with @best_private or non-@best_public T9/rerank must never classify as public.
+        private_full = cp.BuildOptions(**(cp.apply_preset("完整发布包", config) | {"t9_model": "@best_private"}))
+        self.assertFalse(cp.is_public_release_options(private_full))
+        self.assertEqual(cp.output_subdir("1.16.14", "release", private_full), "personal/1.16.14/full/release")
+        with self.assertRaises(cp.DeliveryError):
+            cp.Packager(cp.ROOT, cp.BuildOptions(**(cp.apply_preset("完整发布包", config) | {"t9_model": "@best_private", "publish": True})), config=config)
+
 
 class P0GateTest(unittest.TestCase):
     def test_parse_dexdump_registers_blocks_257_param_method_and_ignores_zero_arg(self):

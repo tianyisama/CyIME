@@ -138,6 +138,23 @@ class ClipboardGroupRenderTest {
         assertEquals(listOf("text:11"), removed)
     }
 
+    /** #1230：分组是贴在记录上的标签，在分组里删除会把「全部」里的也删掉，确认框要先说清楚；没分组的记录不多说。 */
+    @Test fun deletingAGroupedRecordSaysItAlsoLeavesAll() {
+        val warning = "「全部」里也会删掉；只移出请点「分组」。"
+        rule.setContent { ClipboardGroupTestBoard(360, text, pins, groups, "ALL") }
+        rule.onNodeWithTag("clipboard-card-more:text:11").performTouchInput { click() }
+        rule.onNodeWithText("删除").performTouchInput { click() }
+        rule.onNodeWithTag("clipboard-confirm-delete").assertIsDisplayed()
+        rule.onNodeWithText(warning).assertDoesNotExist()
+        rule.onNodeWithTag("clipboard-cancel-delete").performTouchInput { click() }
+        rule.waitForIdle()
+        rule.onNodeWithTag("clipboard-filter:group:g1").performClick()
+        rule.onNodeWithTag("clipboard-card-more:text:1").performTouchInput { click() }
+        rule.onNodeWithText("删除").performTouchInput { click() }
+        rule.onNodeWithText(warning).assertIsDisplayed()
+        rule.onNodeWithTag("clipboard-confirm-delete").assertIsDisplayed()
+    }
+
     @Test fun restoredGroupIsVisibleInTheScrollableHeader() {
         rule.setContent { ClipboardGroupTestBoard(360, text, pins, groups, null,
             resume = ClipboardBoardPosition("group:g2", false, null, 0, 0, 0)) }

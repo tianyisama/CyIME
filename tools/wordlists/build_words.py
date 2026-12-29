@@ -36,12 +36,14 @@ import urllib.request
 
 SOURCE = ("https://raw.githubusercontent.com/hermitdave/FrequencyWords/"
           "525f9b560de45753a5ea01069454e72e9aa541c6/content/2018/{0}/{0}_50k.txt")
+SOURCE_LANG = {"pt": "pt_br"}
 LIMIT = 40000
 LETTERS = {
     "es": "a-záéíóúüñ",
     "de": "a-zäöüß",
     "fr": "a-zàâæçéèêëîïôœùûüÿ",
     "it": "a-zàèéìíîòóùú",
+    "pt": "a-záàâãéêíóôõúüç",
     "ru": "а-яё",
     "vi": "a-zàáảãạăằắẳẵặâầấẩẫậèéẻẽẹêềếểễệìíỉĩịòóỏõọôồốổỗộơờớởỡợùúủũụưừứửữựỳýỷỹỵđ",
     "ms": "a-z",
@@ -53,6 +55,7 @@ SINGLE = {
     "de": set(),
     "fr": {"a", "à", "y"},
     "it": {"a", "e", "è", "i", "o"},
+    "pt": {"a", "à", "e", "é", "o", "ó"},
     "ru": {"и", "в", "с", "к", "у", "о", "а", "я"},
     "vi": {"à", "á", "ạ", "ả", "ở", "ừ", "ư", "ơ", "ô", "ồ", "ê", "ề", "ạ", "ý", "ấy"},
     "ms": set(),
@@ -181,7 +184,7 @@ def main(language: str, dictionary_base: str, output: str) -> None:
 
     pattern = re.compile(f"^[{LETTERS[language]}]+$")
     speller = Dictionary.from_files(dictionary_base)
-    lines = urllib.request.urlopen(SOURCE.format(language)).read().decode("utf-8").splitlines()
+    lines = urllib.request.urlopen(SOURCE.format(SOURCE_LANG.get(language, language))).read().decode("utf-8").splitlines()
     seen, words = set(), []
     for line in lines:
         word, _count = line.split()

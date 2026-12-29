@@ -169,8 +169,14 @@ object HandwritingTemplates {
         for (e in list) arr.put(e.feat.toJson(JSONObject().put("l", e.label).put("s", e.source)))
         val file = File(dir(context), script.fileName)
         val tmp = File(file.path + ".tmp")
-        tmp.writeText(arr.toString())
-        if (!tmp.renameTo(file)) { tmp.copyTo(file, overwrite = true); tmp.delete() }
+        // 存储写满时存不下：这次运行里照样按学到的认，下次学到字时再存。不能抛出去，后台线程没人接，键盘会退出。
+        try {
+            tmp.writeText(arr.toString())
+            if (!tmp.renameTo(file)) { tmp.copyTo(file, overwrite = true); tmp.delete() }
+        } catch (e: java.io.IOException) {
+            Log.w(TAG, "could not save ${file.name}", e)
+            tmp.delete()
+        }
     }
 
     /** 一个字的笔迹算成特征；在后台线程调用（假名要走手写服务进程）。 */

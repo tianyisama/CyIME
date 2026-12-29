@@ -185,6 +185,7 @@ object HandwritingEngine {
         strokes: List<List<Pair<Float, Float>>>,
         topK: Int = DEFAULT_TOP_K,
         language: InputLanguage = InputLanguage.CHINESE,
+        includeRare: Boolean = true,
     ): List<HandwritingCandidate> {
         if (!HandwritingLanguages.supports(language)) return emptyList()
         if (strokes.isEmpty()) return emptyList()
@@ -213,7 +214,7 @@ object HandwritingEngine {
             }
         }
 
-        val candidates = runBlocking { client.recognizeHandwriting(points, counts, topK) }
+        val candidates = runBlocking { client.recognizeHandwriting(points, counts, topK, includeRare = includeRare) }
 
         // IPC 期间服务进程被回收（客户端已吞 DeadObjectException 并重置绑定）：
         // 重置本地状态，下次 predict 由 ensureEngineReady 自愈重载
