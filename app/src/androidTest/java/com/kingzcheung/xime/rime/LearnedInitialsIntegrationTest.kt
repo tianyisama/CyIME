@@ -70,6 +70,17 @@ class LearnedInitialsIntegrationTest {
         val backup = File(app.cacheDir, "before-initial-picks.txt")
         val saved = File(app.cacheDir, "after-initial-picks.txt")
         assertTrue(engine.exportUserDict(backup.absolutePath))
+        fun votes(snapshot: File, code: String, word: String): Set<Long> =
+            snapshot.useLines { rows ->
+                rows.flatMap { row ->
+                    val fields = row.split('\t', limit = 3)
+                    if (fields.size != 3 || fields[1] != word) return@flatMap emptySequence<Long>()
+                    fields[2].splitToSequence(' ').filter { it.startsWith("i=") }
+                        .flatMap { it.removePrefix("i=").splitToSequence(',') }
+                        .filter { it.substringBefore(':') == code }
+                        .map { it.substringAfter(':').toLong() }
+                }.toSet()
+            }
         fun menu(keys: String): List<String> {
             engine.clearQueuedComposition()
             for (c in keys) engine.processQueuedLetterKeyAndGetResult(c.code, 0, "")
@@ -85,12 +96,18 @@ class LearnedInitialsIntegrationTest {
         try {
             val original = menu("zsh").first()
             val preferred = if (original == "早上好") "真是" else "早上好"
+            // Ordinary Rime frequency learning can promote a word on its own.
+            // Only intentional picks may add spelling-specific selection ticks.
+            val prior = votes(backup, "zsh", preferred)
             repeat(3) { pick("zsh", preferred, explicit = false) }
-            assertNotEquals(preferred, menu("zsh").first())
+            engine.clearQueuedComposition()
+            assertTrue(engine.exportUserDict(saved.absolutePath))
+            assertEquals(prior, votes(saved, "zsh", preferred))
             repeat(3) { pick("zsh", preferred) }
             assertEquals(preferred, menu("zsh").first())
             engine.clearQueuedComposition()
             assertTrue(engine.exportUserDict(saved.absolutePath))
+            assertEquals(3, (votes(saved, "zsh", preferred) - prior).size)
             repeat(6) { pick("zhishi", "只是") }
             repeat(3) { pick("zheshiwode", "这是我的") }
             assertEquals(preferred, menu("zsh").first())

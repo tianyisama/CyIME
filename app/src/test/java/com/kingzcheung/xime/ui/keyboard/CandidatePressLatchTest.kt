@@ -7,6 +7,25 @@ class CandidatePressLatchTest {
     private fun frame(owner: Int, words: List<String>, callbacks: CandidateBarCallbacks = CandidateBarCallbacks({})) =
         CandidatePressFrame(CandidateBarState.ChineseCandidates(words, inputText = "ni"), callbacks, owner)
 
+    @Test fun associationReplacementCancelsOnlyThePressThatSpansIt() {
+        val taps = mutableListOf<String>()
+        fun row(word: String) = CandidatePressFrame(CandidateBarState.AssociationOnly(listOf(word)),
+            CandidateBarCallbacks({}, onAssociationSelect = { taps += word }), 1)
+        val old = row("上午")
+        val next = row("下午")
+        val latch = CandidatePressLatch()
+        latch.draw(old, 100L)
+        latch.press(old, 120L)
+        latch.action(next) { it.onAssociationSelect?.invoke(0) }
+        latch.release()
+        assertTrue(taps.isEmpty())
+        // A fresh press may arrive before Compose performs the next draw.
+        latch.press(next, 150L)
+        latch.action(next) { it.onAssociationSelect?.invoke(0) }
+        latch.release()
+        assertEquals(listOf("下午"), taps)
+    }
+
     @Test fun aDifferentEditorCannotReceiveTheOldPress() {
         val selected = mutableListOf<Int>()
         val old = frame(1, listOf("你"), CandidateBarCallbacks({ selected += it }))

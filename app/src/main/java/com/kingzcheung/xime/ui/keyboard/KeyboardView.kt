@@ -2590,6 +2590,9 @@ fun KeyboardView(
                         } else {
                             val sourceIndex = if (strokeActive) associationIndices.getOrNull(index) ?: return@select else index
                             val current = candidateState.value
+                            if (cs.pendingEnglishText != current.pendingEnglishText ||
+                                com.kingzcheung.xime.service.associationWordAt(cs, sourceIndex) !=
+                                    com.kingzcheung.xime.service.associationWordAt(current, sourceIndex)) return@select
                             if ((cs.isDeletionRecovery || current.isDeletionRecovery) &&
                                 cs.associationCandidates !== current.associationCandidates) return@select
                             callbacks.onAssociationSelect?.let { clearCandidateStroke(); it(sourceIndex) }

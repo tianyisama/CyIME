@@ -74,7 +74,10 @@ internal class CandidatePressLatch {
     private var held by mutableStateOf<CandidatePressFrame?>(null)
 
     fun press(current: CandidatePressFrame, time: Long = Long.MAX_VALUE) {
-        if (held == null) held = menus.at(time) ?: current
+        // Association cells are keyed by the current word. An old engine frame
+        // cannot resolve them, and may even belong to a previous page opening.
+        if (held == null) held = if (current.state is CandidateBarState.AssociationOnly) current
+            else menus.at(time) ?: current
     }
     fun release() { held = null; menus.release() }
     fun shown(current: CandidatePressFrame): CandidatePressFrame = held?.takeIf { it.mayTap(current) } ?: current
